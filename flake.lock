@@ -32,18 +32,18 @@
       },
       "locked": {
         "dir": "crates/workspace-tools/sandbox",
-        "lastModified": 1794786187,
-        "narHash": "sha256-9ybg4Ci8gvMky7rWhFvu78wm1B2An6KQk4CohOB3zno=",
+        "lastModified": 1795237538,
+        "narHash": "sha256-WQfMdTfgJspFAcQRYK02qHomkNoiBivx9V4zbq5FPGc=",
         "ref": "refs/heads/main",
-        "rev": "923616a03d08e8c694f66d870ba19f0de2e13071",
-        "revCount": 1296,
+        "rev": "81da9392bf8065e3d138479bd6350df755470dd5",
+        "revCount": 1489,
         "type": "git",
-        "url": "ssh://git@github.com/Coda-Health/coda-rust"
+        "url": "ssh://git@github.com/tyler274/coda-rust"
       },
       "original": {
         "dir": "crates/workspace-tools/sandbox",
         "type": "git",
-        "url": "ssh://git@github.com/Coda-Health/coda-rust"
+        "url": "ssh://git@github.com/tyler274/coda-rust"
       }
     },
     "crane": {
@@ -268,6 +268,26 @@
         "shallow": true,
         "type": "git",
         "url": "https://github.com/nix-community/home-manager.git"
+      }
+    },
+    "kde-wayland-agent-tools": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1795233220,
+        "narHash": "sha256-d3F8vkJmKy15Ak2O38DwMIXtdq9txXl8Bqfqlw6UXMk=",
+        "owner": "tyler274",
+        "repo": "kde-wayland-agent-tools",
+        "rev": "8cad8f2bf899eb00bc2c76004e8f90de55a825c4",
+        "type": "github"
+      },
+      "original": {
+        "owner": "tyler274",
+        "repo": "kde-wayland-agent-tools",
+        "type": "github"
       }
     },
     "kwin-src": {
@@ -553,6 +573,7 @@
         "elymalloc": "elymalloc",
         "hermes-agent": "hermes-agent",
         "home-manager": "home-manager_2",
+        "kde-wayland-agent-tools": "kde-wayland-agent-tools",
         "kwin-src": "kwin-src",
         "lanzaboote": "lanzaboote",
         "mini-diarium": "mini-diarium",
@@ -651,17 +672,17 @@
         ]
       },
       "locked": {
-        "lastModified": 1794549849,
-        "narHash": "sha256-MHKFy6tp4rheOLSRcjoZRBKG/EbT+nbgM6HX1X9/1yk=",
+        "lastModified": 1794996288,
+        "narHash": "sha256-sb6HHQCkea+IBi7qYHA+rPk9klFGNIDK1FL3eGzaRe0=",
         "ref": "refs/heads/main",
-        "rev": "dbdd60ae5af76872030dda6e9693e4bcd8e667ea",
-        "revCount": 154,
+        "rev": "c1f36974c386abbf3f302952672d4c7676b01c67",
+        "revCount": 156,
         "type": "git",
-        "url": "ssh://git@github.com/Coda-Health/ungate"
+        "url": "ssh://git@github.com/tyler274/ungate-coda"
       },
       "original": {
         "type": "git",
-        "url": "ssh://git@github.com/Coda-Health/ungate"
+        "url": "ssh://git@github.com/tyler274/ungate-coda"
       }
     },
     "uv2nix": {
