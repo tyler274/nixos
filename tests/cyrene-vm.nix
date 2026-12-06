@@ -25,5 +25,9 @@ host.extendModules {
     services.smartd.enable = lib.mkForce false;
     power.ups.enable = lib.mkForce false;
     systemd.timers.docker-zfs-cleanup.enable = lib.mkForce false;
+    # Isolated VM builds do not assume a host /var/cache/ccache mount.
+    cyrene.worldRebuild.useCcache = lib.mkForce false;
+    # Mirror kernel boot messages to serial.log alongside tty1 for headless diagnostics.
+    boot.kernelParams = lib.mkAfter [ "console=ttyS0,115200" ];
   }) ];
 }
