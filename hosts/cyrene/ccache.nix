@@ -128,8 +128,8 @@ in
   #   of it - not worth it mid-campaign. Revisit if torch actually flakes.
   #
   # Part of the world rebuild (./world-rebuild.nix): these wraps change each
-  # derivation's hash, so they only apply while it is enabled.
-  nixpkgs.overlays = lib.optionals config.cyrene.worldRebuild.enable [
+  # derivation's hash, so they only apply while it is enabled and useCcache is on.
+  nixpkgs.overlays = lib.optionals (config.cyrene.worldRebuild.enable && config.cyrene.worldRebuild.useCcache) [
     (
       final: prev:
       let
