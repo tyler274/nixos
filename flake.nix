@@ -156,7 +156,8 @@
       # rsync 3.5.0 partial-retry hook on i686; see the file.
       rsyncFixOverlay = import ./overlays/rsync-fixes.nix;
 
-      # elfutils 0.195 tests that assume GNU ld defaults; see the file.
+      # Fixes tests/backtrace-data.c maps_lookup for packed PT_LOAD DSOs
+      # (ElyLD/lld/mold) when glibc itself is linked without -z separate-code.
       elfutilsFixOverlay = import ./overlays/elfutils-fixes.nix;
 
       # Hides /etc/ld-nix.so.preload for Mozilla/Chromium/Electron launchers

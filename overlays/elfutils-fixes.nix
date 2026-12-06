@@ -1,24 +1,63 @@
-# elfutils 0.195 check failures that come from ElyLD's defaults rather than
-# from bad output:
+# Upstream elfutils 0.195 test fix for linkers that pack PT_LOAD segments
+# without `-z separate-code` (ElyLD, lld, mold):
 #
-#   - test-nlist looks up its own unreferenced globals with nlist(3). ElyLD
-#     links with --gc-sections by default, which drops them. Link just that
-#     test with --no-gc-sections.
-#   - run-backtrace-data.sh derives each module's load base from
-#     /proc/PID/maps as `start - offset`, which only holds when every
-#     PT_LOAD has p_vaddr == p_offset (GNU ld's -z separate-code layout).
-#     ElyLD, like lld, packs segments in the file, so the computed base is a
-#     page off and frames in the test binary don't resolve. Skip it.
-#
-# The other ElyLD-caused failures (strip-nothing, strip-strmerge,
-# elflint-self, reverse-sections-self) are fixed in ElyLD itself.
+#   - `tests/backtrace-data.c:maps_lookup` computes a module's ELF load base
+#     from `/proc/PID/maps` as `start - offset` of the matching VMA. That only
+#     equals the ELF load bias when every PT_LOAD has `p_vaddr == p_offset`
+#     (GNU ld's `-z separate-code` layout). When `libc.so.6` itself is linked
+#     by ElyLD (packed PT_LOAD: `p_vaddr != p_offset`), `start - offset` on the
+#     `r-xp` VMA is off by a page, causing `libdwfl` to mis-symbolize frames
+#     inside `libc.so.6` and fail `run-backtrace-data.sh`.
+#   - Fix `maps_lookup` to use the `start` of the preceding `offset == 0`
+#     mapping for the same file (the true ELF load base for both separate-code
+#     and packed layouts), so `run-backtrace-data.sh` actually executes and
+#     passes (zero skipped tests, zero `test-nlist` hack).
 final: prev: {
   elfutils = prev.elfutils.overrideAttrs (old: {
     postPatch = (old.postPatch or "") + ''
-      substituteInPlace tests/Makefile.in \
-        --replace-fail 'test_nlist_CFLAGS = -g -O0 $(EXTRA_NLIST_CFLAGS)' \
-                       'test_nlist_CFLAGS = -g -O0 $(EXTRA_NLIST_CFLAGS) -Wl,--no-gc-sections'
-      sed -i '1a exit 77' tests/run-backtrace-data.sh
+      substituteInPlace tests/backtrace-data.c \
+        --replace-fail '  for (;;)
+    {
+      // 37e3c22000-37e3c23000 rw-p 00022000 00:11 49532 /lib64/ld-2.14.90.so */' \
+                       '  char *zero_filename = NULL;
+  unsigned long zero_start = 0;
+  for (;;)
+    {
+      // 37e3c22000-37e3c23000 rw-p 00022000 00:11 49532 /lib64/ld-2.14.90.so */' \
+        --replace-fail '      if (start <= addr && addr < end)
+	{
+	  i = fclose (f);
+	  assert (i == 0);
+
+	  *basep = start - offset;
+	  return filename;
+	}
+      free (filename);
+    }
+  *basep = 0;' \
+                       '      if (offset == 0 && *filename != 0)
+	{
+	  free (zero_filename);
+	  zero_filename = strdup (filename);
+	  assert (zero_filename);
+	  zero_start = start;
+	}
+      if (start <= addr && addr < end)
+	{
+	  i = fclose (f);
+	  assert (i == 0);
+
+	  if (zero_filename != NULL && strcmp (zero_filename, filename) == 0)
+	    *basep = zero_start;
+	  else
+	    *basep = start - offset;
+	  free (zero_filename);
+	  return filename;
+	}
+      free (filename);
+    }
+  free (zero_filename);
+  *basep = 0;'
     '';
   });
 }
