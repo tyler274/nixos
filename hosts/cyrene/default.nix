@@ -195,7 +195,7 @@
     home.stateVersion = "25.11";
 
     home.packages = with pkgs; [
-      nvtopPackages.nvidia
+      nvtop
       zenith-nvidia
       gwe
       nut
@@ -229,6 +229,9 @@
   };
   networking.firewall.interfaces.tailscale0.allowedTCPPorts = [ 6768 ];
   networking.firewall.checkReversePath = "loose";
+
+  # aagl-gtk-on-nix main hasn't bumped its branch tag from 26.11 to 27.05 yet.
+  aagl.enableNixpkgsReleaseBranchCheck = false;
 
   # iPhone USB pairing for xtool. The laser-cutter xtool-studio module is unrelated.
   services.usbmuxd.enable = true;

@@ -35,7 +35,7 @@ in
     cudaPkgs.cudatoolkit
     cudaPkgs.cuda_cudart
     cudaPkgs.cuda_nvcc
-    nvtopPackages.nvidia
+    nvtop
 
     # Host build toolchain for CUDA samples (cuda-samples is CMake-based,
     # invokes nvcc which shells out to a host C/C++ compiler).
