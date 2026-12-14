@@ -11,10 +11,10 @@
 }:
 let
   spec = {
-    version = "1.32.8";
+    version = "1.32.9";
     installer = {
       url = "https://releases.linear.app/windows";
-      hash = "sha256-RdqwQzepMx9bnyX6+3wVu5G85XHgeMyuS9b4lo4QNUo=";
+      hash = "sha256-DIw5mEKFZE4sM+HKP6r9GqPMXaMe2AfueWnHZP1Wxls=";
     };
     runner = {
       name = "GE-Proton11-7-x86_64";

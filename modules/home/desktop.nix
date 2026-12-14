@@ -110,7 +110,9 @@ in
     xivlauncher
     lutris
     faugus-launcher
-    chiaki
+    # unstable chiaki fails to build because CMake runs python3 on nixpkgs'
+    # bash-wrapped nanopb_generator.py; stable-pkgs ships the same version cached.
+    stable-pkgs.chiaki
     protonup-qt
 
     libreoffice-qt-stable
