@@ -161,9 +161,6 @@
       # starlark 0.5.0 huge-range tests on i686; see the file.
       starlarkFixOverlay = import ./overlays/starlark-fixes.nix;
 
-      # rsync 3.5.0 partial-retry hook on i686; see the file.
-      rsyncFixOverlay = import ./overlays/rsync-fixes.nix;
-
       # Fixes tests/backtrace-data.c maps_lookup for packed PT_LOAD DSOs
       # (ElyLD/lld/mold) when glibc itself is linked without -z separate-code.
       elfutilsFixOverlay = import ./overlays/elfutils-fixes.nix;
@@ -218,7 +215,6 @@
                   nodejsFixOverlay
                   nixFixOverlay
                   starlarkFixOverlay
-                  rsyncFixOverlay
                   elfutilsFixOverlay
                 ]
                 ++ [

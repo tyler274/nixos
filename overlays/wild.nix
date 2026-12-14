@@ -31,7 +31,6 @@ let
   # libc/targetPrefix/dynamic-linker.
   nestedOverlays = [
     (import ./starlark-fixes.nix)
-    (import ./rsync-fixes.nix)
   ];
 
   buildSystem =
