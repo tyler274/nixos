@@ -214,14 +214,7 @@
                   elfutilsFixOverlay
                 ]
                 ++ [
-                  # Keep ElyMalloc available for the runtime allocator, but use
-                  # stock mold for binary-cache compatibility. ElyMalloc's mold
-                  # override passes `mimalloc`, which newer nixpkgs no longer accepts.
-                  (final: prev:
-                    builtins.removeAttrs (inputs.elymalloc.overlays.default final prev) [
-                      "mold-unwrapped"
-                    ]
-                  )
+                  inputs.elymalloc.overlays.default
                   # After elymalloc. Builds GitHub ElyLD in a nested
                   # nixpkgs (see overlays/wild.nix). Does not change
                   # stdenv (see modules/nixos/wild.nix).
