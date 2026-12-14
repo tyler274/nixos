@@ -245,6 +245,7 @@
           antigravity-hub
           antigravity-ide
           antigravity-ide-fhs
+          antigravity-cli
           update-antigravity
           ;
       };

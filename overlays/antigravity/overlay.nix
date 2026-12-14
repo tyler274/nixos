@@ -1,6 +1,7 @@
-# Antigravity (agent hub) and Antigravity IDE pinned ahead of nixos-unstable.
-# hub.nix / ide.nix are nixpkgs' derivations; only sources.json changes on
-# update. Bump with `nix run .#update-antigravity`, then rebuild.
+# Antigravity (agent hub), Antigravity IDE, and Antigravity CLI (`agy`) pinned
+# ahead of nixos-unstable. hub.nix / ide.nix / cli.nix are nixpkgs' derivations;
+# only sources.json changes on update. Bump with `nix run .#update-antigravity`,
+# then rebuild.
 #
 # Each pin applies only while it is newer than nixpkgs, so once nixpkgs
 # catches up the overlay falls through to nixpkgs instead of downgrading.
@@ -15,6 +16,7 @@ in
   antigravity-ide = newer (prev.callPackage ./ide.nix { }) prev.antigravity-ide;
   antigravity-ide-fhs = final.antigravity-ide.fhs;
   antigravity-ide-fhsWithPackages = final.antigravity-ide.fhsWithPackages;
+  antigravity-cli = newer (prev.callPackage ./cli.nix { }) prev.antigravity-cli;
 
   update-antigravity = prev.writeShellApplication {
     name = "update-antigravity";

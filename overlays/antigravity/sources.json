@@ -1,23 +1,36 @@
 {
   "hub": {
-    "version": "2.35.2",
-    "buildId": "4585983447007232",
+    "version": "2.40.0",
+    "buildId": "5902526466359296",
     "hashes": {
-      "x86_64-linux": "sha256-LTPbKCsemzx1gsFA2rnoaEjxs3oFv6Sh3/f0TeG/ME8=",
-      "aarch64-linux": "sha256-jevgvhGpqJq0ShAjPj/e+46K0ltc7+tY8kV9GNCrkHA="
+      "x86_64-linux": "sha256-iCzApTnHA6fFaK99V5dctm5Jd98ZhDqQsAWIKf62hmo=",
+      "aarch64-linux": "sha256-7WoJQaGTuSJ8QKm4lfM5PsCMRYiCYu0c1asGN322QFQ="
     }
   },
   "ide": {
-    "version": "2.9.0",
+    "version": "2.10.0",
     "vscodeVersion": "1.107.0",
     "sources": {
       "x86_64-linux": {
-        "url": "https://edgedl.me.gvt1.com/edgedl/release2/j0qc3/antigravity/stable/2.9.0-4671306730438656/linux-x64/Antigravity%20IDE.tar.gz",
-        "hash": "sha256-8Bk98lWONf+Y+v6CmlwxihrglXlCNDWX65+XCY4nayM="
+        "url": "https://edgedl.me.gvt1.com/edgedl/release2/j0qc3/antigravity/stable/2.10.0-5643617398816768/linux-x64/Antigravity%20IDE.tar.gz",
+        "hash": "sha256-+V1gNio0LnoZGGgltN3lfVAx650cggUZqWftL8gk0J0="
       },
       "aarch64-linux": {
-        "url": "https://edgedl.me.gvt1.com/edgedl/release2/j0qc3/antigravity/stable/2.9.0-4671306730438656/linux-arm/Antigravity%20IDE.tar.gz",
-        "hash": "sha256-OpJuMeW820b50NrON9m6SCQ0J9SFGLfqd51rh1li3go="
+        "url": "https://edgedl.me.gvt1.com/edgedl/release2/j0qc3/antigravity/stable/2.10.0-5643617398816768/linux-arm/Antigravity%20IDE.tar.gz",
+        "hash": "sha256-eFAubuF4o0ESbQg28Leh24wdvWFCirgP3uVvSKBgZqM="
+      }
+    }
+  },
+  "cli": {
+    "version": "1.5.30",
+    "sources": {
+      "x86_64-linux": {
+        "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.30-6546581994995712/linux-x64/cli_linux_x64.tar.gz",
+        "hash": "sha512-3lKllDd3gQBc+W4oc24V+eGYq+xsRzo2ato8lgcnmNN6YyfIr05il+m62l86FBnGhliNhdCaxZo4M1Ul2Z3IaA=="
+      },
+      "aarch64-linux": {
+        "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.30-6546581994995712/linux-arm/cli_linux_arm64.tar.gz",
+        "hash": "sha512-nYzSQCF1WLa/140RKPYZciZuLahGHxwKCZ4hEEKEeGPFC8mHMjLzknsSOQFYX6qFEzdbYUzUMYgXRStBVi8Ogw=="
       }
     }
   }

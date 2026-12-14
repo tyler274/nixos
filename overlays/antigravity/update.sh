@@ -95,6 +95,47 @@ else
   changed=1
 fi
 
+# --- Antigravity CLI (`agy`) ---------------------------------------------------
+# The platform manifests publish version, url, and hex sha512 directly, so no
+# download is needed.
+cli_api="https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests"
+cli_current=$(jq -r '.cli.version // ""' <<<"$data")
+
+cli_latest=""
+cli_sources="{}"
+for pair in x86_64-linux:linux_amd64 aarch64-linux:linux_arm64; do
+  IFS=: read -r sys platform <<<"$pair"
+  meta=$(fetch "$cli_api/$platform.json")
+  version=$(jq -r '.version' <<<"$meta")
+  url=$(jq -r '.url' <<<"$meta")
+  sha512=$(jq -r '.sha512' <<<"$meta")
+
+  [[ "$version" =~ ^[0-9.]+$ && -n "$url" && -n "$sha512" ]] || {
+    echo "error: unexpected CLI manifest for $platform: $meta" >&2
+    exit 1
+  }
+
+  if [[ -z "$cli_latest" ]]; then
+    cli_latest=$version
+  elif [[ "$version" != "$cli_latest" ]]; then
+    echo "error: CLI $sys is at $version, expected $cli_latest; retry later" >&2
+    exit 1
+  fi
+
+  hash=$(nix-hash --type sha512 --to-sri "$sha512")
+  cli_sources=$(jq --arg sys "$sys" --arg url "$url" --arg hash "$hash" \
+    '. + {($sys): {url: $url, hash: $hash}}' <<<"$cli_sources")
+done
+
+if [[ "$cli_latest" == "$cli_current" ]]; then
+  echo "cli: up to date ($cli_current)" >&2
+else
+  echo "cli: ${cli_current:-none} -> $cli_latest" >&2
+  data=$(jq --arg v "$cli_latest" --argjson s "$cli_sources" \
+    '.cli = {version: $v, sources: $s}' <<<"$data")
+  changed=1
+fi
+
 if ((changed)); then
   jq . <<<"$data" >"$sources"
   echo "Wrote $sources" >&2
