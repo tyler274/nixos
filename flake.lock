@@ -613,11 +613,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1794996288,
-        "narHash": "sha256-sb6HHQCkea+IBi7qYHA+rPk9klFGNIDK1FL3eGzaRe0=",
+        "lastModified": 1797226877,
+        "narHash": "sha256-/VBdDKbF590/YO/yACenBlaPgDY1dohzLG9xR1PMBPo=",
         "ref": "refs/heads/main",
-        "rev": "c1f36974c386abbf3f302952672d4c7676b01c67",
-        "revCount": 156,
+        "rev": "3770e0290ff936f5ad9b133b693d99e980b9134f",
+        "revCount": 157,
         "type": "git",
         "url": "ssh://git@github.com/tyler274/ungate-coda"
       },
