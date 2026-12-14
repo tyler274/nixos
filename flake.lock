@@ -22,46 +22,7 @@
         "type": "github"
       }
     },
-    "coda-sandbox": {
-      "inputs": {
-        "crane": "crane",
-        "microvm": "microvm",
-        "nixpkgs": [
-          "nixpkgs"
-        ]
-      },
-      "locked": {
-        "dir": "crates/workspace-tools/sandbox",
-        "lastModified": 1795237538,
-        "narHash": "sha256-WQfMdTfgJspFAcQRYK02qHomkNoiBivx9V4zbq5FPGc=",
-        "ref": "refs/heads/main",
-        "rev": "81da9392bf8065e3d138479bd6350df755470dd5",
-        "revCount": 1489,
-        "type": "git",
-        "url": "ssh://git@github.com/tyler274/coda-rust"
-      },
-      "original": {
-        "dir": "crates/workspace-tools/sandbox",
-        "type": "git",
-        "url": "ssh://git@github.com/tyler274/coda-rust"
-      }
-    },
     "crane": {
-      "locked": {
-        "lastModified": 1793836618,
-        "narHash": "sha256-TREenflwEjxOSq292FYwbc3kEm7TDRtXCZRNWEdjBmg=",
-        "owner": "ipetkov",
-        "repo": "crane",
-        "rev": "79fd63528501446749c09f08cad486a58c7d173e",
-        "type": "github"
-      },
-      "original": {
-        "owner": "ipetkov",
-        "repo": "crane",
-        "type": "github"
-      }
-    },
-    "crane_2": {
       "locked": {
         "lastModified": 1792350552,
         "narHash": "sha256-292lvpvxTGKryKxh3/3tcIVi85CwYGdl4oOi113Sob8=",
@@ -76,7 +37,7 @@
         "type": "github"
       }
     },
-    "crane_3": {
+    "crane_2": {
       "locked": {
         "lastModified": 1790899423,
         "narHash": "sha256-THGtz65UGJU+sonZidRboyCMk+9DclpMF7pwL4uDV4M=",
@@ -91,9 +52,24 @@
         "type": "github"
       }
     },
+    "crane_3": {
+      "locked": {
+        "lastModified": 1793836618,
+        "narHash": "sha256-TREenflwEjxOSq292FYwbc3kEm7TDRtXCZRNWEdjBmg=",
+        "owner": "ipetkov",
+        "repo": "crane",
+        "rev": "79fd63528501446749c09f08cad486a58c7d173e",
+        "type": "github"
+      },
+      "original": {
+        "owner": "ipetkov",
+        "repo": "crane",
+        "type": "github"
+      }
+    },
     "elyld": {
       "inputs": {
-        "crane": "crane_2",
+        "crane": "crane",
         "nixpkgs": [
           "nixpkgs"
         ]
@@ -292,7 +268,7 @@
     },
     "lanzaboote": {
       "inputs": {
-        "crane": "crane_3",
+        "crane": "crane_2",
         "nixpkgs": [
           "nixpkgs"
         ],
@@ -317,7 +293,7 @@
     "microvm": {
       "inputs": {
         "nixpkgs": [
-          "coda-sandbox",
+          "mole-sandbox",
           "nixpkgs"
         ],
         "spectrum": "spectrum"
@@ -355,6 +331,30 @@
         "ref": "nix-flake-packaging",
         "repo": "mini-diarium",
         "type": "github"
+      }
+    },
+    "mole-sandbox": {
+      "inputs": {
+        "crane": "crane_3",
+        "microvm": "microvm",
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "dir": "crates/workspace-tools/sandbox",
+        "lastModified": 1795962595,
+        "narHash": "sha256-B6QjSzwHwSYnrLQLYUcFNowokisj2lgUaC3jVWYPZ6I=",
+        "ref": "refs/heads/main",
+        "rev": "93e525034d8d9c97cb1411dec41fddbe39affa33",
+        "revCount": 68,
+        "type": "git",
+        "url": "ssh://git@gitea.com/tyler274/dabney-moe.git"
+      },
+      "original": {
+        "dir": "crates/workspace-tools/sandbox",
+        "type": "git",
+        "url": "ssh://git@gitea.com/tyler274/dabney-moe.git"
       }
     },
     "nixos-wsl": {
@@ -512,7 +512,6 @@
     "root": {
       "inputs": {
         "aagl": "aagl",
-        "coda-sandbox": "coda-sandbox",
         "elyld": "elyld",
         "elymalloc": "elymalloc",
         "hermes-agent": "hermes-agent",
@@ -520,6 +519,7 @@
         "kde-wayland-agent-tools": "kde-wayland-agent-tools",
         "lanzaboote": "lanzaboote",
         "mini-diarium": "mini-diarium",
+        "mole-sandbox": "mole-sandbox",
         "nixos-wsl": "nixos-wsl",
         "nixpkgs": "nixpkgs",
         "nixpkgs-stable": "nixpkgs-stable",

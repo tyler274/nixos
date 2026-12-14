@@ -97,7 +97,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for service in coda-sandbox ungate; do
+          for service in mole-sandbox ungate; do
             enabled=$(nix eval --no-write-lock-file --json ".#nixosConfigurations.Cyrene.config.services.${service}.enable")
             if [[ "$enabled" != true ]]; then
               echo "::error::Cyrene services.${service}.enable is not true; hosted evaluation would miss coverage."

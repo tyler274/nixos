@@ -125,7 +125,7 @@
       };
       # Cyrene's agent sandbox (hosts/cyrene/coda-sandbox.nix). Its own
       # key, and nothing of the host's forwarded into the container.
-      "coda-agent" = lib.hm.dag.entryBefore [ "*" ] {
+      "coda-agent mole-agent" = lib.hm.dag.entryBefore [ "*" ] {
         HostName = "10.233.1.2";
         User = "agent";
         IdentityFile = "~/.ssh/coda-agent";

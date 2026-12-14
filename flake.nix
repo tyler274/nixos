@@ -72,14 +72,14 @@
       url = "github:tyler274/kde-wayland-agent-tools";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    # Cyrene's Coda agent sandbox: the coda-sandbox binary and its NixOS
-    # module (hosts/cyrene/coda-sandbox.nix sets Cyrene's values).
-    coda-sandbox = {
-      url = "git+ssh://git@github.com/tyler274/coda-rust?dir=crates/workspace-tools/sandbox";
+    # Cyrene's agent sandbox: the mole-sandbox binary and its NixOS
+    # module from dabney-moe (hosts/cyrene/coda-sandbox.nix sets Cyrene's values).
+    mole-sandbox = {
+      url = "git+ssh://git@gitea.com/tyler274/dabney-moe.git?dir=crates/workspace-tools/sandbox";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    # Coda's ungate fork: the model proxy that keeps the Claude and ChatGPT
-    # sign-ins for the agent sandbox and Cursor (hosts/cyrene/coda-sandbox.nix).
+    # Model proxy that keeps the Claude and ChatGPT sign-ins for the agent
+    # sandbox and Cursor (hosts/cyrene/coda-sandbox.nix).
     ungate = {
       url = "git+ssh://git@github.com/tyler274/ungate-coda";
       inputs.nixpkgs.follows = "nixpkgs";

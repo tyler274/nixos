@@ -5,15 +5,15 @@
   ...
 }:
 
-# Cyrene's Coda agent sandbox. The module, its options and its docs live in
-# coda-rust's crates/workspace-tools/sandbox flake (input coda-sandbox; its
+# Cyrene's agent sandbox. The module, its options and its docs live in
+# dabney-moe's crates/workspace-tools/sandbox flake (input mole-sandbox; its
 # README.md there).
 let
   inherit (import ./zfs/lib.nix { inherit lib; }) agentsPoolCreated;
 in
 {
   imports = [
-    inputs.coda-sandbox.nixosModules.default
+    inputs.mole-sandbox.nixosModules.default
     inputs.ungate.nixosModules.default
   ];
 
@@ -25,25 +25,27 @@ in
     enable = agentsPoolCreated;
     hosts = [
       "127.0.0.1"
-      config.services.coda-sandbox.hostAddress
+      config.services.mole-sandbox.hostAddress
     ];
   };
 
   systemd.user.services.ungate = lib.mkIf agentsPoolCreated {
     # NixOS installs user units for every user manager. Only the sandbox owner
     # should open this port and the existing account database in their home.
-    unitConfig.ConditionUser = config.services.coda-sandbox.user;
+    unitConfig.ConditionUser = config.services.mole-sandbox.user;
     # Keep the proxy up even after a clean exit, so Cursor's extension finds it
     # healthy on startup and adopts it instead of spawning its own copy. The
     # ungate module sets on-failure; RestartSec stays at its 2s.
     serviceConfig.Restart = lib.mkForce "always";
   };
 
-  services.coda-sandbox = {
+  services.mole-sandbox = {
     # The sandbox lives on the agents pool (zfs/agents.nix).
     enable = agentsPoolCreated;
     user = "luluco";
     requires = [ "agents-pool.service" ];
+    # Cyrene's existing ZFS datasets (hosts/cyrene/zfs/agents.nix) mount under /agents/coda.
+    paths.root = "/agents/coda";
     uidBase = 655360;
     hostAddress = "10.233.1.1";
     localAddress = "10.233.1.2";
