@@ -147,14 +147,9 @@
           extraArgs = [ hideSystemMalloc ];
         };
         microsoft-edge = {
-          executable = "${pkgs.microsoft-edge}/bin/microsoft-edge";
+          executable = "${pkgs.microsoft-edge}/bin/microsoft-edge --enable-features=WebRTCPipeWireCapturer,UseOzonePlatform,WaylandWindowDecorations --ozone-platform=wayland";
           profile = "${pkgs.firejail}/etc/firejail/microsoft-edge.profile";
-          extraArgs = [
-            hideSystemMalloc
-            "--enable-features=WebRTCPipeWireCapturer"
-            "--enable-features=UseOzonePlatform,WaylandWindowDecorations"
-            "--ozone-platform=wayland"
-          ];
+          extraArgs = [ hideSystemMalloc ];
         };
         fractal = {
           executable = "${pkgs.fractal}/bin/fractal";
