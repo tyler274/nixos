@@ -21,27 +21,33 @@ let
   # Patch `mkDerivation` instead so every package — gcc, binutils, glibc,
   # the kernel, bootstrap stages — gets Wild without rebuilding the
   # compiler just to swap `ld`.
-  # ElyLD has no elf_i386 backend ("Emulation 'elf_i386' is not yet
-  # supported"). Overlays are re-applied for pkgsi686Linux, so without this
-  # gate every 32-bit derivation (Steam/Wine deps) would link through it
-  # and fail.
+  # Supported Linux ELF targets in ElyLD (including 32-bit elf_i386 for
+  # pkgsi686Linux Steam/Wine deps).
   elyldTargets =
     p:
     p.isLinux
-    && (p.isx86_64 || p.isAarch64 || p.isRiscV64 || p.isLoongArch64 || (p.isPower64 && p.isLittleEndian));
+    && (
+      p.isx86_64
+      || p.isi686
+      || p.isAarch64
+      || p.isRiscV64
+      || p.isLoongArch64
+      || (p.isPower64 && p.isLittleEndian)
+    );
 
   injectWild =
     wildLd: stdenv:
-    if !elyldTargets stdenv.hostPlatform then
+    if !elyldTargets stdenv.hostPlatform || (stdenv._elyldInjected or false) then
       stdenv
     else
     let
       oldMk = stdenv.mkDerivation;
       addWild =
         args:
-        # Do not inspect `name`/`pname`: webkitgtk and other finalAttrs
-        # packages compute `name` from `finalAttrs.version`, and hasInfix
-        # on that loops make-derivation's args fixpoint (NMH / Firefox).
+        # Do not inspect `name`/`pname` or compare derivations inside
+        # `nativeBuildInputs` (e.g. `builtins.elem`): forcing inputs during
+        # `mkDerivation` arg assembly loops fixpoints (`perl`, `webkitgtk`,
+        # `finalAttrs` packages). `setup-hook` deduplicates flags idempotently.
         # cc-wrapper and bintools-wrapper use stdenvNoCC, which this
         # overlay does not wrap, so they never see elyld-ld.
         if args.dontUseWildLinker or args.dontUseElyldLinker or false then
@@ -54,10 +60,49 @@ let
     in
     stdenv
     // {
+      _elyldInjected = true;
       # mkDerivation accepts either an attrset or `finalAttrs: attrset`.
       mkDerivation =
         args: oldMk (if lib.isFunction args then (finalAttrs: addWild (args finalAttrs)) else addWild args);
     };
+
+  # nixpkgs' buildLinux (common-flags.nix) passes absolute paths for unwrapped
+  # CC (`gcc-wrapper` is bypassed), unwrapped LD (GNU binutils), and HOSTLD
+  # (GNU binutils-wrapper), bypassing PATH and NIX_CFLAGS_LINK completely.
+  # Append ElyLD overrides via extraMakeFlags so configfile (Kconfig ld/cc
+  # probes), vmlinux, vdso, bzImage, in-tree modules, and kernel.commonMakeFlags
+  # (inherited by out-of-tree modules like zfs and nvidia via kernelModuleMakeFlags)
+  # all genuinely link with ElyLD.
+  wrapBuildLinux =
+    final: prev:
+    if !elyldTargets prev.stdenv.hostPlatform then
+      prev.buildLinux
+    else
+      args:
+      let
+        kernelStdenv = args.stdenv or final.stdenv;
+        ccName = if kernelStdenv.cc.isClang then "clang" else "gcc";
+        extraCcArg = lib.optionalString kernelStdenv.cc.isClang " -Wno-unused-command-line-argument";
+        elyldKernelCc = final.writeTextFile {
+          name = "elyld-kernel-cc";
+          executable = true;
+          destination = "/bin/${ccName}";
+          text = ''
+            #!${final.runtimeShell}
+            exec ${lib.getExe kernelStdenv.cc.cc} -B${final.elyld-ld}/unwrapped-ld-prefix${extraCcArg} "$@"
+          '';
+        };
+      in
+      prev.buildLinux (
+        args
+        // {
+          extraMakeFlags = (args.extraMakeFlags or [ ]) ++ [
+            "CC=${elyldKernelCc}/bin/${ccName}"
+            "LD=${final.elyld-ld}/unwrapped-ld-prefix/ld"
+            "HOSTLD=${final.elyld-ld}/ld-prefix/ld"
+          ];
+        }
+      );
 in
 {
   # Make ElyLD the stdenv linker. `pkgs.elyld` comes from overlays/wild.nix
@@ -73,6 +118,22 @@ in
       final: prev: {
         stdenv = injectWild final.elyld-ld prev.stdenv;
         clangStdenv = injectWild final.elyld-ld prev.clangStdenv;
+        buildLinux = wrapBuildLinux final prev;
+        # makeBinaryWrapper explicitly clears `local NIX_CFLAGS_LINK=` when
+        # compiling C wrappers in postFixup (e.g. systemd-crypt{enroll,setup}),
+        # which would silently fall back to GNU ld unless ElyLD's -B prefix is
+        # preserved in its setup-hook.
+        makeBinaryWrapper =
+          if !elyldTargets prev.stdenv.hostPlatform then
+            prev.makeBinaryWrapper
+          else
+            prev.makeBinaryWrapper.overrideAttrs (old: {
+              buildCommand = (old.buildCommand or "") + ''
+                substituteInPlace "$out/nix-support/setup-hook" \
+                  --replace-fail '-Wall -Werror -Wpedantic' \
+                                 '-B${final.elyld-ld}/ld-prefix -Wall -Werror -Wpedantic'
+              '';
+            });
       }
     ))
     # Same ccache.packageNames hook mold.nix used. Cyrene's list is

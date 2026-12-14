@@ -156,7 +156,8 @@
       # rsync 3.5.0 partial-retry hook on i686; see the file.
       rsyncFixOverlay = import ./overlays/rsync-fixes.nix;
 
-      # elfutils 0.195 tests that assume GNU ld defaults; see the file.
+      # Fixes tests/backtrace-data.c maps_lookup for packed PT_LOAD DSOs
+      # (ElyLD/lld/mold) when glibc itself is linked without -z separate-code.
       elfutilsFixOverlay = import ./overlays/elfutils-fixes.nix;
 
       # Hides /etc/ld-nix.so.preload for Mozilla/Chromium/Electron launchers
@@ -213,14 +214,7 @@
                   elfutilsFixOverlay
                 ]
                 ++ [
-                  # Keep ElyMalloc available for the runtime allocator, but use
-                  # stock mold for binary-cache compatibility. ElyMalloc's mold
-                  # override passes `mimalloc`, which newer nixpkgs no longer accepts.
-                  (final: prev:
-                    builtins.removeAttrs (inputs.elymalloc.overlays.default final prev) [
-                      "mold-unwrapped"
-                    ]
-                  )
+                  inputs.elymalloc.overlays.default
                   # After elymalloc. Builds GitHub ElyLD in a nested
                   # nixpkgs (see overlays/wild.nix). Does not change
                   # stdenv (see modules/nixos/wild.nix).

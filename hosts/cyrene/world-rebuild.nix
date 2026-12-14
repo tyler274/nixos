@@ -22,12 +22,22 @@ let
   gated = file: lib.mkIf cfg.enable (import file args);
 in
 {
-  options.cyrene.worldRebuild.enable = lib.mkEnableOption "the znver5 + ElyLD from-source world rebuild";
+  options.cyrene.worldRebuild = {
+    enable = lib.mkEnableOption "the znver5 + ElyLD from-source world rebuild";
+    useCcache = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = ''
+        Enable persistent ccache during world rebuilds. Disable for isolated
+        sandbox or VM test builds where /var/cache/ccache is not mounted.
+      '';
+    };
+  };
 
   config = lib.mkMerge [
     (gated ../../modules/nixos/wild.nix)
     (gated ../../modules/nixos/rustc-elymalloc.nix)
-    (gated ../../modules/nixos/ccache.nix)
+    (lib.mkIf (cfg.enable && cfg.useCcache) (import ../../modules/nixos/ccache.nix args))
 
     (lib.mkIf cfg.enable {
       # Target the Ryzen 9 9950X3D (Zen 5); overrides the plain x86_64-linux
