@@ -75,11 +75,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797220116,
-        "narHash": "sha256-ns7ur/BBoTHkimoH2yJ8XdW2RidWWYBL6V9G69VukiE=",
+        "lastModified": 1797280877,
+        "narHash": "sha256-w9O4VgbOBfXYyoLzQ0vm+KqIcr/iIMwvPxLhSQvBRos=",
         "owner": "tyler274",
         "repo": "ElyLD",
-        "rev": "2725602c4195ce942a59507ef27f9dd58b20a250",
+        "rev": "d8582819161e948633f3e09d5f577d69f6017c92",
         "type": "github"
       },
       "original": {
