@@ -96,6 +96,42 @@ let
         }
       );
 
+  # Inside pkgsi686Linux we intentionally run 64-bit x86_64 elyld-unwrapped
+  # (buildSystem = "x86_64-linux") while gcc/gfortran are 32-bit i686 binaries.
+  # When 32-bit GCC invokes LTO (`-plugin .../i686-unknown-linux-gnu/.../liblto_plugin.so`),
+  # 64-bit elyld cannot dlopen() an ELFCLASS32 plugin. GCC's liblto_plugin.so
+  # is a target-agnostic host proxy that forks the target `-plugin-opt=.../lto-wrapper`,
+  # so rewriting `-plugin .../liblto_plugin.so` to pkgsBuildWild's 64-bit GCC
+  # liblto_plugin.so lets 64-bit elyld drive 32-bit i686 LTO cleanly without
+  # affecting any x86_64 derivation hashes.
+  elyldExec =
+    if prev.stdenv.hostPlatform.system == "i686-linux" && buildSystem == "x86_64-linux" then
+      let
+        hostLtoPlugin = "${pkgsBuildWild.stdenv.cc.cc}/libexec/gcc/${pkgsBuildWild.stdenv.hostPlatform.config}/${pkgsBuildWild.stdenv.cc.cc.version}/liblto_plugin.so";
+      in
+      pkgsBuildWild.writeShellScript "elyld-i686-lto-shim" ''
+        args=()
+        next_plugin=0
+        for a in "$@"; do
+          if [ "$next_plugin" = 1 ]; then
+            next_plugin=0
+            case "$a" in
+              */liblto_plugin.so|*/liblto_plugin.so.*) a="${hostLtoPlugin}" ;;
+            esac
+          else
+            case "$a" in
+              -plugin|--plugin) next_plugin=1 ;;
+              -plugin=*/liblto_plugin.so|-plugin=*/liblto_plugin.so.*) a="-plugin=${hostLtoPlugin}" ;;
+              --plugin=*/liblto_plugin.so|--plugin=*/liblto_plugin.so.*) a="--plugin=${hostLtoPlugin}" ;;
+            esac
+          fi
+          args+=("$a")
+        done
+        exec ${lib.getExe elyldUnwrapped} "''${args[@]}"
+      ''
+    else
+      lib.getExe elyldUnwrapped;
+
   # nixpkgs `wild` bakes `buildPackages.wild-unwrapped` into extraBuildCommands
   # at eval time, so overlaying only the unwrapped attr leaves the wrapper
   # pointing at nixpkgs' binary. Re-wrap against this tree, with the nested
@@ -106,10 +142,10 @@ let
   elyldWrapped = pkgsForWild.wrapBintoolsWith {
     bintools = elyldUnwrapped;
     extraBuildCommands = ''
-      wrap elyld ${ldWrapper} ${lib.getExe elyldUnwrapped}
-      wrap ld.elyld ${ldWrapper} ${lib.getExe elyldUnwrapped}
-      wrap ${targetPrefix}ld.elyld ${ldWrapper} ${lib.getExe elyldUnwrapped}
-      wrap ${targetPrefix}ld ${ldWrapper} ${lib.getExe elyldUnwrapped}
+      wrap elyld ${ldWrapper} ${elyldExec}
+      wrap ld.elyld ${ldWrapper} ${elyldExec}
+      wrap ${targetPrefix}ld.elyld ${ldWrapper} ${elyldExec}
+      wrap ${targetPrefix}ld ${ldWrapper} ${elyldExec}
     '';
   };
 
@@ -132,8 +168,8 @@ let
 
   elyldLd = pkgsForWild.runCommand "elyld-ld" { } ''
     mkdir -p $out/bin $out/ld-prefix $out/unwrapped-ld-prefix $out/nix-support
-    ln -sf ${lib.getExe elyldUnwrapped} $out/bin/elyld
-    ln -sf ${lib.getExe elyldUnwrapped} $out/bin/ld.elyld
+    ln -sf ${elyldExec} $out/bin/elyld
+    ln -sf ${elyldExec} $out/bin/ld.elyld
 
     # Wrapped ElyLD (nix ld-wrapper -> DT_RUNPATH) for userspace & Kbuild HOSTLD.
     # Expose ld, ld.elyld, ld.bfd, and target/triplet-prefixed names so callers
@@ -148,7 +184,7 @@ let
     # Unwrapped ElyLD for bare-metal kernel/module Kbuild links (LD / CC -B),
     # where nix's ld-wrapper must not inject userspace rpath or dynamic-linker flags.
     for name in ld ld.bfd ld.elyld ${targetPrefix}ld ${targetPrefix}ld.bfd ${targetPrefix}ld.elyld ${hostConfig}-ld ${hostConfig}-ld.bfd ${hostConfig}-ld.elyld; do
-      ln -sf ${lib.getExe elyldUnwrapped} "$out/unwrapped-ld-prefix/$name"
+      ln -sf ${elyldExec} "$out/unwrapped-ld-prefix/$name"
     done
 
     cat > $out/nix-support/setup-hook <<'HOOK'
