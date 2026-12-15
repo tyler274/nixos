@@ -87,6 +87,10 @@ let
       ${rtBenchBin}/bin/curie-rt-bench-guest --segv-recovery
       finish $?
     fi
+    if [ "$mode" = "cpu-features" ]; then
+      ${rtBenchBin}/bin/curie-rt-bench-guest --cpu-features
+      finish $?
+    fi
 
     # Ensure RT throttling does not interfere with deterministic SCHED_FIFO/DEADLINE runs.
     echo -1 > /proc/sys/kernel/sched_rt_runtime_us 2>/dev/null || true

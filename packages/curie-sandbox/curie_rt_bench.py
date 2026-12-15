@@ -109,9 +109,54 @@ def evaluate_segv_recovery(
     return failures
 
 
+def evaluate_cpu_features(
+    report: dict,
+    require_avx512: bool = False,
+    require_xsave: bool = False,
+    require_arat: bool = False,
+    require_clzero: bool = False,
+) -> list[str]:
+    """Validate M6.5 CPU features & SIMD/XSAVE/CLZERO/TSC parity results."""
+    failures: list[str] = []
+    cf = report.get("cpu_features")
+    if not isinstance(cf, dict):
+        return ["missing cpu_features payload in CURIE_RT_BENCH_JSON"]
+
+    timers = cf.get("timers") or {}
+    xsave = cf.get("xsave") or {}
+    mem = cf.get("memory_security") or {}
+    parity = cf.get("parity_checks") or {}
+
+    if not timers.get("tsc_monotonic_ok"):
+        failures.append("timers.tsc_monotonic_ok is false")
+    if timers.get("rdtscp") and not timers.get("rdtscp_ok"):
+        failures.append("timers.rdtscp advertised but rdtscp_ok is false")
+
+    for key in ("avx2_status", "avx512f_status", "clzero_status", "erms_status", "rdrand_status", "rdseed_status"):
+        if parity.get(key) == "fail":
+            failures.append(f"parity_checks.{key} failed")
+
+    if require_avx512 and parity.get("avx512f_status") != "pass":
+        failures.append(
+            f"AVX-512F parity required but status={parity.get('avx512f_status')!r} (os_avx512={xsave.get('os_avx512')})"
+        )
+    if require_xsave and not (xsave.get("xsave") and xsave.get("osxsave")):
+        failures.append(f"XSAVE/OSXSAVE required but xsave={xsave.get('xsave')} osxsave={xsave.get('osxsave')}")
+    if require_arat and not (timers.get("arat") or timers.get("tsc_deadline")):
+        failures.append("ARAT or TSC-Deadline one-shot timer required but neither advertised")
+    if require_clzero and parity.get("clzero_status") != "pass":
+        failures.append(
+            f"CLZERO parity required but status={parity.get('clzero_status')!r} (clzero={mem.get('clzero')})"
+        )
+
+    return failures
+
+
 def build_firecracker_cmd(args: argparse.Namespace, log_path: Path) -> list[str]:
     if args.segv_recovery:
         extra = "curie_rt_mode=segv-recovery"
+    elif args.cpu_features:
+        extra = "curie_rt_mode=cpu-features"
     else:
         extra = (
             f"curie_rt_loops={args.loops} "
@@ -191,6 +236,15 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="In --segv-recovery mode, fail unless userfaultfd_user_mode reports status=pass",
     )
+    ap.add_argument(
+        "--cpu-features",
+        action="store_true",
+        help="Run M6.5 Zen 5 / x86_64 CPUID, XSAVE, AVX2/AVX-512F signal-preserve, CLZERO, ERMS, RDRAND/RDSEED, TSC/ARAT parity suite",
+    )
+    ap.add_argument("--require-avx512", action="store_true", help="In --cpu-features mode, require live AVX-512F parity + ZMM signal preservation")
+    ap.add_argument("--require-xsave", action="store_true", help="In --cpu-features mode, require XSAVE + OSXSAVE")
+    ap.add_argument("--require-arat", action="store_true", help="In --cpu-features mode, require ARAT or TSC-Deadline one-shot timer")
+    ap.add_argument("--require-clzero", action="store_true", help="In --cpu-features mode, require live CLZERO 64-byte zeroing parity")
     ap.add_argument("--loops", type=int, default=300, help="cyclictest iterations (default: 300)")
     ap.add_argument("--interval-us", type=int, default=1000, help="cyclictest period in microseconds (default: 1000)")
     ap.add_argument("--pi-iters", type=int, default=60, help="PI mutex iterations (default: 60)")
@@ -214,6 +268,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap = build_parser()
     args = ap.parse_args(argv)
 
+    if args.segv_recovery and args.cpu_features:
+        ap.error("--segv-recovery and --cpu-features are mutually exclusive")
+
     with tempfile.TemporaryDirectory(prefix="curie-rt-bench.") as td:
         log_path = Path(args.log).resolve() if args.log else (Path(td) / "serial.log")
         try:
@@ -222,25 +279,40 @@ def main(argv: Sequence[str] | None = None) -> int:
             sys.stderr.write(f"curie-rt-bench: {err}\n")
             return 2
 
+        base_mode = "linux-oracle" if (args.linux_oracle or not args.kernel) else "custom-kernel"
+        if args.segv_recovery:
+            mode_label = f"{base_mode}:segv-recovery"
+        elif args.cpu_features:
+            mode_label = f"{base_mode}:cpu-features"
+        else:
+            mode_label = base_mode
+
         if args.dry_run:
-            base_mode = "linux-oracle" if (args.linux_oracle or not args.kernel) else "custom-kernel"
+            if args.segv_recovery:
+                thresholds = {"require_uffd": args.require_uffd}
+            elif args.cpu_features:
+                thresholds = {
+                    "require_avx512": args.require_avx512,
+                    "require_xsave": args.require_xsave,
+                    "require_arat": args.require_arat,
+                    "require_clzero": args.require_clzero,
+                }
+            else:
+                thresholds = {
+                    "max_p99_us": args.max_p99_us,
+                    "max_jitter_us": args.max_jitter_us,
+                    "require_pi": args.require_pi,
+                    "require_deadline": args.require_deadline,
+                }
             print(
                 json.dumps(
                     {
                         "dry_run": True,
-                        "mode": f"{base_mode}:segv-recovery" if args.segv_recovery else base_mode,
+                        "mode": mode_label,
                         "segv_recovery": args.segv_recovery,
+                        "cpu_features": args.cpu_features,
                         "command": cmd,
-                        "thresholds": (
-                            {"require_uffd": args.require_uffd}
-                            if args.segv_recovery
-                            else {
-                                "max_p99_us": args.max_p99_us,
-                                "max_jitter_us": args.max_jitter_us,
-                                "require_pi": args.require_pi,
-                                "require_deadline": args.require_deadline,
-                            }
-                        ),
+                        "thresholds": thresholds,
                     },
                     indent=2,
                 )
@@ -259,6 +331,14 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         if args.segv_recovery:
             violations = evaluate_segv_recovery(report, require_uffd=args.require_uffd)
+        elif args.cpu_features:
+            violations = evaluate_cpu_features(
+                report,
+                require_avx512=args.require_avx512,
+                require_xsave=args.require_xsave,
+                require_arat=args.require_arat,
+                require_clzero=args.require_clzero,
+            )
         else:
             violations = evaluate_thresholds(
                 report,
@@ -267,9 +347,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 require_pi=args.require_pi,
                 require_deadline=args.require_deadline,
             )
-        base_mode = "linux-oracle" if (args.linux_oracle or not args.kernel) else "custom-kernel"
         envelope = {
-            "mode": f"{base_mode}:segv-recovery" if args.segv_recovery else base_mode,
+            "mode": mode_label,
             "passed": len(violations) == 0,
             "violations": violations,
             "results": report,
