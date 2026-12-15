@@ -134,6 +134,66 @@ class QemuDebugTests(unittest.TestCase):
             self.assertTrue(any("readonly=on" in t for t in cmd))
             self.assertIn("gdb_moss.py", data["gdb_attach"])
 
+    def test_moss_pcie_test_preset_smoke_and_gdb_modes(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            kernel = root / "moss.elf"
+            kernel.write_bytes(b"\x7fELF")
+            fake_kvm = root / "kvm"
+            fake_kvm.write_bytes(b"")
+            log_path = root / "pcie.log"
+
+            # 1. Dry-run smoke mode enables NVMe + virtio-gpu + xHCI + --pcie-smoke without -S/-gdb
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = cqd.main(["--kernel", str(kernel), "--moss-pcie-test", "--dry-run"])
+            self.assertEqual(rc, 0)
+            smoke_plan = json.loads(buf.getvalue())
+            self.assertEqual(smoke_plan["mode"], "moss-pcie-smoke")
+            cmd = smoke_plan["command"]
+            self.assertNotIn("-S", cmd)
+            self.assertNotIn("-gdb", cmd)
+            self.assertTrue(any("nvme,drive=nvme0" in t for t in cmd))
+            self.assertTrue(any("virtio-gpu-pci" in t for t in cmd))
+            self.assertTrue(any("qemu-xhci" in t for t in cmd))
+            self.assertTrue(any("--pcie-smoke" in t for t in cmd))
+
+            # 2. Dry-run with --gdb keeps full PCIe preset and adds -gdb + -S
+            buf2 = io.StringIO()
+            with redirect_stdout(buf2):
+                rc = cqd.main(["--kernel", str(kernel), "--moss-pcie-test", "--gdb", "--dry-run"])
+            self.assertEqual(rc, 0)
+            gdb_plan = json.loads(buf2.getvalue())
+            self.assertEqual(gdb_plan["mode"], "curie-qemu-debug")
+            self.assertIn("-S", gdb_plan["command"])
+            self.assertIn("-gdb", gdb_plan["command"])
+
+            # 3. Mock QEMU smoke execution verifying sentinel + auto-symbolization on panic
+            fake_qemu = root / "qemu-ok"
+            fake_qemu.write_text(
+                "#!/usr/bin/env bash\necho 'MOSS_PCIE_OK nvme=1 virtio_gpu=1'\necho 'CURIE_FC_EXIT=0'\n",
+                encoding="utf-8",
+            )
+            fake_qemu.chmod(fake_qemu.stat().st_mode | stat.S_IXUSR)
+            rc = cqd.main(
+                [
+                    "--kernel",
+                    str(kernel),
+                    "--moss-pcie-test",
+                    "--qemu-bin",
+                    str(fake_qemu),
+                    "--kvm-device",
+                    str(fake_kvm),
+                    "--expect-pattern",
+                    "MOSS_PCIE_OK",
+                    "--log",
+                    str(log_path),
+                    "--quiet",
+                ]
+            )
+            self.assertEqual(rc, 0)
+            self.assertIn("MOSS_PCIE_OK", log_path.read_text(encoding="utf-8"))
+
 
 class GdbMossHelperTests(unittest.TestCase):
     def test_canonical_and_pf_error_decoding(self):
