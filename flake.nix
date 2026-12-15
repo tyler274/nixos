@@ -254,6 +254,11 @@
         mossElyldProbe = mossNixosGuest.moss-elyld-probe;
         inherit nixpkgs inputs system;
       };
+      curieZfsOracle = import ./packages/curie-sandbox/zfs-oracle.nix {
+        lib = nixpkgs.lib;
+        pkgs = pinnedPkgs;
+        curieFirecracker = curieSandbox.curie-firecracker;
+      };
       cyreneSproutVerification = import ./tests/cyrene-sprout-eval.nix {
         pkgs = pinnedPkgs;
         inherit nixpkgs inputs system;
@@ -292,6 +297,10 @@
           moss-nixos-systemd-rootfs
           moss-nixos-systemd-manifest
           moss-nixos-systemd-runner
+          ;
+        inherit (curieZfsOracle)
+          curie-zfs-oracle
+          curie-zfs-oracle-guest
           ;
         cyrene-sprout-ovmf-test = cyreneSproutVerification.ovmfTest;
         sprout-nixos-tool-elyld = cyreneSproutVerification.sproutNixosToolElyld;
@@ -334,6 +343,10 @@
         moss-nixos-systemd-runner = {
           type = "app";
           program = "${mossNixosSystemd.moss-nixos-systemd-runner}/bin/moss-nixos-systemd-runner";
+        };
+        curie-zfs-oracle = {
+          type = "app";
+          program = "${curieZfsOracle.curie-zfs-oracle}/bin/curie-zfs-oracle";
         };
         cyrene-sprout-ovmf-test = {
           type = "app";

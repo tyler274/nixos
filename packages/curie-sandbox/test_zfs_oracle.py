@@ -1,0 +1,142 @@
+"""Offline unit tests for curie_zfs_oracle zdb parsers, bit-flip helpers, and CLI dry-run."""
+
+from contextlib import redirect_stdout
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+import curie_zfs_oracle as czo
+
+
+SAMPLE_ZDB_L = """
+------------------------------------
+LABEL 0
+------------------------------------
+    version: 5000
+    name: 'plain'
+    state: 0
+    txg: 4
+    pool_guid: 1234567890123456789
+    vdev_tree:
+        type: 'disk'
+        id: 0
+        guid: 9876543210987654321
+        ashift: 12
+    labels = 0 1 2 3
+------------------------------------
+Uberblock[0]
+    magic = 0000000000bab10c
+    version = 5000
+    txg = 4
+    guid_sum = 1111111111111111111
+    timestamp = 1765800000
+    rootbp = DVA[0]=<0:1000:200> [L0 DMU objset] fletcher4 uncompressed
+------------------------------------
+Uberblock[5]
+    magic = 0000000000bab10c
+    version = 5000
+    txg = 9
+    guid_sum = 1111111111111111111
+    timestamp = 1765800042 UTC = Tue Dec 15 15:13:05 2026
+    bp = DVA[0]=<0:4000:200> [L0 DMU objset] fletcher4 uncompressed
+    labels = 0 1 2 3
+------------------------------------
+LABEL 1
+------------------------------------
+    version: 5000
+    name: 'plain'
+"""
+
+
+class ZfsOracleTests(unittest.TestCase):
+    def test_parse_zdb_labels_extracts_active_highest_txg_uberblock(self):
+        parsed = czo.parse_zdb_labels(SAMPLE_ZDB_L)
+        self.assertEqual(parsed["pool_name"], "plain")
+        self.assertEqual(parsed["pool_guid"], 1234567890123456789)
+        self.assertEqual(parsed["version"], 5000)
+        self.assertEqual(parsed["ashift"], 12)
+        self.assertEqual(parsed["labels_unpacked"], [0, 1, 2, 3])
+        self.assertEqual(parsed["uberblock_count"], 2)
+        ub = parsed["active_uberblock"]
+        self.assertIsNotNone(ub)
+        self.assertEqual(ub["slot"], 5)
+        self.assertEqual(ub["txg"], 9)
+        self.assertEqual(ub["magic"], 0x00BAB10C)
+        self.assertEqual(ub["timestamp"], 1765800042)
+        self.assertIn("DVA[0]=<0:4000:200>", ub["rootbp"])
+        self.assertEqual(ub["labels"], [0, 1, 2, 3])
+
+    def test_parse_zdb_bbcc_clean_and_corrupt(self):
+        clean = "Traversing all blocks to verify checksums and verify nothing leaked ...\n\n\tNo leaks (block sum matches space maps exactly)\n"
+        res = czo.parse_zdb_bbcc(clean)
+        self.assertTrue(res["verified_clean"])
+        self.assertEqual(res["checksum_errors"], 0)
+        self.assertEqual(res["leaked_bytes"], 0)
+
+        bad = "Error counts:\n\terrno  count\n\t   52  3\n\nleaked space: 4096\n"
+        bad_res = czo.parse_zdb_bbcc(bad)
+        self.assertFalse(bad_res["verified_clean"])
+        self.assertEqual(bad_res["checksum_errors"], 3)
+        self.assertEqual(bad_res["leaked_bytes"], 4096)
+
+    def test_label_offsets_and_flip_bytes_copy(self):
+        size = 64 * 1024 * 1024
+        offs = czo.label_offsets(size)
+        self.assertEqual(offs, [0, 262144, size - 524288, size - 262144])
+        self.assertEqual(czo.uberblock_slot_size(9), 1024)
+        self.assertEqual(czo.uberblock_slot_size(12), 4096)
+
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "src.bin"
+            dst = Path(td) / "dst.bin"
+            src.write_bytes(b"\x00\xAA\x55\xFF")
+            czo.flip_bytes_copy(src, dst, [1, 3])
+            self.assertEqual(dst.read_bytes(), b"\x00\x55\x55\x00")
+
+    def test_cli_dry_run_generate_and_verify(self):
+        with tempfile.TemporaryDirectory() as td:
+            guest = Path(td) / "guest"
+            guest.mkdir()
+            out_dir = Path(td) / "fixtures"
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = czo.main(
+                    [
+                        "--guest-dir",
+                        str(guest),
+                        "--dry-run",
+                        "generate",
+                        "--out",
+                        str(out_dir),
+                        "--suite",
+                        "all",
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            gen_plan = json.loads(buf.getvalue())
+            self.assertTrue(gen_plan["dry_run"])
+            self.assertEqual(gen_plan["request"]["mode"], "generate")
+            self.assertGreaterEqual(gen_plan["exchange_mb"], 320)
+
+            buf2 = io.StringIO()
+            with redirect_stdout(buf2):
+                rc = czo.main(
+                    [
+                        "--guest-dir",
+                        str(guest),
+                        "--dry-run",
+                        "verify",
+                        str(Path(td) / "pool.img"),
+                        "--passphrase",
+                        "supersecret",
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            ver_plan = json.loads(buf2.getvalue())
+            self.assertEqual(ver_plan["request"]["passphrase"], "<redacted>")
+
+
+if __name__ == "__main__":
+    unittest.main()
