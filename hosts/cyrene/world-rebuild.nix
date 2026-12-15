@@ -218,6 +218,17 @@ in
         narinfo-cache-negative-ttl = 86400;
       };
 
+      # NixOS declarative containers inherit `nixpkgs.hostPlatform` (znver5)
+      # from the host without inheriting `nixpkgs.overlays` (`wild.nix`,
+      # `znver5-fixes`, `cachedPackages`), which otherwise builds a duplicate
+      # GNU-ld znver5 world without znver5 fixes (e.g. failing libjpeg-turbo
+      # CTest #283). Reuse the host's configured `pkgs` so the sandbox
+      # container links with ElyLD, inherits all znver5 fixes, and avoids
+      # rebuilding thousands of duplicate derivations.
+      services.mole-sandbox.container.config = lib.mkIf (config.services.mole-sandbox.enable or false) {
+        nixpkgs.pkgs = lib.mkForce pkgs;
+      };
+
       home-manager.users.luluco = {
         # Interactive Meson/CMake linker. GCC 15 rejects `-fuse-ld=elyld`, so
         # CC_LD stays empty and collect2 finds ElyLD through `-B`, the same
