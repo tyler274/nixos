@@ -1,0 +1,98 @@
+"""Offline unit tests for curie_rt_bench JSON parser, thresholds, and CLI dry-run."""
+
+from contextlib import redirect_stdout
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+import curie_rt_bench as rt
+
+
+SAMPLE_SERIAL = (
+    "[    0.120000] Linux version 6.18.67\r\n"
+    'CURIE_RT_BENCH_JSON={"cyclictest":{"loops":300,"interval_ns":1000000,'
+    '"sched_fifo":true,"overruns":0,"min_ns":12000,"avg_ns":35000,'
+    '"p50_ns":31000,"p99_ns":95000,"p999_ns":140000,"max_ns":180000},'
+    '"pi_mutex":{"status":"pass","errno":0,"sched_fifo":true,"completed":60,'
+    '"min_ns":110000,"p50_ns":130000,"p99_ns":170000,"max_ns":210000},'
+    '"sched_deadline":{"status":"pass","errno":0,"loops":40,"period_ns":4000000,'
+    '"runtime_ns":1000000,"overruns":0,"min_ns":5000,"p50_ns":25000,'
+    '"p99_ns":90000,"max_ns":120000}}\r\n'
+    "CURIE_FC_EXIT=0\r\n"
+)
+
+
+class CurieRtBenchTests(unittest.TestCase):
+    def test_parse_rt_bench_json_handles_crlf(self):
+        parsed = rt.parse_rt_bench_json(SAMPLE_SERIAL)
+        self.assertIsNotNone(parsed)
+        self.assertEqual(parsed["cyclictest"]["p99_ns"], 95000)
+        self.assertEqual(parsed["pi_mutex"]["status"], "pass")
+        self.assertEqual(parsed["sched_deadline"]["status"], "pass")
+
+    def test_evaluate_thresholds_pass_and_violations(self):
+        parsed = rt.parse_rt_bench_json(SAMPLE_SERIAL)
+        assert parsed is not None
+        self.assertEqual(
+            rt.evaluate_thresholds(
+                parsed,
+                max_p99_us=250.0,
+                max_jitter_us=500.0,
+                require_pi=True,
+                require_deadline=True,
+            ),
+            [],
+        )
+
+        violations = rt.evaluate_thresholds(parsed, max_p99_us=50.0, max_jitter_us=100.0)
+        self.assertEqual(len(violations), 2)
+
+        unsupported_dl = json.loads(json.dumps(parsed))
+        unsupported_dl["sched_deadline"]["status"] = "unsupported"
+        unsupported_dl["sched_deadline"]["errno"] = 38
+        self.assertEqual(rt.evaluate_thresholds(unsupported_dl, require_deadline=False), [])
+        self.assertEqual(len(rt.evaluate_thresholds(unsupported_dl, require_deadline=True)), 1)
+
+    def test_cli_dry_run_linux_oracle_and_moss_kernel(self):
+        with tempfile.TemporaryDirectory() as td:
+            guest = Path(td) / "guest"
+            guest.mkdir()
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = rt.main(
+                    [
+                        "--linux-oracle",
+                        "--guest-dir",
+                        str(guest),
+                        "--loops",
+                        "500",
+                        "--interval-us",
+                        "500",
+                        "--require-pi",
+                        "--require-deadline",
+                        "--dry-run",
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            plan = json.loads(buf.getvalue())
+            self.assertTrue(plan["dry_run"])
+            self.assertEqual(plan["mode"], "linux-oracle")
+            cmd_str = " ".join(plan["command"])
+            self.assertIn("curie_rt_loops=500", cmd_str)
+            self.assertIn("curie_rt_interval_us=500", cmd_str)
+            self.assertTrue(plan["thresholds"]["require_pi"])
+
+            moss = Path(td) / "moss.elf"
+            buf2 = io.StringIO()
+            with redirect_stdout(buf2):
+                rc = rt.main(["--kernel", str(moss), "--dry-run"])
+            self.assertEqual(rc, 0)
+            plan2 = json.loads(buf2.getvalue())
+            self.assertEqual(plan2["mode"], "custom-kernel")
+            self.assertIn(str(moss.resolve()), plan2["command"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -58,15 +58,17 @@ def build_qemu_debug_command(
     nvme_serial: str = "CURIE0001",
     virtio_gpu: bool = False,
     xhci: bool = False,
+    iommu: str = "none",
     display: str = "none",
     trace_interrupts: bool = False,
     trace_log: Path | None = None,
     serial_mode: str = "mon:stdio",
 ) -> list[str]:
+    machine_spec = "q35,kernel-irqchip=split" if iommu in ("amd", "intel") else "q35"
     cmd = [
         qemu_bin,
         "-machine",
-        "q35",
+        machine_spec,
         "-smp",
         str(vcpus),
         "-m",
@@ -87,6 +89,12 @@ def build_qemu_debug_command(
         cmd.extend(["-enable-kvm", "-cpu", "host"])
     else:
         cmd.extend(["-accel", "tcg", "-cpu", "max"])
+    if iommu == "amd":
+        cmd.extend(["-device", "amd-iommu,intremap=on,device-iotlb=on"])
+    elif iommu == "intel":
+        cmd.extend(["-device", "intel-iommu,intremap=on,device-iotlb=on"])
+    elif iommu != "none":
+        raise ValueError(f"Unsupported IOMMU mode: {iommu!r}")
     if gdb_port is not None and wait_for_gdb:
         cmd.append("-S")
     if initrd is not None:
@@ -287,6 +295,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ap.add_argument("--virtio-gpu", action="store_true", help="Attach a PCIe virtio-gpu-pci device")
     ap.add_argument("--xhci", action="store_true", help="Attach a PCIe qemu-xhci controller + USB kbd/tablet")
+    ap.add_argument(
+        "--iommu",
+        choices=("none", "amd", "intel"),
+        default=None,
+        help="Attach an IOMMU device with split irqchip (amd-iommu / intel-iommu)",
+    )
     ap.add_argument("--display", default="none", help="QEMU display backend (default: none)")
     ap.add_argument("--boot-args", default=DEFAULT_BOOT_ARGS, help="Base kernel command line")
     ap.add_argument("--extra-boot-args", help="Additional kernel command-line tokens")
@@ -300,6 +314,16 @@ def build_parser() -> argparse.ArgumentParser:
             "root ports + ephemeral 64M NVMe + virtio-gpu-pci + qemu-xhci, appends "
             "--pcie-smoke to boot args, and runs automated sentinel/timeout/symbolizer "
             "capture unless --gdb is also passed"
+        ),
+    )
+    ap.add_argument(
+        "--moss-nvme-gpu-test",
+        action="store_true",
+        help=(
+            "M6.4a/M6.4c/RT-M4 Moss NVMe + virtio-gpu + AMD-Vi IOMMU preset: enables "
+            "q35 split irqchip + amd-iommu + PCIe root ports + ephemeral 64M NVMe + "
+            "virtio-gpu-pci + qemu-xhci, appends --nvme-gpu-smoke to boot args, and "
+            "runs automated sentinel/timeout/symbolizer capture unless --gdb is passed"
         ),
     )
     ap.add_argument("--gdb", action="store_true", help="Attach GDB server (-gdb/-S) even with --moss-pcie-test")
@@ -335,6 +359,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     xhci = args.xhci
     nvme_size = args.nvme_size
     boot_args = args.boot_args
+    iommu = args.iommu if args.iommu is not None else "none"
 
     if args.moss_pcie_test:
         virtio_gpu = True
@@ -344,10 +369,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         if "--pcie-smoke" not in boot_args:
             boot_args = f"{boot_args} --pcie-smoke".strip()
 
+    if args.moss_nvme_gpu_test:
+        virtio_gpu = True
+        xhci = True
+        if args.iommu is None:
+            iommu = "amd"
+        if not args.nvme and not nvme_size:
+            nvme_size = "64M"
+        if "--nvme-gpu-smoke" not in boot_args:
+            boot_args = f"{boot_args} --nvme-gpu-smoke".strip()
+
     if args.extra_boot_args:
         boot_args = f"{boot_args} {args.extra_boot_args}".strip()
 
-    smoke_mode = args.moss_pcie_test and not args.gdb
+    smoke_mode = (args.moss_pcie_test or args.moss_nvme_gpu_test) and not args.gdb
 
     temp_dir: tempfile.TemporaryDirectory[str] | None = None
     try:
@@ -379,6 +414,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             nvme_disk=nvme_path,
             virtio_gpu=virtio_gpu,
             xhci=xhci,
+            iommu=iommu,
             display=args.display,
             trace_interrupts=args.trace_interrupts,
             trace_log=Path(args.trace_log) if args.trace_log else None,
@@ -387,8 +423,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         gdb_hint = build_gdb_attach_hint(kernel, gdb_script, args.gdb_port)
 
         if args.dry_run:
+            if args.moss_nvme_gpu_test and smoke_mode:
+                mode_name = "moss-nvme-gpu-smoke"
+            elif smoke_mode:
+                mode_name = "moss-pcie-smoke"
+            else:
+                mode_name = "curie-qemu-debug"
             payload: dict[str, object] = {
-                "mode": "moss-pcie-smoke" if smoke_mode else "curie-qemu-debug",
+                "mode": mode_name,
+                "iommu": iommu,
                 "command": cmd,
             }
             if not smoke_mode:

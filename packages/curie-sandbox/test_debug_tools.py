@@ -194,6 +194,40 @@ class QemuDebugTests(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertIn("MOSS_PCIE_OK", log_path.read_text(encoding="utf-8"))
 
+    def test_moss_nvme_gpu_test_preset_enables_amd_iommu_nvme_gpu_and_gdb_mode(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            kernel = root / "moss.elf"
+            kernel.write_bytes(b"\x7fELF")
+
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = cqd.main(["--kernel", str(kernel), "--moss-nvme-gpu-test", "--dry-run"])
+            self.assertEqual(rc, 0)
+            plan = json.loads(buf.getvalue())
+            self.assertEqual(plan["mode"], "moss-nvme-gpu-smoke")
+            self.assertEqual(plan["iommu"], "amd")
+            cmd = plan["command"]
+            self.assertIn("q35,kernel-irqchip=split", cmd)
+            self.assertIn("amd-iommu,intremap=on,device-iotlb=on", cmd)
+            self.assertTrue(any("nvme,drive=nvme0" in t for t in cmd))
+            self.assertTrue(any("virtio-gpu-pci" in t for t in cmd))
+            self.assertTrue(any("--nvme-gpu-smoke" in t for t in cmd))
+            self.assertNotIn("-S", cmd)
+
+            # Verify --iommu intel override and --gdb toggle
+            buf2 = io.StringIO()
+            with redirect_stdout(buf2):
+                rc = cqd.main(
+                    ["--kernel", str(kernel), "--moss-nvme-gpu-test", "--iommu", "intel", "--gdb", "--dry-run"]
+                )
+            self.assertEqual(rc, 0)
+            plan2 = json.loads(buf2.getvalue())
+            self.assertEqual(plan2["mode"], "curie-qemu-debug")
+            self.assertEqual(plan2["iommu"], "intel")
+            self.assertIn("intel-iommu,intremap=on,device-iotlb=on", plan2["command"])
+            self.assertIn("-S", plan2["command"])
+
 
 class GdbMossHelperTests(unittest.TestCase):
     def test_canonical_and_pf_error_decoding(self):
