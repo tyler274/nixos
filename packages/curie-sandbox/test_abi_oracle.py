@@ -1,0 +1,123 @@
+"""Offline unit tests for curie_abi_oracle JSON parsing, ratchet diffing, and CLI dry-run."""
+
+from contextlib import redirect_stdout
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+import curie_abi_oracle as abi
+
+
+SAMPLE_LINUX = (
+    "[    0.200] Linux\r\n"
+    'CURIE_ABI_ORACLE_JSON={"sysname":"Linux","release":"6.18.67","machine":"x86_64",'
+    '"cases":['
+    '{"name":"mm_mmap_anon_rw_munmap","category":"mm","status":"pass","errno":0,"signal":0,"detail":"ok"},'
+    '{"name":"ipc_pipe2_cloexec_nonblock","category":"ipc","status":"pass","errno":0,"signal":0,"detail":"ok"},'
+    '{"name":"ipc_unix_scm_rights_fd_passing","category":"ipc","status":"pass","errno":0,"signal":0,"detail":"ok"}'
+    '],"passed":3,"total":3}\r\n'
+    "CURIE_FC_EXIT=0\r\n"
+)
+
+SAMPLE_MOSS = {
+    "sysname": "Moss",
+    "release": "6.12.0",
+    "machine": "x86_64",
+    "cases": [
+        {"name": "mm_mmap_anon_rw_munmap", "category": "mm", "status": "pass", "errno": 0, "signal": 0, "detail": "ok"},
+        {"name": "ipc_pipe2_cloexec_nonblock", "category": "ipc", "status": "pass", "errno": 0, "signal": 0, "detail": "ok"},
+        {
+            "name": "ipc_unix_scm_rights_fd_passing",
+            "category": "ipc",
+            "status": "fail",
+            "errno": 38,
+            "signal": 0,
+            "detail": "sendmsg failed",
+        },
+    ],
+    "passed": 2,
+    "total": 3,
+}
+
+
+class CurieAbiOracleTests(unittest.TestCase):
+    def test_parse_abi_oracle_json_handles_crlf(self):
+        parsed = abi.parse_abi_oracle_json(SAMPLE_LINUX)
+        self.assertIsNotNone(parsed)
+        assert parsed is not None
+        self.assertEqual(parsed["passed"], 3)
+        self.assertEqual(len(parsed["cases"]), 3)
+
+    def test_compare_with_ratchet_detects_regressions_and_improvements(self):
+        linux = abi.parse_abi_oracle_json(SAMPLE_LINUX)
+        assert linux is not None
+
+        # Exact match with ratchet -> passes with 0 regressions, 1 known gap.
+        ratchet = {
+            "cases": {
+                "mm_mmap_anon_rw_munmap": "pass",
+                "ipc_pipe2_cloexec_nonblock": "pass",
+                "ipc_unix_scm_rights_fd_passing": "fail",
+            }
+        }
+        res = abi.compare_with_ratchet(SAMPLE_MOSS, ratchet, linux_report=linux)
+        self.assertTrue(res["passed"])
+        self.assertEqual(res["regressions"], [])
+        self.assertEqual(res["improvements"], [])
+        self.assertEqual(len(res["known_gaps"]), 1)
+
+        # Regression: previously passing case now fails -> MUST fail closed.
+        regressed = json.loads(json.dumps(SAMPLE_MOSS))
+        regressed["cases"][1]["status"] = "fail"
+        res_reg = abi.compare_with_ratchet(regressed, ratchet, linux_report=linux)
+        self.assertFalse(res_reg["passed"])
+        self.assertEqual(len(res_reg["regressions"]), 1)
+        self.assertIn("ipc_pipe2_cloexec_nonblock", res_reg["regressions"][0])
+
+        # Improvement: previously failing case now passes -> passes and records improvement.
+        improved = json.loads(json.dumps(SAMPLE_MOSS))
+        improved["cases"][2]["status"] = "pass"
+        res_imp = abi.compare_with_ratchet(improved, ratchet, linux_report=linux)
+        self.assertTrue(res_imp["passed"])
+        self.assertEqual(res_imp["improvements"], ["ipc_unix_scm_rights_fd_passing"])
+
+        # Checked-in oracle-ratchet.json is valid JSON with cases dict.
+        checked_in = Path(__file__).resolve().with_name("oracle-ratchet.json")
+        self.assertTrue(checked_in.is_file(), f"missing checked-in ratchet: {checked_in}")
+        loaded = json.loads(checked_in.read_text(encoding="utf-8"))
+        self.assertEqual(loaded["schema_version"], 1)
+        self.assertGreaterEqual(len(loaded["cases"]), 20)
+
+    def test_cli_dry_run_diff_mode(self):
+        with tempfile.TemporaryDirectory() as td:
+            guest = Path(td) / "guest"
+            guest.mkdir()
+            moss = Path(td) / "moss.elf"
+            rootfs = Path(td) / "moss.ext4"
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = abi.main(
+                    [
+                        "--diff",
+                        "--guest-dir",
+                        str(guest),
+                        "--moss-rootfs",
+                        str(rootfs),
+                        "--kernel",
+                        str(moss),
+                        "--dry-run",
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            plan = json.loads(buf.getvalue())
+            self.assertTrue(plan["dry_run"])
+            self.assertTrue(plan["run_linux"])
+            self.assertTrue(plan["run_moss"])
+            self.assertIn(str(moss.resolve()), plan["moss_command"])
+            self.assertIn("--no-rootfs", plan["linux_command"])
+
+
+if __name__ == "__main__":
+    unittest.main()

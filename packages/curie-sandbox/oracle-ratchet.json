@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "target_kernel": {
+    "sysname": "Moss",
+    "release": "6.12.0",
+    "machine": "x86_64"
+  },
+  "linux_oracle": {
+    "sysname": "Linux",
+    "release": "6.18.67",
+    "passed": 20,
+    "total": 20
+  },
+  "passed": 11,
+  "total": 20,
+  "cases": {
+    "fs_hardlink_unlink_nlink": "fail",
+    "fs_open_excl_stat_ftruncate": "pass",
+    "fs_rename_atomic_replace": "pass",
+    "fs_symlink_lstat_readlink_dir": "pass",
+    "ipc_epoll_pipe_eventfd": "fail",
+    "ipc_pipe2_cloexec_nonblock": "fail",
+    "ipc_signalfd_sigusr1": "pass",
+    "ipc_socketpair_unix_stream": "fail",
+    "ipc_timerfd_oneshot_epoll": "pass",
+    "ipc_unix_scm_rights_fd_passing": "fail",
+    "mm_memfd_create_ftruncate_mmap_seals": "fail",
+    "mm_mmap_anon_rw_munmap": "pass",
+    "mm_mmap_map_fixed_replace": "pass",
+    "mm_mprotect_prot_none_fault_and_restore": "fail",
+    "proc_clone_pthread_shared_memory": "pass",
+    "proc_execve_cloexec_inheritance": "fail",
+    "proc_fork_wait4_exit_status": "pass",
+    "proc_futex_wait_wake_and_eagain": "pass",
+    "sig_default_sigsegv_terminates_child": "pass",
+    "sig_sigaction_siginfo_altstack_rt_sigreturn": "fail"
+  }
+}
