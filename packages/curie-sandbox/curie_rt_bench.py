@@ -66,13 +66,59 @@ def evaluate_thresholds(
     return failures
 
 
+def evaluate_segv_recovery(
+    report: dict,
+    require_uffd: bool = False,
+) -> list[str]:
+    """Validate all 4 RT-M6 segv-recovery cases (empty list = pass)."""
+    failures: list[str] = []
+    sr = report.get("segv_recovery")
+    if not isinstance(sr, dict):
+        return ["missing segv_recovery payload in CURIE_RT_BENCH_JSON"]
+
+    fc = sr.get("fail_closed_default") or {}
+    if fc.get("status") != "pass":
+        failures.append(f"fail_closed_default did not pass (status={fc.get('status')!r}, signal={fc.get('signal')})")
+
+    seh = sr.get("sigsegv_seh_guard_page") or {}
+    if seh.get("status") != "pass":
+        failures.append(
+            "sigsegv_seh_guard_page did not pass "
+            f"(guard={seh.get('guard_page_mprotect_retry')}, rip={seh.get('ucontext_rip_mutation')}, "
+            f"altstack={seh.get('altstack_stack_overflow')}, sp_verified={seh.get('altstack_sp_verified')})"
+        )
+
+    uffd = sr.get("userfaultfd_user_mode") or {}
+    if uffd.get("status") == "fail":
+        failures.append(
+            f"userfaultfd_user_mode failed (errno={uffd.get('errno')}, "
+            f"copy_ok={uffd.get('copy_ok')}, zeropage_ok={uffd.get('zeropage_ok')})"
+        )
+    elif require_uffd and uffd.get("status") != "pass":
+        failures.append(
+            f"userfaultfd_user_mode required but status={uffd.get('status')!r} (errno={uffd.get('errno')})"
+        )
+
+    ll = sr.get("anti_livelock_budget") or {}
+    if ll.get("status") != "pass":
+        failures.append(
+            f"anti_livelock_budget did not pass (budget={ll.get('budget')}, "
+            f"faults_seen={ll.get('faults_seen')}, signal={ll.get('signal')})"
+        )
+
+    return failures
+
+
 def build_firecracker_cmd(args: argparse.Namespace, log_path: Path) -> list[str]:
-    extra = (
-        f"curie_rt_loops={args.loops} "
-        f"curie_rt_interval_us={args.interval_us} "
-        f"curie_rt_pi_iters={args.pi_iters} "
-        f"curie_rt_dl_loops={args.dl_loops}"
-    )
+    if args.segv_recovery:
+        extra = "curie_rt_mode=segv-recovery"
+    else:
+        extra = (
+            f"curie_rt_loops={args.loops} "
+            f"curie_rt_interval_us={args.interval_us} "
+            f"curie_rt_pi_iters={args.pi_iters} "
+            f"curie_rt_dl_loops={args.dl_loops}"
+        )
     if args.extra_boot_args:
         extra = f"{extra} {args.extra_boot_args}"
 
@@ -135,6 +181,16 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--rootfs", default=None, help="Optional single read-only SquashFS rootfs")
     ap.add_argument("--guest-dir", default=os.environ.get("CURIE_RT_BENCH_GUEST"))
     ap.add_argument("--firecracker-runner", default=os.environ.get("CURIE_FC_RUNNER", "curie-firecracker"))
+    ap.add_argument(
+        "--segv-recovery",
+        action="store_true",
+        help="Run RT-M6 4-case opt-in SIGSEGV/SEH/sigaltstack/userfaultfd/anti-livelock oracle suite",
+    )
+    ap.add_argument(
+        "--require-uffd",
+        action="store_true",
+        help="In --segv-recovery mode, fail unless userfaultfd_user_mode reports status=pass",
+    )
     ap.add_argument("--loops", type=int, default=300, help="cyclictest iterations (default: 300)")
     ap.add_argument("--interval-us", type=int, default=1000, help="cyclictest period in microseconds (default: 1000)")
     ap.add_argument("--pi-iters", type=int, default=60, help="PI mutex iterations (default: 60)")
@@ -167,18 +223,24 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 2
 
         if args.dry_run:
+            base_mode = "linux-oracle" if (args.linux_oracle or not args.kernel) else "custom-kernel"
             print(
                 json.dumps(
                     {
                         "dry_run": True,
-                        "mode": "linux-oracle" if (args.linux_oracle or not args.kernel) else "custom-kernel",
+                        "mode": f"{base_mode}:segv-recovery" if args.segv_recovery else base_mode,
+                        "segv_recovery": args.segv_recovery,
                         "command": cmd,
-                        "thresholds": {
-                            "max_p99_us": args.max_p99_us,
-                            "max_jitter_us": args.max_jitter_us,
-                            "require_pi": args.require_pi,
-                            "require_deadline": args.require_deadline,
-                        },
+                        "thresholds": (
+                            {"require_uffd": args.require_uffd}
+                            if args.segv_recovery
+                            else {
+                                "max_p99_us": args.max_p99_us,
+                                "max_jitter_us": args.max_jitter_us,
+                                "require_pi": args.require_pi,
+                                "require_deadline": args.require_deadline,
+                            }
+                        ),
                     },
                     indent=2,
                 )
@@ -195,15 +257,19 @@ def main(argv: Sequence[str] | None = None) -> int:
             sys.stderr.write("curie-rt-bench: guest exited 0 but CURIE_RT_BENCH_JSON line is missing\n")
             return 1
 
-        violations = evaluate_thresholds(
-            report,
-            max_p99_us=args.max_p99_us,
-            max_jitter_us=args.max_jitter_us,
-            require_pi=args.require_pi,
-            require_deadline=args.require_deadline,
-        )
+        if args.segv_recovery:
+            violations = evaluate_segv_recovery(report, require_uffd=args.require_uffd)
+        else:
+            violations = evaluate_thresholds(
+                report,
+                max_p99_us=args.max_p99_us,
+                max_jitter_us=args.max_jitter_us,
+                require_pi=args.require_pi,
+                require_deadline=args.require_deadline,
+            )
+        base_mode = "linux-oracle" if (args.linux_oracle or not args.kernel) else "custom-kernel"
         envelope = {
-            "mode": "linux-oracle" if (args.linux_oracle or not args.kernel) else "custom-kernel",
+            "mode": f"{base_mode}:segv-recovery" if args.segv_recovery else base_mode,
             "passed": len(violations) == 0,
             "violations": violations,
             "results": report,

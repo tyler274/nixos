@@ -51,6 +51,7 @@ let
     }
 
     devs=""
+    mode="rt"
     loops="300"
     interval_us="1000"
     pi_iters="60"
@@ -58,6 +59,7 @@ let
     for token in $(cat /proc/cmdline); do
       case "$token" in
         virtio_mmio.device=*) devs="$devs device=''${token#virtio_mmio.device=}" ;;
+        curie_rt_mode=*) mode="''${token#curie_rt_mode=}" ;;
         curie_rt_loops=*) loops="''${token#curie_rt_loops=}" ;;
         curie_rt_interval_us=*) interval_us="''${token#curie_rt_interval_us=}" ;;
         curie_rt_pi_iters=*) pi_iters="''${token#curie_rt_pi_iters=}" ;;
@@ -80,6 +82,11 @@ let
     done
 
     mount -t squashfs -o ro /dev/vda /nix/store || finish 121
+
+    if [ "$mode" = "segv-recovery" ]; then
+      ${rtBenchBin}/bin/curie-rt-bench-guest --segv-recovery
+      finish $?
+    fi
 
     # Ensure RT throttling does not interfere with deterministic SCHED_FIFO/DEADLINE runs.
     echo -1 > /proc/sys/kernel/sched_rt_runtime_us 2>/dev/null || true

@@ -11,20 +11,33 @@
 
 #define _GNU_SOURCE
 #include <errno.h>
+#include <fcntl.h>
 #include <inttypes.h>
+#include <linux/userfaultfd.h>
+#include <poll.h>
 #include <pthread.h>
 #include <sched.h>
+#include <setjmp.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <sys/syscall.h>
+#include <sys/wait.h>
 #include <time.h>
+#include <ucontext.h>
 #include <unistd.h>
 
 #ifndef SCHED_DEADLINE
 #define SCHED_DEADLINE 6
+#endif
+
+#ifndef UFFD_USER_MODE_ONLY
+#define UFFD_USER_MODE_ONLY 1
 #endif
 
 struct sched_attr_local {
@@ -391,14 +404,502 @@ static struct dl_result run_sched_deadline_test(size_t loops) {
     return arg.res;
 }
 
+/* ----------- 4. Opt-In SIGSEGV & Memory-Fault Recovery (RT-M6) ------------ */
+
+struct segv_recovery_report {
+    bool fail_closed_pass;
+    int fail_closed_sig;
+    bool guard_mprotect_pass;
+    bool ucontext_rip_pass;
+    bool altstack_overflow_pass;
+    bool altstack_sp_verified;
+    const char *uffd_status;
+    int uffd_errno;
+    bool uffd_copy_ok;
+    bool uffd_zeropage_ok;
+    int uffd_faults_handled;
+    bool anti_livelock_pass;
+    uint32_t anti_livelock_faults;
+    uint32_t anti_livelock_budget;
+    int anti_livelock_sig;
+};
+
+static size_t g_pagesz = 4096;
+static void *g_guard_page = NULL;
+static volatile sig_atomic_t g_guard_hits = 0;
+
+static void *g_rip_fault_page = NULL;
+static volatile uintptr_t g_rip_resume_target = 0;
+static volatile sig_atomic_t g_rip_hits = 0;
+
+static void rt_m6_case2_handler(int sig, siginfo_t *si, void *uctx) {
+    (void)sig;
+    if (g_guard_page != NULL && si->si_addr == g_guard_page) {
+        if (mprotect(g_guard_page, g_pagesz, PROT_READ | PROT_WRITE) == 0) {
+            g_guard_hits++;
+            return;
+        }
+    }
+#if defined(__x86_64__)
+    if (g_rip_fault_page != NULL && si->si_addr == g_rip_fault_page && g_rip_resume_target != 0) {
+        ucontext_t *uc = (ucontext_t *)uctx;
+        uc->uc_mcontext.gregs[REG_RIP] = (greg_t)g_rip_resume_target;
+        uc->uc_mcontext.gregs[REG_RAX] = (greg_t)0xCAFEBABEULL;
+        g_rip_hits++;
+        return;
+    }
+#else
+    (void)uctx;
+#endif
+    signal(SIGSEGV, SIG_DFL);
+}
+
+/* Case 2c (altstack stack overflow) globals isolated inside a forked child. */
+static sigjmp_buf g_ovf_jmp;
+static uintptr_t g_ovf_alt_lo = 0;
+static uintptr_t g_ovf_alt_hi = 0;
+static uintptr_t g_ovf_guard_lo = 0;
+static uintptr_t g_ovf_guard_hi = 0;
+static volatile sig_atomic_t g_ovf_alt_sp_ok = 0;
+static volatile sig_atomic_t g_ovf_guard_hit = 0;
+
+static void rt_m6_ovf_handler(int sig, siginfo_t *si, void *uctx) {
+    (void)sig;
+    (void)uctx;
+    volatile int local_marker = 0;
+    uintptr_t sp = (uintptr_t)&local_marker;
+    if (sp >= g_ovf_alt_lo && sp < g_ovf_alt_hi) {
+        g_ovf_alt_sp_ok = 1;
+    }
+    uintptr_t fa = (uintptr_t)si->si_addr;
+    if (fa >= g_ovf_guard_lo && fa < g_ovf_guard_hi) {
+        g_ovf_guard_hit = 1;
+    }
+    siglongjmp(g_ovf_jmp, 1);
+}
+
+__attribute__((noinline))
+static uint64_t recurse_into_guard_page(volatile uint64_t depth) {
+    volatile uint8_t frame[1024];
+    frame[0] = (uint8_t)(depth & 0xFF);
+    frame[sizeof(frame) - 1] = (uint8_t)((depth >> 3) & 0xFF);
+    if (depth > 512) {
+        return frame[0];
+    }
+    return frame[0] + frame[sizeof(frame) - 1] + recurse_into_guard_page(depth + 1);
+}
+
+struct ovf_shared {
+    volatile int passed;
+    volatile int alt_sp_ok;
+};
+
+struct ovf_thread_arg {
+    struct ovf_shared *out;
+};
+
+static void *ovf_thread_fn(void *arg) {
+    struct ovf_thread_arg *a = (struct ovf_thread_arg *)arg;
+    size_t alt_sz = 64 * 1024;
+    void *alt_mem = mmap(NULL, alt_sz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (alt_mem == MAP_FAILED) {
+        return NULL;
+    }
+    g_ovf_alt_lo = (uintptr_t)alt_mem;
+    g_ovf_alt_hi = g_ovf_alt_lo + alt_sz;
+
+    stack_t ss;
+    ss.ss_sp = alt_mem;
+    ss.ss_size = alt_sz;
+    ss.ss_flags = 0;
+    if (sigaltstack(&ss, NULL) != 0) {
+        munmap(alt_mem, alt_sz);
+        return NULL;
+    }
+
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_sigaction = rt_m6_ovf_handler;
+    sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGSEGV, &sa, NULL);
+
+    if (sigsetjmp(g_ovf_jmp, 1) == 0) {
+        volatile uint64_t sink = recurse_into_guard_page(0);
+        (void)sink;
+    } else {
+        a->out->alt_sp_ok = (int)g_ovf_alt_sp_ok;
+        a->out->passed = (g_ovf_alt_sp_ok && g_ovf_guard_hit) ? 1 : 0;
+    }
+    return NULL;
+}
+
+static void run_case2c_altstack_overflow(bool *passed_out, bool *alt_sp_out) {
+    *passed_out = false;
+    *alt_sp_out = false;
+
+    struct ovf_shared *sh = mmap(
+        NULL, g_pagesz, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0
+    );
+    if (sh == MAP_FAILED) {
+        return;
+    }
+    sh->passed = 0;
+    sh->alt_sp_ok = 0;
+
+    pid_t pid = fork();
+    if (pid == 0) {
+        size_t stack_sz = 64 * 1024;
+        size_t total_sz = g_pagesz + stack_sz;
+        uint8_t *region = mmap(
+            NULL, total_sz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0
+        );
+        if (region == MAP_FAILED) {
+            _exit(2);
+        }
+        if (mprotect(region, g_pagesz, PROT_NONE) != 0) {
+            _exit(3);
+        }
+        g_ovf_guard_lo = (uintptr_t)region;
+        g_ovf_guard_hi = g_ovf_guard_lo + g_pagesz;
+
+        pthread_attr_t attr;
+        pthread_attr_init(&attr);
+        if (pthread_attr_setstack(&attr, region + g_pagesz, stack_sz) != 0) {
+            _exit(4);
+        }
+        struct ovf_thread_arg targ = {.out = sh};
+        pthread_t th;
+        if (pthread_create(&th, &attr, ovf_thread_fn, &targ) == 0) {
+            pthread_join(th, NULL);
+        }
+        pthread_attr_destroy(&attr);
+        _exit(sh->passed ? 0 : 1);
+    } else if (pid > 0) {
+        int st = 0;
+        if (waitpid(pid, &st, 0) == pid && WIFEXITED(st) && WEXITSTATUS(st) == 0) {
+            *passed_out = sh->passed != 0;
+            *alt_sp_out = sh->alt_sp_ok != 0;
+        }
+    }
+    munmap(sh, g_pagesz);
+}
+
+/* Case 3: Signal-free userfaultfd (UFFD_USER_MODE_ONLY) handler thread. */
+struct uffd_worker_arg {
+    int uffd;
+    uintptr_t region_base;
+    size_t pagesz;
+    int faults_handled;
+    bool copy_ioctl_ok;
+    bool zeropage_ioctl_ok;
+};
+
+static void *uffd_worker_thread(void *arg) {
+    struct uffd_worker_arg *w = (struct uffd_worker_arg *)arg;
+    uint8_t *src_page = calloc(1, w->pagesz);
+    if (!src_page) {
+        return NULL;
+    }
+    memset(src_page, 0x5A, w->pagesz);
+    memcpy(src_page, "CURIE_UFFD_COPY_OK", 18);
+
+    while (w->faults_handled < 2) {
+        struct pollfd pfd = {.fd = w->uffd, .events = POLLIN};
+        int prc = poll(&pfd, 1, 5000);
+        if (prc <= 0) {
+            break;
+        }
+        struct uffd_msg msg;
+        ssize_t n = read(w->uffd, &msg, sizeof(msg));
+        if (n != (ssize_t)sizeof(msg)) {
+            break;
+        }
+        if (msg.event != UFFD_EVENT_PAGEFAULT) {
+            continue;
+        }
+        uintptr_t fault_page = (uintptr_t)(msg.arg.pagefault.address & ~(uint64_t)(w->pagesz - 1));
+        if (fault_page == w->region_base) {
+            struct uffdio_copy uc;
+            memset(&uc, 0, sizeof(uc));
+            uc.dst = (uint64_t)fault_page;
+            uc.src = (uint64_t)(uintptr_t)src_page;
+            uc.len = (uint64_t)w->pagesz;
+            if (ioctl(w->uffd, UFFDIO_COPY, &uc) == 0 && uc.copy == (int64_t)w->pagesz) {
+                w->copy_ioctl_ok = true;
+            }
+            w->faults_handled++;
+        } else if (fault_page == w->region_base + w->pagesz) {
+            struct uffdio_zeropage uz;
+            memset(&uz, 0, sizeof(uz));
+            uz.range.start = (uint64_t)fault_page;
+            uz.range.len = (uint64_t)w->pagesz;
+            if (ioctl(w->uffd, UFFDIO_ZEROPAGE, &uz) == 0 && uz.zeropage == (int64_t)w->pagesz) {
+                w->zeropage_ioctl_ok = true;
+            }
+            w->faults_handled++;
+        }
+    }
+    free(src_page);
+    return NULL;
+}
+
+static void run_case3_userfaultfd(struct segv_recovery_report *rep) {
+    rep->uffd_status = "unsupported";
+    rep->uffd_errno = 0;
+    rep->uffd_copy_ok = false;
+    rep->uffd_zeropage_ok = false;
+    rep->uffd_faults_handled = 0;
+
+#ifdef SYS_userfaultfd
+    int uffd = (int)syscall(SYS_userfaultfd, O_CLOEXEC | O_NONBLOCK | UFFD_USER_MODE_ONLY);
+    if (uffd < 0) {
+        rep->uffd_errno = errno;
+        return;
+    }
+
+    struct uffdio_api uapi;
+    memset(&uapi, 0, sizeof(uapi));
+    uapi.api = UFFD_API;
+    if (ioctl(uffd, UFFDIO_API, &uapi) != 0) {
+        rep->uffd_errno = errno;
+        close(uffd);
+        return;
+    }
+
+    size_t len = 2 * g_pagesz;
+    uint8_t *region = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (region == MAP_FAILED) {
+        rep->uffd_status = "fail";
+        rep->uffd_errno = errno;
+        close(uffd);
+        return;
+    }
+
+    struct uffdio_register ureg;
+    memset(&ureg, 0, sizeof(ureg));
+    ureg.range.start = (uint64_t)(uintptr_t)region;
+    ureg.range.len = (uint64_t)len;
+    ureg.mode = UFFDIO_REGISTER_MODE_MISSING;
+    if (ioctl(uffd, UFFDIO_REGISTER, &ureg) != 0) {
+        rep->uffd_status = "fail";
+        rep->uffd_errno = errno;
+        munmap(region, len);
+        close(uffd);
+        return;
+    }
+
+    struct uffd_worker_arg warg = {
+        .uffd = uffd,
+        .region_base = (uintptr_t)region,
+        .pagesz = g_pagesz,
+        .faults_handled = 0,
+        .copy_ioctl_ok = false,
+        .zeropage_ioctl_ok = false,
+    };
+    pthread_t th;
+    if (pthread_create(&th, NULL, uffd_worker_thread, &warg) != 0) {
+        rep->uffd_status = "fail";
+        rep->uffd_errno = errno;
+        munmap(region, len);
+        close(uffd);
+        return;
+    }
+
+    /* Fault page 0 (resolved by UFFDIO_COPY) and page 1 (resolved by UFFDIO_ZEROPAGE). */
+    bool copy_match = (memcmp(region, "CURIE_UFFD_COPY_OK", 18) == 0 && region[g_pagesz - 1] == 0x5A);
+    bool zero_match = true;
+    for (size_t i = 0; i < g_pagesz; i++) {
+        if (region[g_pagesz + i] != 0) {
+            zero_match = false;
+            break;
+        }
+    }
+
+    pthread_join(th, NULL);
+    munmap(region, len);
+    close(uffd);
+
+    rep->uffd_copy_ok = warg.copy_ioctl_ok && copy_match;
+    rep->uffd_zeropage_ok = warg.zeropage_ioctl_ok && zero_match;
+    rep->uffd_faults_handled = warg.faults_handled;
+    rep->uffd_status = (rep->uffd_copy_ok && rep->uffd_zeropage_ok && warg.faults_handled == 2)
+        ? "pass"
+        : "fail";
+#else
+    rep->uffd_errno = ENOSYS;
+#endif
+}
+
+/* Case 4: Anti-livelock bounded fault budget inside a forked child. */
+static volatile uint32_t *g_livelock_counter = NULL;
+static uint32_t g_livelock_budget = 8;
+static void *g_livelock_page = NULL;
+
+static void rt_m6_livelock_handler(int sig, siginfo_t *si, void *uctx) {
+    (void)sig;
+    (void)uctx;
+    if (g_livelock_counter != NULL && si->si_addr == g_livelock_page) {
+        uint32_t seen = __atomic_add_fetch(g_livelock_counter, 1, __ATOMIC_SEQ_CST);
+        if (seen <= g_livelock_budget) {
+            /* Deliberately return without repairing page to simulate fault livelock. */
+            return;
+        }
+    }
+    /* Budget exceeded: deterministically escalate by restoring default SIGSEGV. */
+    signal(SIGSEGV, SIG_DFL);
+}
+
+static struct segv_recovery_report run_segv_recovery_suite(void) {
+    struct segv_recovery_report rep;
+    memset(&rep, 0, sizeof(rep));
+    rep.uffd_status = "unsupported";
+    rep.anti_livelock_budget = 8;
+
+    long ps = sysconf(_SC_PAGESIZE);
+    g_pagesz = (ps > 0) ? (size_t)ps : 4096;
+
+    /* ---- Case 1: Fail-closed default (unhandled #PF terminates with SIGSEGV) ---- */
+    void *fc_page = mmap(NULL, g_pagesz, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (fc_page != MAP_FAILED) {
+        pid_t pid = fork();
+        if (pid == 0) {
+            signal(SIGSEGV, SIG_DFL);
+            *(volatile uint32_t *)fc_page = 0xDEADBEEFu;
+            _exit(0);
+        } else if (pid > 0) {
+            int st = 0;
+            if (waitpid(pid, &st, 0) == pid && WIFSIGNALED(st)) {
+                rep.fail_closed_sig = WTERMSIG(st);
+                rep.fail_closed_pass = (WTERMSIG(st) == SIGSEGV);
+            }
+        }
+        munmap(fc_page, g_pagesz);
+    }
+
+    /* ---- Case 2a & 2b: Opt-in SA_SIGINFO|SA_ONSTACK guard-page retry + ucontext RIP ---- */
+    size_t alt_sz = 64 * 1024;
+    void *alt_mem = mmap(NULL, alt_sz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    stack_t ss = {.ss_sp = alt_mem, .ss_size = alt_sz, .ss_flags = 0};
+    stack_t old_ss;
+    bool alt_installed = (alt_mem != MAP_FAILED && sigaltstack(&ss, &old_ss) == 0);
+
+    struct sigaction sa, old_sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_sigaction = rt_m6_case2_handler;
+    sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGSEGV, &sa, &old_sa);
+
+    g_guard_hits = 0;
+    g_guard_page = mmap(NULL, g_pagesz, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (alt_installed && g_guard_page != MAP_FAILED) {
+        *(volatile uint32_t *)g_guard_page = 0x5E67A123u;
+        rep.guard_mprotect_pass = (
+            g_guard_hits == 1 && *(volatile uint32_t *)g_guard_page == 0x5E67A123u
+        );
+        munmap(g_guard_page, g_pagesz);
+        g_guard_page = NULL;
+    }
+
+#if defined(__x86_64__)
+    g_rip_hits = 0;
+    g_rip_resume_target = 0;
+    g_rip_fault_page = mmap(NULL, g_pagesz, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (alt_installed && g_rip_fault_page != MAP_FAILED) {
+        uint64_t out_rax = 0;
+        __asm__ volatile (
+            "leaq 1f(%%rip), %%rdx\n\t"
+            "movq %%rdx, %1\n\t"
+            "movl $0x12345678, (%2)\n\t"
+            "1:\n\t"
+            : "=a"(out_rax), "=m"(g_rip_resume_target)
+            : "r"(g_rip_fault_page)
+            : "rdx", "memory", "cc"
+        );
+        rep.ucontext_rip_pass = (g_rip_hits == 1 && out_rax == 0xCAFEBABEULL);
+        munmap(g_rip_fault_page, g_pagesz);
+        g_rip_fault_page = NULL;
+    }
+#endif
+
+    sigaction(SIGSEGV, &old_sa, NULL);
+    if (alt_installed) {
+        sigaltstack(&old_ss, NULL);
+    }
+    if (alt_mem != MAP_FAILED) {
+        munmap(alt_mem, alt_sz);
+    }
+
+    /* ---- Case 2c: Deep stack overflow onto guard page caught on sigaltstack ---- */
+    run_case2c_altstack_overflow(&rep.altstack_overflow_pass, &rep.altstack_sp_verified);
+
+    /* ---- Case 3: Signal-free userfaultfd (UFFD_USER_MODE_ONLY) ---- */
+    run_case3_userfaultfd(&rep);
+
+    /* ---- Case 4: Anti-livelock bounded fault budget escalation ---- */
+    uint32_t *shared_cnt = mmap(
+        NULL, g_pagesz, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0
+    );
+    void *ll_page = mmap(NULL, g_pagesz, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (shared_cnt != MAP_FAILED && ll_page != MAP_FAILED) {
+        *shared_cnt = 0;
+        pid_t pid = fork();
+        if (pid == 0) {
+            size_t child_alt_sz = 32 * 1024;
+            void *child_alt = mmap(
+                NULL, child_alt_sz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0
+            );
+            if (child_alt != MAP_FAILED) {
+                stack_t css = {.ss_sp = child_alt, .ss_size = child_alt_sz, .ss_flags = 0};
+                sigaltstack(&css, NULL);
+            }
+            g_livelock_counter = shared_cnt;
+            g_livelock_budget = rep.anti_livelock_budget;
+            g_livelock_page = ll_page;
+
+            struct sigaction lsa;
+            memset(&lsa, 0, sizeof(lsa));
+            lsa.sa_sigaction = rt_m6_livelock_handler;
+            lsa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+            sigemptyset(&lsa.sa_mask);
+            sigaction(SIGSEGV, &lsa, NULL);
+
+            *(volatile uint32_t *)ll_page = 0x11223344u;
+            _exit(0);
+        } else if (pid > 0) {
+            int st = 0;
+            if (waitpid(pid, &st, 0) == pid && WIFSIGNALED(st)) {
+                rep.anti_livelock_sig = WTERMSIG(st);
+                rep.anti_livelock_faults = *shared_cnt;
+                rep.anti_livelock_pass = (
+                    WTERMSIG(st) == SIGSEGV &&
+                    rep.anti_livelock_faults == rep.anti_livelock_budget + 1
+                );
+            }
+        }
+    }
+    if (ll_page != MAP_FAILED) {
+        munmap(ll_page, g_pagesz);
+    }
+    if (shared_cnt != MAP_FAILED) {
+        munmap(shared_cnt, g_pagesz);
+    }
+
+    return rep;
+}
+
 int main(int argc, char **argv) {
     size_t loops = 300;
     int64_t interval_us = 1000;
     size_t pi_iters = 60;
     size_t dl_loops = 40;
+    bool segv_recovery_mode = false;
 
     for (int i = 1; i < argc; i++) {
-        if (strcmp(argv[i], "--loops") == 0 && i + 1 < argc) {
+        if (strcmp(argv[i], "--segv-recovery") == 0) {
+            segv_recovery_mode = true;
+        } else if (strcmp(argv[i], "--loops") == 0 && i + 1 < argc) {
             loops = (size_t)strtoull(argv[++i], NULL, 10);
         } else if (strcmp(argv[i], "--interval-us") == 0 && i + 1 < argc) {
             interval_us = strtoll(argv[++i], NULL, 10);
@@ -408,6 +909,53 @@ int main(int argc, char **argv) {
             dl_loops = (size_t)strtoull(argv[++i], NULL, 10);
         }
     }
+
+    if (segv_recovery_mode) {
+        struct segv_recovery_report r = run_segv_recovery_suite();
+        bool case2_ok = r.guard_mprotect_pass && r.ucontext_rip_pass &&
+                        r.altstack_overflow_pass && r.altstack_sp_verified;
+        bool uffd_failed = (strcmp(r.uffd_status, "fail") == 0);
+        printf(
+            "CURIE_RT_BENCH_JSON={"
+            "\"mode\":\"segv-recovery\","
+            "\"segv_recovery\":{"
+                "\"fail_closed_default\":{\"status\":\"%s\",\"signal\":%d},"
+                "\"sigsegv_seh_guard_page\":{"
+                    "\"status\":\"%s\","
+                    "\"guard_page_mprotect_retry\":%s,"
+                    "\"ucontext_rip_mutation\":%s,"
+                    "\"altstack_stack_overflow\":%s,"
+                    "\"altstack_sp_verified\":%s"
+                "},"
+                "\"userfaultfd_user_mode\":{"
+                    "\"status\":\"%s\",\"errno\":%d,"
+                    "\"copy_ok\":%s,\"zeropage_ok\":%s,\"faults_handled\":%d"
+                "},"
+                "\"anti_livelock_budget\":{"
+                    "\"status\":\"%s\",\"budget\":%" PRIu32 ",\"faults_seen\":%" PRIu32 ",\"signal\":%d"
+                "}"
+            "}}\n",
+            r.fail_closed_pass ? "pass" : "fail",
+            r.fail_closed_sig,
+            case2_ok ? "pass" : "fail",
+            r.guard_mprotect_pass ? "true" : "false",
+            r.ucontext_rip_pass ? "true" : "false",
+            r.altstack_overflow_pass ? "true" : "false",
+            r.altstack_sp_verified ? "true" : "false",
+            r.uffd_status,
+            r.uffd_errno,
+            r.uffd_copy_ok ? "true" : "false",
+            r.uffd_zeropage_ok ? "true" : "false",
+            r.uffd_faults_handled,
+            r.anti_livelock_pass ? "pass" : "fail",
+            r.anti_livelock_budget,
+            r.anti_livelock_faults,
+            r.anti_livelock_sig
+        );
+        fflush(stdout);
+        return (r.fail_closed_pass && case2_ok && r.anti_livelock_pass && !uffd_failed) ? 0 : 1;
+    }
+
     if (loops < 10) loops = 10;
     if (interval_us < 100) interval_us = 100;
     if (pi_iters < 5) pi_iters = 5;

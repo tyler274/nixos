@@ -93,6 +93,55 @@ class CurieRtBenchTests(unittest.TestCase):
             self.assertEqual(plan2["mode"], "custom-kernel")
             self.assertIn(str(moss.resolve()), plan2["command"])
 
+    def test_segv_recovery_evaluation_and_cli_dry_run(self):
+        sample_segv = (
+            'CURIE_RT_BENCH_JSON={"mode":"segv-recovery","segv_recovery":{'
+            '"fail_closed_default":{"status":"pass","signal":11},'
+            '"sigsegv_seh_guard_page":{"status":"pass","guard_page_mprotect_retry":true,'
+            '"ucontext_rip_mutation":true,"altstack_stack_overflow":true,"altstack_sp_verified":true},'
+            '"userfaultfd_user_mode":{"status":"pass","errno":0,"copy_ok":true,"zeropage_ok":true,"faults_handled":2},'
+            '"anti_livelock_budget":{"status":"pass","budget":8,"faults_seen":9,"signal":11}}}\r\n'
+        )
+        parsed = rt.parse_rt_bench_json(sample_segv)
+        self.assertIsNotNone(parsed)
+        assert parsed is not None
+        self.assertEqual(rt.evaluate_segv_recovery(parsed, require_uffd=True), [])
+
+        # Missing/unsupported uffd is allowed without --require-uffd, rejected with --require-uffd.
+        no_uffd = json.loads(json.dumps(parsed))
+        no_uffd["segv_recovery"]["userfaultfd_user_mode"]["status"] = "unsupported"
+        no_uffd["segv_recovery"]["userfaultfd_user_mode"]["errno"] = 38
+        self.assertEqual(rt.evaluate_segv_recovery(no_uffd, require_uffd=False), [])
+        self.assertEqual(len(rt.evaluate_segv_recovery(no_uffd, require_uffd=True)), 1)
+
+        # Failing fail-closed or anti-livelock is always rejected.
+        bad = json.loads(json.dumps(parsed))
+        bad["segv_recovery"]["fail_closed_default"]["status"] = "fail"
+        bad["segv_recovery"]["anti_livelock_budget"]["status"] = "fail"
+        self.assertEqual(len(rt.evaluate_segv_recovery(bad, require_uffd=False)), 2)
+
+        with tempfile.TemporaryDirectory() as td:
+            guest = Path(td) / "guest"
+            guest.mkdir()
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = rt.main(
+                    [
+                        "--linux-oracle",
+                        "--guest-dir",
+                        str(guest),
+                        "--segv-recovery",
+                        "--require-uffd",
+                        "--dry-run",
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            plan = json.loads(buf.getvalue())
+            self.assertEqual(plan["mode"], "linux-oracle:segv-recovery")
+            self.assertTrue(plan["segv_recovery"])
+            self.assertTrue(plan["thresholds"]["require_uffd"])
+            self.assertIn("curie_rt_mode=segv-recovery", " ".join(plan["command"]))
+
 
 if __name__ == "__main__":
     unittest.main()
