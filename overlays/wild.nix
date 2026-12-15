@@ -97,21 +97,29 @@ let
       );
 
   # Inside pkgsi686Linux we intentionally run 64-bit x86_64 elyld-unwrapped
-  # (buildSystem = "x86_64-linux") while gcc/gfortran are 32-bit i686 binaries.
-  # When 32-bit GCC invokes LTO (`-plugin .../i686-unknown-linux-gnu/.../liblto_plugin.so`),
-  # 64-bit elyld cannot dlopen() an ELFCLASS32 plugin. GCC's liblto_plugin.so
-  # is a target-agnostic host proxy that forks the target `-plugin-opt=.../lto-wrapper`,
-  # so rewriting `-plugin .../liblto_plugin.so` to pkgsBuildWild's 64-bit GCC
-  # liblto_plugin.so lets 64-bit elyld drive 32-bit i686 LTO cleanly without
-  # affecting any x86_64 derivation hashes.
+  # (buildSystem = "x86_64-linux") while gcc/gfortran/make are 32-bit i686.
+  # Two host-vs-target mismatches arise and are handled here without affecting
+  # any x86_64 derivation hashes:
+  # 1. Default emulation: a native i686 linker defaults to `-m elf_i386`, while
+  #    64-bit elyld defaults to `elf_x86_64`. GCC always passes `-m elf_i386`,
+  #    but Makefiles calling `ld -r -o out.o a.o b.o` directly (e.g. openldap)
+  #    omit `-m`, causing 64-bit elyld to reject ELFCLASS32 inputs. Prepending
+  #    `-m elf_i386` when no `-m` was passed matches a native i686 linker while
+  #    still letting any explicit `-m` (including inside `@rsp` files) override it.
+  # 2. LTO plugin ABI: when 32-bit GCC passes `-plugin .../liblto_plugin.so`
+  #    (ELFCLASS32), 64-bit elyld cannot dlopen() it. GCC's liblto_plugin.so is
+  #    a target-agnostic host proxy that forks `-plugin-opt=.../lto-wrapper`,
+  #    so rewriting it to pkgsBuildWild's 64-bit GCC liblto_plugin.so lets
+  #    64-bit elyld drive 32-bit i686 LTO cleanly.
   elyldExec =
     if prev.stdenv.hostPlatform.system == "i686-linux" && buildSystem == "x86_64-linux" then
       let
         hostLtoPlugin = "${pkgsBuildWild.stdenv.cc.cc}/libexec/gcc/${pkgsBuildWild.stdenv.hostPlatform.config}/${pkgsBuildWild.stdenv.cc.cc.version}/liblto_plugin.so";
       in
-      pkgsBuildWild.writeShellScript "elyld-i686-lto-shim" ''
+      pkgsBuildWild.writeShellScript "elyld-i686-shim" ''
         args=()
         next_plugin=0
+        has_m=0
         for a in "$@"; do
           if [ "$next_plugin" = 1 ]; then
             next_plugin=0
@@ -120,6 +128,7 @@ let
             esac
           else
             case "$a" in
+              -m|-melf_*|-melf32*|-melf64*) has_m=1 ;;
               -plugin|--plugin) next_plugin=1 ;;
               -plugin=*/liblto_plugin.so|-plugin=*/liblto_plugin.so.*) a="-plugin=${hostLtoPlugin}" ;;
               --plugin=*/liblto_plugin.so|--plugin=*/liblto_plugin.so.*) a="--plugin=${hostLtoPlugin}" ;;
@@ -127,6 +136,9 @@ let
           fi
           args+=("$a")
         done
+        if [ "$has_m" = 0 ]; then
+          exec ${lib.getExe elyldUnwrapped} -m elf_i386 "''${args[@]}"
+        fi
         exec ${lib.getExe elyldUnwrapped} "''${args[@]}"
       ''
     else
