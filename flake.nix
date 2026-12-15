@@ -235,6 +235,7 @@
           ]
           ++ extraModules;
         };
+      curieSandbox = import ./packages/curie-sandbox { pkgs = pinnedPkgs; };
     in
     {
       packages.${system} = {
@@ -248,6 +249,12 @@
           antigravity-cli
           update-antigravity
           ;
+        inherit (curieSandbox)
+          curie-firecracker
+          curie-firecracker-guest
+          curie-firecracker-check
+          curie-zfs-sandbox
+          ;
       };
 
       apps.${system} = {
@@ -258,6 +265,14 @@
         update-antigravity = {
           type = "app";
           program = "${pinnedPkgs.update-antigravity}/bin/update-antigravity";
+        };
+        curie-firecracker = {
+          type = "app";
+          program = "${curieSandbox.curie-firecracker}/bin/curie-firecracker";
+        };
+        curie-zfs-sandbox = {
+          type = "app";
+          program = "${curieSandbox.curie-zfs-sandbox}/bin/curie-zfs-sandbox";
         };
       };
 
