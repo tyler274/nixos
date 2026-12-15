@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
 from typing import Sequence
@@ -46,6 +47,17 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def read_user_xattrs(path: Path) -> dict[str, str]:
+    try:
+        return {
+            k: os.getxattr(path, k, follow_symlinks=False).decode("utf-8", errors="replace")
+            for k in sorted(os.listxattr(path, follow_symlinks=False))
+            if k.startswith("user.")
+        }
+    except OSError:
+        return {}
+
+
 def inventory_tree(root: Path) -> list[dict]:
     entries: list[dict] = []
     for cur, dirs, files in os.walk(root):
@@ -55,67 +67,156 @@ def inventory_tree(root: Path) -> list[dict]:
         for name in dirs:
             p = cur_p / name
             rel = str(p.relative_to(root))
+            lst = p.lstat()
             if p.is_symlink():
-                entries.append({"path": rel, "type": "symlink", "target": os.readlink(p)})
+                entries.append(
+                    {
+                        "path": rel,
+                        "type": "symlink",
+                        "target": os.readlink(p),
+                        "ino": lst.st_ino,
+                    }
+                )
             else:
-                entries.append({"path": rel, "type": "dir"})
+                entry: dict[str, object] = {
+                    "path": rel,
+                    "type": "dir",
+                    "ino": lst.st_ino,
+                    "nlink": lst.st_nlink,
+                    "mode": oct(stat.S_IMODE(lst.st_mode)),
+                }
+                xattrs = read_user_xattrs(p)
+                if xattrs:
+                    entry["xattrs"] = xattrs
+                entries.append(entry)
         for name in files:
             p = cur_p / name
             rel = str(p.relative_to(root))
+            lst = p.lstat()
             if p.is_symlink():
-                entries.append({"path": rel, "type": "symlink", "target": os.readlink(p)})
+                entries.append(
+                    {
+                        "path": rel,
+                        "type": "symlink",
+                        "target": os.readlink(p),
+                        "ino": lst.st_ino,
+                    }
+                )
             else:
-                st = p.stat()
-                entry: dict[str, object] = {
+                entry = {
                     "path": rel,
                     "type": "file",
-                    "size": st.st_size,
+                    "ino": lst.st_ino,
+                    "nlink": lst.st_nlink,
+                    "mode": oct(stat.S_IMODE(lst.st_mode)),
+                    "size": lst.st_size,
                     "sha256": sha256_file(p),
                 }
-                try:
-                    xattrs = {
-                        k: os.getxattr(p, k).decode("utf-8", errors="replace")
-                        for k in sorted(os.listxattr(p))
-                        if k.startswith("user.")
-                    }
-                    if xattrs:
-                        entry["xattrs"] = xattrs
-                except OSError:
-                    pass
+                xattrs = read_user_xattrs(p)
+                if xattrs:
+                    entry["xattrs"] = xattrs
                 entries.append(entry)
     return entries
 
 
+def list_zfs_datasets_and_snapshots(pool: str) -> list[dict]:
+    proc = run(
+        ["zfs", "list", "-H", "-p", "-r", "-t", "all", "-o", "name,type,used,refer,origin", pool],
+        check=False,
+    )
+    out: list[dict] = []
+    if proc.returncode != 0:
+        return out
+    for line in proc.stdout.splitlines():
+        parts = line.split("\t")
+        if len(parts) == 5:
+            out.append(
+                {
+                    "name": parts[0],
+                    "type": parts[1],
+                    "used": int(parts[2]) if parts[2].isdigit() else parts[2],
+                    "refer": int(parts[3]) if parts[3].isdigit() else parts[3],
+                    "origin": None if parts[4] == "-" else parts[4],
+                }
+            )
+    return out
+
+
 def populate_plain_pool(pool: str, mnt: Path) -> list[str]:
     run(["zfs", "create", f"{pool}/nested"])
+    run(["zfs", "create", f"{pool}/nested/deep"])
     root_dir = mnt / pool
     nested_dir = mnt / pool / "nested"
+    deep_dir = mnt / pool / "nested" / "deep"
 
-    (root_dir / "hello.txt").write_text("Hello from real OpenZFS on Firecracker!\n", encoding="utf-8")
+    hello = root_dir / "hello.txt"
+    hello.write_text("Hello from real OpenZFS on Firecracker!\n", encoding="utf-8")
     (root_dir / "multi_block.bin").write_bytes(bytes((i * 31 + 7) & 0xFF for i in range(300_000)))
     (root_dir / "dir" / "sub").mkdir(parents=True)
     (root_dir / "dir" / "sub" / "nested.txt").write_text("nested directory file\n", encoding="utf-8")
     os.symlink("hello.txt", root_dir / "link_hello")
     os.symlink("/nix/store", root_dir / "link_abs")
 
-    # Sparse file with 1 MiB hole + tail payload.
+    # POSIX hardlinks (same inode / ZPL object ID across root and subdirectory, nlink=3).
+    hl_a = root_dir / "hardlink_a.txt"
+    hl_a.write_text("shared inode via POSIX hardlinks\n", encoding="utf-8")
+    os.link(hl_a, root_dir / "hardlink_b.txt")
+    os.link(hl_a, root_dir / "dir" / "hardlink_c.txt")
+
+    # Explicit POSIX permission modes for ZPL mode-bit verification.
+    exec_sh = root_dir / "executable.sh"
+    exec_sh.write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
+    os.chmod(exec_sh, 0o755)
+    ro_txt = root_dir / "readonly.txt"
+    ro_txt.write_text("read-only zpl file\n", encoding="utf-8")
+    os.chmod(ro_txt, 0o444)
+
+    # Sparse file with 1 MiB hole + tail payload, plus multi-hole indirect sparse file.
     sparse = root_dir / "sparse.bin"
     with sparse.open("wb") as fh:
         fh.write(b"SPARSE_HEAD")
         fh.seek(1024 * 1024)
         fh.write(b"SPARSE_TAIL")
 
-    # Extended attribute stored via xattr=sa.
+    sparse_multi = root_dir / "sparse_multi.bin"
+    with sparse_multi.open("wb") as fh:
+        fh.write(b"MULTI_HEAD_0000\n")
+        fh.seek(256 * 1024)
+        fh.write(b"MULTI_MID_256K\n")
+        fh.seek(1280 * 1024)
+        fh.write(b"MULTI_TAIL_1280K\n")
+
+    # Fat-ZAP directory: 80 entries with long names deterministically promotes
+    # OpenZFS Micro-ZAP -> Fat-ZAP (ZBT_HEADER + hash leaf blocks).
+    fat_dir = root_dir / "fat_zap_dir"
+    fat_dir.mkdir()
+    for i in range(80):
+        fname = f"entry_{i:03d}_long_filename_to_promote_microzap_to_fatzap.txt"
+        (fat_dir / fname).write_text(f"fat-zap entry {i}\n", encoding="utf-8")
+
+    # Multiple SA xattrs (short + 320-byte spill xattr + directory SA xattr).
     try:
-        os.setxattr(root_dir / "hello.txt", "user.curie_oracle", b"openzfs-sa-xattr")
+        os.setxattr(hello, "user.curie_oracle", b"openzfs-sa-xattr")
+        os.setxattr(hello, "user.curie_long", b"X" * 320)
+        os.setxattr(root_dir / "dir", "user.dir_tag", b"zpl-dir-sa-xattr")
     except OSError:
         pass
 
+    # Nested 3-level dataset + snapshot-only deleted file for historical snapshot reads.
+    (deep_dir / "deep_file.txt").write_text("three-level nested dataset payload\n", encoding="utf-8")
+    os.symlink("../base.txt", deep_dir / "link_parent_base")
+
     (nested_dir / "base.txt").write_text("snapshot baseline content\n", encoding="utf-8")
+    (nested_dir / "ephemeral_in_snap1.txt").write_text("only exists in snap1 and clone1\n", encoding="utf-8")
     run(["zfs", "snapshot", f"{pool}/nested@snap1"])
     run(["zfs", "clone", f"{pool}/nested@snap1", f"{pool}/clone1"])
     (mnt / pool / "clone1" / "clone_delta.txt").write_text("cow clone modification\n", encoding="utf-8")
-    return [pool, f"{pool}/nested", f"{pool}/clone1"]
+
+    # Diverge live plain/nested after @snap1 so snap1 != live HEAD.
+    (nested_dir / "ephemeral_in_snap1.txt").unlink()
+    (nested_dir / "base.txt").write_text("updated live content after snap1\n", encoding="utf-8")
+    run(["zfs", "snapshot", f"{pool}/nested@snap2"])
+    return [pool, f"{pool}/nested", f"{pool}/nested/deep", f"{pool}/clone1"]
 
 
 def populate_compressed_pool(pool: str, mnt: Path) -> list[str]:
@@ -135,7 +236,14 @@ def populate_compressed_pool(pool: str, mnt: Path) -> list[str]:
 
 def populate_encrypted_pool(pool: str, mnt: Path, label: str) -> list[str]:
     run(["zfs", "create", f"{pool}/child"])
-    (mnt / pool / "secret.txt").write_text(f"encrypted payload ({label})\n", encoding="utf-8")
+    secret = mnt / pool / "secret.txt"
+    secret.write_text(f"encrypted payload ({label})\n", encoding="utf-8")
+    os.link(secret, mnt / pool / "secret_hardlink.txt")
+    os.symlink("secret.txt", mnt / pool / "secret_link")
+    try:
+        os.setxattr(secret, "user.enc_xattr", f"encrypted-sa-{label}".encode("utf-8"))
+    except OSError:
+        pass
     (mnt / pool / "child" / "child_secret.bin").write_bytes(bytes((i * 17 + 3) & 0xFF for i in range(65536)))
     run(["zfs", "snapshot", f"{pool}/child@enc1"])
     return [pool, f"{pool}/child"]
@@ -174,6 +282,14 @@ def build_pool_fixture(
         datasets = populate_fn(name, mnt)
         run(["zpool", "sync", name])
         files_manifest = inventory_tree(mnt / name)
+        zfs_objects = list_zfs_datasets_and_snapshots(name)
+        snapshot_files: dict[str, list[dict]] = {}
+        for obj in zfs_objects:
+            if obj["type"] == "snapshot" and "@" in obj["name"]:
+                ds_name, snap_name = obj["name"].split("@", 1)
+                snap_root = mnt / ds_name / ".zfs" / "snapshot" / snap_name
+                if snap_root.is_dir():
+                    snapshot_files[obj["name"]] = inventory_tree(snap_root)
         status_out = run(["zpool", "status", "-v", name]).stdout
         run(["zpool", "export", name])
 
@@ -190,9 +306,11 @@ def build_pool_fixture(
             "image": img.name,
             "size_bytes": img.stat().st_size,
             "datasets": datasets,
+            "zfs_objects": zfs_objects,
             "labels": host_mod.parse_zdb_labels(zdb_l_out),
             "zdb_bbcc": host_mod.parse_zdb_bbcc(zdb_bbcc_out),
             "files": files_manifest,
+            "snapshot_files": snapshot_files,
         }
     finally:
         detach_loop(loop_dev)
