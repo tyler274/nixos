@@ -1,14 +1,17 @@
-# Cyrene rustc: ElyMalloc instead of jemalloc, statically, including programs.
+# Cyrene rustc: ElyMalloc as Rust's default `std::alloc` allocator.
 #
-# rustc does not use `#[global_allocator]` for jemalloc. `tikv-jemalloc-sys`
-# feature `override_allocator_on_supported_platforms` statically overrides
-# libc `malloc`/`free`, so `std::alloc::System` and C (LLVM) share one heap
-# inside the rustc image. We do the same with ElyMalloc inside **libstd**:
-# every bin/cdylib this rustc links embeds those symbols (no `DT_NEEDED`).
+# Copy `elymalloc-core` into rustc's `library/` as an rlib dep of `std` and
+# wire `library/std/src/alloc.rs::__default_lib_allocator` directly to
+# `elymalloc_core::ElyMalloc` (no `DT_NEEDED`, no `compiler_builtins` /
+# `rust_eh_personality` duplication from whole-archiving a staticlib).
 #
-# Do not whole-archive `libmimalloc.a` (Rust `staticlib`): that duplicates
-# `compiler_builtins` / `rust_eh_personality`. Copy `elymalloc-core` into
-# rustc's `library/` as an rlib dep of std instead.
+# Do NOT inject `extern "C" fn malloc/calloc/realloc/free/...` into `libstd`:
+# every Rust `cdylib`/`staticlib` would then export those C allocator symbols
+# in `.dynsym` (breaking e.g. `rpm-sequoia` symbol audits) or hide them as
+# private `LOCAL` symbols under version scripts (e.g. `librsvg`, `libclamav`),
+# creating split-heap hazards against glibc/preloaded C allocations. Process-
+# wide C/C++ allocation on Cyrene is handled cleanly by `/etc/ld-nix.so.preload`
+# (`libmimalloc.so.3`).
 #
 # `--set=rust.jemalloc=false` so jemalloc-sys does not also override malloc.
 inputs: final: prev:
@@ -29,7 +32,6 @@ if !nativeLinux then
 else
   let
     elymallocCore = "${inputs.elymalloc}/rust/crates/elymalloc-core";
-    mallocRs = ./rustc-elymalloc-malloc.rs;
   in
   {
   rustc-unwrapped = prev.rustc-unwrapped.overrideAttrs (old: {
@@ -40,7 +42,6 @@ else
         cp -a ${lib.escapeShellArg elymallocCore} library/elymalloc-core
         chmod -R u+w library/elymalloc-core
         rm -rf library/elymalloc-core/tests
-        cp ${mallocRs} library/std/src/elymalloc_malloc.rs
         python3 - <<'PY'
         import re
         import textwrap
@@ -121,15 +122,6 @@ else
                     lock_path.write_text(lock_text.rstrip() + "\n\n" + pkg_block)
                 else:
                     lock_path.write_text(lock_text[:insert_pos] + pkg_block + "\n" + lock_text[insert_pos:])
-
-        lib_rs = Path("library/std/src/lib.rs")
-        lib_text = lib_rs.read_text()
-        needle = "pub mod alloc;\n"
-        insert = needle + "#[cfg(unix)]\nmod elymalloc_malloc;\n"
-        if "mod elymalloc_malloc" not in lib_text:
-            if needle not in lib_text:
-                raise SystemExit("std lib.rs: missing pub mod alloc")
-            lib_rs.write_text(lib_text.replace(needle, insert, 1))
 
         alloc = Path("library/std/src/alloc.rs")
         a = alloc.read_text()
