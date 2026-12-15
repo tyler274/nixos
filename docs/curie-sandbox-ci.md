@@ -20,7 +20,11 @@ Two complementary mechanisms eliminate disk duplication across concurrent agent 
 `packages/curie-sandbox/curie_firecracker.py` (`nix run .#curie-firecracker`) provides:
 
 - **Direct Linux + SquashFS mode**: boots `vmlinux` + minimal busybox/`virtio_mmio` initrd + read-only `/nix/store` SquashFS, executes `--suite <name>` or `--cmd "<shell>"` (base64-encoded on `/proc/cmdline`), streams serial to stdout and `--log`, verifies `<sentinel><rc>` (default `CURIE_FC_EXIT=`), and exits cleanly via `reboot=k`.
-- **Direct bare-metal / PVH kernel mode**: `--kernel <elf> --no-initrd --no-rootfs` boots custom x86_64 kernels (such as `moss-kernel`) directly on Firecracker KVM.
+- **Direct bare-metal / PVH kernel mode**: `--kernel <elf> --no-initrd --no-rootfs` boots custom x86_64 kernels (such as `moss-kernel`) directly on Firecracker KVM. For dual-disk kernels needing writable ext4 `vda` + read-only SquashFS `vdb`, pass `--rw-rootfs <ext4> --ro-drive <squashfs>`.
+- **Moss NixOS `x86_64` guest images (`TYL-162`, `packages/curie-sandbox/moss-nixos-guest.nix`)**:
+  - `.#moss-nixos-squashfs`: uncompressed SquashFS 4.0 (`/nix/store` closure with dynamically linked NixOS glibc `bash`, `coreutils`, `gnugrep`, `elymalloc`, and `ElyLD`-linked `moss-elyld-probe`).
+  - `.#moss-nixos-rootfs` / `.#moss-nixos-rootfs-combined`: ext4 rootfs with `/sbin/init` running the glibc + `ElyLD` + `ElyMalloc` `LD_PRELOAD` smoke suite (`MOSS_NIXOS_SMOKE_PASS`).
+  - `.#moss-nixos-runner`: runs `curie-firecracker` with `--rw-rootfs` + `--ro-drive` against a `moss-kernel` ELF.
 - **Deterministic exit codes**: `0..123` (guest sentinel), `124` (timeout, missing sentinel, or unmatched `--expect-pattern`), `125` (missing `/dev/kvm` or hypervisor binary).
 - **QEMU `--gdb` fallback**: passing `--gdb` launches `qemu-system-x86_64` with the same kernel, initrd, SquashFS drive (via `virtio_pci`), and boot args (dropping `pci=off`), frozen at reset (`-S`) on `127.0.0.1:1234` (configurable via `--gdb-port`, `--no-wait`, `--no-kvm`).
 

@@ -57,6 +57,44 @@ class CurieFirecrackerTests(unittest.TestCase):
             self.assertNotIn("initrd_path", cfg["boot-source"])
             self.assertEqual(cfg["drives"], [])
 
+    def test_moss_dual_disk_rw_rootfs_and_ro_squashfs_order(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            kernel = root / "moss.elf"
+            ext4 = root / "rootfs.ext4"
+            sqfs = root / "store.squashfs"
+            for p in (kernel, ext4, sqfs):
+                p.write_bytes(b"")
+            cfg = cf.build_firecracker_config(
+                kernel=kernel,
+                boot_args="console=ttyS0 reboot=k panic=1",
+                vcpus=4,
+                mem_mib=512,
+                rw_rootfs=ext4,
+                ro_drives=[sqfs],
+            )
+            self.assertEqual(len(cfg["drives"]), 2)
+            self.assertEqual(cfg["drives"][0]["drive_id"], "rootfs")
+            self.assertFalse(cfg["drives"][0]["is_read_only"])
+            self.assertEqual(cfg["drives"][1]["drive_id"], "store")
+            self.assertTrue(cfg["drives"][1]["is_read_only"])
+
+            qemu_cmd = cf.build_qemu_gdb_command(
+                qemu_bin="qemu-system-x86_64",
+                kernel=kernel,
+                boot_args="console=ttyS0 reboot=k panic=1",
+                vcpus=4,
+                mem_mib=512,
+                rw_rootfs=ext4,
+                ro_drives=[sqfs],
+            )
+            drive_args = [qemu_cmd[i + 1] for i, tok in enumerate(qemu_cmd) if tok == "-drive"]
+            self.assertEqual(len(drive_args), 2)
+            self.assertIn("rootfs.ext4", drive_args[0])
+            self.assertNotIn("readonly=on", drive_args[0])
+            self.assertIn("store.squashfs", drive_args[1])
+            self.assertIn("readonly=on", drive_args[1])
+
     def test_qemu_gdb_fallback_drops_pci_off_and_sets_gdb_flags(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
