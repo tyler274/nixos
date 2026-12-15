@@ -31,6 +31,10 @@ Two complementary mechanisms eliminate disk duplication across concurrent agent 
   - `.#moss-nixos-systemd-runner`: boots Moss (`--kernel <moss.elf>`) or the Linux reference oracle (`--linux-oracle`), asserting `MOSS_NIXOS_SYSTEMD_PASS` and `CURIE_FC_EXIT=0`.
 - **QEMU `q35` PCIe/NVMe/`virtio-gpu` Moss smoke harness (`M6.4a`, `curie-qemu-debug --moss-pcie-test`)**:
   - Launches QEMU `q35` with PCIe root ports, ephemeral 64M NVMe (`nvme`), `virtio-gpu-pci`, and `qemu-xhci` (`--pcie-smoke` boot arg) with automated serial capture, sentinel exit codes, hard timeout, and auto-symbolization (or add `--gdb` to attach `gdb_moss.py`).
+- **Firecracker OpenZFS ZTS Oracle (`P-TYL-16`, `.#curie-zfs-oracle`, `packages/curie-sandbox/zfs-oracle.nix`)**:
+  - Boots a minimal Firecracker Linux microVM carrying OpenZFS (`zfs.ko` + `zpool`/`zfs`/`zdb`) over an unprivileged ext4 exchange disk (`/dev/vdb`) — zero host root required.
+  - `generate --out <dir>`: creates real loopback OpenZFS pools (`plain`, `compressed` lz4/zstd+sha256/blake3, `encraw` AES-256-GCM raw key, `encpass` AES-256-GCM passphrase, plus bit-flip corrupt fixtures) and emits `manifest.json` + `zdb -l` / `zdb -bbcc` / `zpool status` ground truth.
+  - `verify <pool.img>`: imports, scrubs (`zpool scrub -w`), and runs `zdb -bbcc` inside real OpenZFS, emitting a structured `verify-report.json`.
 - **Deterministic exit codes**: `0..123` (guest sentinel), `124` (timeout, missing sentinel, or unmatched `--expect-pattern`), `125` (missing `/dev/kvm` or hypervisor binary).
 - **QEMU `--gdb` fallback & PCIe hardware harness (`curie-qemu-debug`, `gdb_moss.py`, `curie-symbolize`)**:
   - Passing `--gdb` to `curie-firecracker` launches `qemu-system-x86_64` with the same kernel, initrd, SquashFS drive (`virtio_pci`), and boot args (`-S` on `127.0.0.1:1234`).
