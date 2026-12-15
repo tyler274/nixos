@@ -1,0 +1,43 @@
+# Curie Sandbox & Layered CI Architecture (TYL-139, TYL-140, TYL-142, TYL-143)
+
+This document describes the space-conserving sandbox storage, sub-second Firecracker kernel microVM runner, reusable Rust 2024+ agent skills, and layered CI gates introduced for Curie (`P-TYL-15`).
+
+## 1. Space-Conserving Storage (`TYL-139`)
+
+Two complementary mechanisms eliminate disk duplication across concurrent agent runs and CI jobs:
+
+1. **ZFS CoW Clones (`packages/curie-sandbox/zfs_cow_sandbox.py`, `nix run .#curie-zfs-sandbox`)**
+   - Uses a dedicated subtree on Cyrene's `agents` pool (`agents/coda/curie/{base,runs}`), leaving `rpool` and protected Coda datasets (`agents/coda/{src,build,ci,host}`) untouched.
+   - Clones fork from `@curie-*` snapshots of `agents/coda/curie/base` in milliseconds with zero initial extra space, zstd compression, `atime=off`, mandatory per-clone `quota`/`refquota` (default `16G`), and `curie:sandbox=true` ownership markers.
+   - `destroy` and `gc` fail closed unless a target is a direct child under `<root>/runs/<run-id>` carrying `curie:sandbox=true`. Always preview changes with `--dry-run`.
+
+2. **Shared Read-Only `/nix/store` SquashFS (`packages/curie-sandbox/squashfs-store.nix`)**
+   - `mkStoreSquashfs` builds a single zstd-compressed, read-only SquashFS image containing only the Nix closure of `storeContents`.
+   - Any number of concurrent Firecracker microVMs mount the same immutable image read-only at `/nix/store` while writing ephemeral runtime artifacts to RAM `tmpfs` (`/tmp`) or an optional per-run ZFS CoW scratch disk (`/dev/vdb`).
+
+## 2. Sub-Second Firecracker MicroVM Runner (`TYL-140`)
+
+`packages/curie-sandbox/curie_firecracker.py` (`nix run .#curie-firecracker`) provides:
+
+- **Direct Linux + SquashFS mode**: boots `vmlinux` + minimal busybox/`virtio_mmio` initrd + read-only `/nix/store` SquashFS, executes `--suite <name>` or `--cmd "<shell>"` (base64-encoded on `/proc/cmdline`), streams serial to stdout and `--log`, verifies `<sentinel><rc>` (default `CURIE_FC_EXIT=`), and exits cleanly via `reboot=k`.
+- **Direct bare-metal / PVH kernel mode**: `--kernel <elf> --no-initrd --no-rootfs` boots custom x86_64 kernels (such as `moss-kernel`) directly on Firecracker KVM.
+- **Deterministic exit codes**: `0..123` (guest sentinel), `124` (timeout, missing sentinel, or unmatched `--expect-pattern`), `125` (missing `/dev/kvm` or hypervisor binary).
+- **QEMU `--gdb` fallback**: passing `--gdb` launches `qemu-system-x86_64` with the same kernel, initrd, SquashFS drive (via `virtio_pci`), and boot args (dropping `pci=off`), frozen at reset (`-S`) on `127.0.0.1:1234` (configurable via `--gdb-port`, `--no-wait`, `--no-kvm`).
+
+## 3. Layered CI Tiers (`TYL-142`)
+
+`.github/workflows/nix-ci.yml` and `.github/workflows/skillspector.yml` enforce fast feedback before expensive builds:
+
+| Tier | Workflow / Job | Runtime | Requirements | Coverage |
+| --- | --- | --- | --- | --- |
+| **Tier 0** | `nix-ci.yml` (`syntax`) & `skillspector.yml` (`static-scan`) | < 2 min | Hosted runner, no KVM, no private inputs | All `*.nix` parse checks, Python AST checks, ZFS cleanup & Curie ZFS CoW unit tests, Firecracker config/sentinel/timeout unit tests, agent skill frontmatter validation, NVIDIA SkillSpector static scan |
+| **Tier 1** | `nix-ci.yml` (`curie-firecracker-smoke`) | < 5 min (boot < 2 s) | KVM + evaluable flake inputs | Builds `.#curie-firecracker`, boots Firecracker microVM, verifies read-only `/nix/store` SquashFS + `CURIE_FC_EXIT=0`, uploads `serial.log` |
+| **Tier 2** | `nix-ci.yml` (`cyrene-evaluation`, `cyrene-kde-login`) | 15–60 min | KVM + evaluable flake inputs | Full NixOS `Cyrene` drvPath evaluation, `agents-pool` storage simulation, full KDE Wayland VM login |
+
+## 4. Reusable Rust 2024+ Agent Skills (`TYL-143`)
+
+Located under `.agents/skills/` and validated on every PR by SkillSpector:
+
+- `.agents/skills/rust-linux-kernel-dev/SKILL.md`: Rust 2024 `&raw const`/`&raw mut` provenance, `SyncUnsafeCell`/per-CPU statics, GATs, `const` generics & inline `const` assertions, AFIT/`Pin`/`pin-init`, `MI_SECURE` `no_std` allocators, and bare-metal `x86_64` linker hygiene.
+- `.agents/skills/rust-uefi-secureboot-dev/SKILL.md`: Dual-target UEFI `no_std` safety, `ExitBootServices` typestate, `MI_SECURE` UEFI allocator integration, direct custom-key vs Shim/SBAT, UKI signing, and headless OVMF + `swtpm` PCR/tamper testing.
+- `.agents/skills/firecracker-kernel-debug/SKILL.md`: Sub-second Firecracker boot loops, ZFS CoW + SquashFS workflows, QEMU `--gdb` fallback debugging, and OVMF serial/GDB triage.

@@ -14,11 +14,14 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+# Layered CI (TYL-142):
+#   Tier 0 (syntax): fast static/syntax/unit gates on every PR (no KVM, no private inputs).
+#   Tier 1 (curie-firecracker-smoke): sub-second Firecracker microVM smoke check (KVM + public inputs).
+#   Tier 2 (cyrene-evaluation, cyrene-kde-login): full NixOS drvPath + desktop VM checks.
 # Hosted runners only: no secrets, deployment, or pull_request_target.
-# Full VM builds are gated on public inputs and have a bounded runtime.
 jobs:
   syntax:
-    name: Nix syntax and input access preflight
+    name: Tier 0 — Nix syntax, unit tests, and input preflight
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -40,8 +43,43 @@ jobs:
           git ls-files -z -- '*.nix' ':!:hosts/sulla/zfs.nix' | xargs -0 -r -n 1 nix-instantiate --parse --quiet > /dev/null
       - name: Test Docker ZFS cleanup safety
         run: python3 -B -m unittest discover -s hosts/cyrene/zfs -p 'test_docker_zfs_cleanup.py' -v
-      - name: Check VM harness syntax
-        run: python3 -c 'import ast; ast.parse(open("tests/cyrene-vm-login.py").read())'
+      - name: Test Curie ZFS CoW sandbox and Firecracker runner
+        run: python3 -B -m unittest discover -s packages/curie-sandbox -p 'test_*.py' -v
+      - name: Validate agent skill frontmatter
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          skills_root = Path(".agents/skills")
+          if skills_root.is_dir():
+              skills = sorted(skills_root.glob("*/SKILL.md"))
+              assert skills, "No SKILL.md files found under .agents/skills"
+              for skill in skills:
+                  assert not skill.is_symlink(), f"Symlink not allowed: {skill}"
+                  text = skill.read_text(encoding="utf-8")
+                  m = re.match(r"^---\n(.*?)\n---\n", text, re.S)
+                  assert m, f"Missing YAML frontmatter in {skill}"
+                  fm = m.group(1)
+                  name_m = re.search(r"^name:\s*(\S+)\s*$", fm, re.M)
+                  desc_m = re.search(r"^description:\s*(.+)$", fm, re.M)
+                  assert name_m and name_m.group(1) == skill.parent.name, (
+                      f"Skill name mismatch in {skill}: expected {skill.parent.name}"
+                  )
+                  assert desc_m and len(desc_m.group(1).strip()) >= 16, (
+                      f"Skill description too short in {skill}"
+                  )
+                  print(f"OK skill: {skill}")
+          PY
+      - name: Check VM and sandbox Python syntax
+        run: |
+          python3 - <<'PY'
+          import ast
+          from pathlib import Path
+
+          for path in ["tests/cyrene-vm-login.py", *sorted(str(p) for p in Path("packages/curie-sandbox").glob("*.py"))]:
+              ast.parse(Path(path).read_text(encoding="utf-8"), filename=path)
+          PY
       - name: Validate lock JSON and report evaluation availability
         id: inputs
         shell: bash
@@ -67,6 +105,39 @@ jobs:
                   print("Syntax checks are not system evaluation, build, or runtime coverage.", file=summary)
           PY
 
+  # Tier 1: fast sub-second Firecracker microVM smoke check (SquashFS /nix/store + sentinel).
+  curie-firecracker-smoke:
+    name: Tier 1 — Firecracker microVM smoke (skipped without public inputs)
+    needs: syntax
+    if: needs.syntax.outputs.evaluable == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+        with:
+          enable_kvm: true
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            max-jobs = 2
+            cores = 2
+      - name: Require KVM
+        run: test -w /dev/kvm
+      - name: Build and boot Curie Firecracker smoke microVM
+        run: |
+          set -euo pipefail
+          runner=$(nix build --no-link --print-out-paths .#curie-firecracker)
+          "$runner/bin/curie-firecracker" --timeout 30 --log /tmp/curie-fc-smoke.log
+      - name: Upload Firecracker serial log
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: curie-firecracker-smoke
+          path: /tmp/curie-fc-smoke.log
+          if-no-files-found: ignore
+
   # Current coda-ungate locks private Coda-Health inputs over SSH. GITHUB_TOKEN
   # does not grant cross-repository private/SSH access. No configured secret is
   # assumed. This job is visibly SKIPPED, never reported as evaluated successfully.
@@ -74,7 +145,7 @@ jobs:
   # approve a trusted private-evaluation design. Never hand private sources or
   # credentials to untrusted PR code or put it on a privileged self-hosted runner.
   cyrene-evaluation:
-    name: Cyrene drvPath evaluation (skipped without public inputs)
+    name: Tier 2 — Cyrene drvPath evaluation (skipped without public inputs)
     needs: syntax
     if: needs.syntax.outputs.evaluable == 'true'
     runs-on: ubuntu-24.04
@@ -113,7 +184,7 @@ jobs:
         run: python3 -B tests/cyrene-storage.py
 
   cyrene-kde-login:
-    name: Cyrene KDE login VM (skipped without public inputs)
+    name: Tier 2 — Cyrene KDE login VM (skipped without public inputs)
     needs: [syntax, cyrene-evaluation]
     if: needs.syntax.outputs.evaluable == 'true'
     runs-on: ubuntu-24.04
