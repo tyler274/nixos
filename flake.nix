@@ -243,6 +243,11 @@
           ++ extraModules;
         };
       curieSandbox = import ./packages/curie-sandbox { pkgs = pinnedPkgs; };
+      mossNixosGuest = import ./packages/curie-sandbox/moss-nixos-guest.nix {
+        pkgs = pinnedPkgs;
+        curieFirecracker = curieSandbox.curie-firecracker;
+        inherit nixpkgs inputs system;
+      };
       cyreneSproutVerification = import ./tests/cyrene-sprout-eval.nix {
         pkgs = pinnedPkgs;
         inherit nixpkgs inputs system;
@@ -265,6 +270,14 @@
           curie-firecracker-guest
           curie-firecracker-check
           curie-zfs-sandbox
+          ;
+        inherit (mossNixosGuest)
+          moss-nixos-squashfs
+          moss-nixos-rootfs
+          moss-nixos-rootfs-combined
+          moss-nixos-manifest
+          moss-elyld-probe
+          moss-nixos-runner
           ;
         cyrene-sprout-ovmf-test = cyreneSproutVerification.ovmfTest;
         sprout-nixos-tool-elyld = cyreneSproutVerification.sproutNixosToolElyld;
@@ -291,6 +304,10 @@
         curie-zfs-sandbox = {
           type = "app";
           program = "${curieSandbox.curie-zfs-sandbox}/bin/curie-zfs-sandbox";
+        };
+        moss-nixos-runner = {
+          type = "app";
+          program = "${mossNixosGuest.moss-nixos-runner}/bin/moss-nixos-runner";
         };
         cyrene-sprout-ovmf-test = {
           type = "app";

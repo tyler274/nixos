@@ -65,6 +65,8 @@ def build_firecracker_config(
     mem_mib: int,
     initrd: Path | None = None,
     rootfs: Path | None = None,
+    rw_rootfs: Path | None = None,
+    ro_drives: Sequence[Path] = (),
     scratch_disk: Path | None = None,
 ) -> dict:
     boot_source: dict[str, object] = {
@@ -75,11 +77,29 @@ def build_firecracker_config(
         boot_source["initrd_path"] = str(initrd.resolve())
 
     drives: list[dict[str, object]] = []
+    if rw_rootfs is not None:
+        drives.append(
+            {
+                "drive_id": "rootfs",
+                "path_on_host": str(rw_rootfs.resolve()),
+                "is_root_device": False,
+                "is_read_only": False,
+            }
+        )
     if rootfs is not None:
         drives.append(
             {
                 "drive_id": "store",
                 "path_on_host": str(rootfs.resolve()),
+                "is_root_device": False,
+                "is_read_only": True,
+            }
+        )
+    for idx, extra_ro in enumerate(ro_drives):
+        drives.append(
+            {
+                "drive_id": f"ro{idx}" if rootfs is not None else ("store" if idx == 0 else f"ro{idx}"),
+                "path_on_host": str(extra_ro.resolve()),
                 "is_root_device": False,
                 "is_read_only": True,
             }
@@ -116,6 +136,8 @@ def build_qemu_gdb_command(
     use_kvm: bool = True,
     initrd: Path | None = None,
     rootfs: Path | None = None,
+    rw_rootfs: Path | None = None,
+    ro_drives: Sequence[Path] = (),
     scratch_disk: Path | None = None,
 ) -> list[str]:
     cmd = [
@@ -145,11 +167,25 @@ def build_qemu_gdb_command(
         cmd.append("-S")
     if initrd is not None:
         cmd.extend(["-initrd", str(initrd.resolve())])
+    if rw_rootfs is not None:
+        cmd.extend(
+            [
+                "-drive",
+                f"file={rw_rootfs.resolve()},format=raw,if=virtio",
+            ]
+        )
     if rootfs is not None:
         cmd.extend(
             [
                 "-drive",
                 f"file={rootfs.resolve()},format=raw,readonly=on,if=virtio",
+            ]
+        )
+    for extra_ro in ro_drives:
+        cmd.extend(
+            [
+                "-drive",
+                f"file={extra_ro.resolve()},format=raw,readonly=on,if=virtio",
             ]
         )
     if scratch_disk is not None:
@@ -336,6 +372,16 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--no-initrd", action="store_true", help="Boot kernel directly without an initrd")
     ap.add_argument("--rootfs", help="Override path to read-only /nix/store SquashFS image")
     ap.add_argument("--no-rootfs", action="store_true", help="Do not attach a rootfs SquashFS drive")
+    ap.add_argument(
+        "--rw-rootfs",
+        help="Attach a writable rootfs image first as /dev/vda (e.g. Moss ext4 rootfs before --ro-drive SquashFS)",
+    )
+    ap.add_argument(
+        "--ro-drive",
+        action="append",
+        default=[],
+        help="Attach an additional read-only virtio-blk image (repeatable; e.g. /nix/store SquashFS as /dev/vdb)",
+    )
     ap.add_argument("--scratch-disk", help="Optional writable raw disk or ZFS zvol attached as /dev/vdb")
     ap.add_argument("--suite", help="Named guest suite passed via curie_suite=...")
     ap.add_argument("--cmd", help="Shell command passed to guest init via curie_cmd_b64=...")
@@ -379,6 +425,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         sys.stderr.write(f"curie-firecracker: {err}\n")
         return 2
 
+    rw_rootfs = Path(args.rw_rootfs) if args.rw_rootfs else None
+    ro_drives = [Path(p) for p in args.ro_drive]
     scratch = Path(args.scratch_disk) if args.scratch_disk else None
 
     if args.gdb:
@@ -401,6 +449,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             use_kvm=use_kvm,
             initrd=initrd,
             rootfs=rootfs,
+            rw_rootfs=rw_rootfs,
+            ro_drives=ro_drives,
             scratch_disk=scratch,
         )
         if args.dry_run:
@@ -434,6 +484,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         mem_mib=args.mem_mib,
         initrd=initrd,
         rootfs=rootfs,
+        rw_rootfs=rw_rootfs,
+        ro_drives=ro_drives,
         scratch_disk=scratch,
     )
     if args.dry_run:
