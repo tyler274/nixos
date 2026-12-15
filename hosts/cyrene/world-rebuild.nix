@@ -59,6 +59,10 @@ let
     "kwin"
     "plasma-workspace"
     "sddm"
+    "qt6"
+    "qt6Packages"
+    "qtbase"
+    "qtwebengine"
     "pkgsi686Linux"
     "llvm"
     "clang"
@@ -164,18 +168,18 @@ in
         "chromium"
         "firefox"
         "electron-source"
-        "qt6Packages.qtwebengine"
         "python3Packages.torch"
       ];
       description = ''
         Opt-in escape hatch for multi-hour leaf packages during a world
         rebuild. Attrpaths listed here (top-level names like "ollama-cuda" or
-        dotted nested paths like "qt6Packages.qtwebengine",
-        "python3Packages.onnxruntime") are overlaid from a stock cached
-        x86_64-linux nixpkgs instance (same rev and unfree/CUDA config, without
-        znver5 or ElyLD stdenv) so binary caches substitute them instead of
-        spending days rebuilding leaf apps. Empty list = 100% from-source.
-        Core OS, kernel, toolchain, linker, and allocator packages are rejected.
+        dotted nested paths like "python3Packages.onnxruntime") are overlaid
+        from a stock cached x86_64-linux nixpkgs instance (same rev and
+        unfree/CUDA config, without znver5 or ElyLD stdenv) so binary caches
+        substitute them instead of spending days rebuilding leaf apps. Empty
+        list = 100% from-source. Core OS, kernel, toolchain, linker, allocator,
+        and Qt6 scope packages (which require a single matching qtbase) are
+        rejected.
       '';
     };
   };

@@ -47,8 +47,6 @@
       "chromium"
       "firefox"
       "electron-source"
-      "qt6Packages.qtwebengine"
-      "qt6.qtwebengine"
       "webkitgtk_4_1"
       "webkitgtk_6_0"
       "spidermonkey_140"
