@@ -39,7 +39,7 @@ def extract_kernel_addresses(
     for match in KERNEL_ADDR_RE.finditer(text):
         raw = match.group(1).lower()
         val = int(raw, 16)
-        if val < min_addr:
+        if val < min_addr or val == 0xFFFF_FFFF_FFFF_FFFF:
             continue
         addr = f"0x{raw}"
         if addr not in seen:

@@ -11,13 +11,20 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
+import selectors
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 from typing import Sequence
 
+import symbolize as sym_mod
+
 DEFAULT_BOOT_ARGS = "console=ttyS0 reboot=k panic=1"
+DEFAULT_SENTINEL = "CURIE_FC_EXIT="
 
 
 def parse_size_bytes(spec: str) -> int:
@@ -41,7 +48,7 @@ def build_qemu_debug_command(
     boot_args: str,
     vcpus: int = 4,
     mem_mib: int = 512,
-    gdb_port: int = 1234,
+    gdb_port: int | None = 1234,
     wait_for_gdb: bool = True,
     use_kvm: bool = True,
     initrd: Path | None = None,
@@ -54,6 +61,7 @@ def build_qemu_debug_command(
     display: str = "none",
     trace_interrupts: bool = False,
     trace_log: Path | None = None,
+    serial_mode: str = "mon:stdio",
 ) -> list[str]:
     cmd = [
         qemu_bin,
@@ -65,21 +73,21 @@ def build_qemu_debug_command(
         str(mem_mib),
         "-no-reboot",
         "-serial",
-        "mon:stdio",
+        serial_mode,
         "-display",
         display,
         "-kernel",
         str(kernel.resolve()),
         "-append",
         boot_args,
-        "-gdb",
-        f"tcp:127.0.0.1:{gdb_port}",
     ]
+    if gdb_port is not None:
+        cmd.extend(["-gdb", f"tcp:127.0.0.1:{gdb_port}"])
     if use_kvm:
         cmd.extend(["-enable-kvm", "-cpu", "host"])
     else:
         cmd.extend(["-accel", "tcg", "-cpu", "max"])
-    if wait_for_gdb:
+    if gdb_port is not None and wait_for_gdb:
         cmd.append("-S")
     if initrd is not None:
         cmd.extend(["-initrd", str(initrd.resolve())])
@@ -157,6 +165,102 @@ def build_qemu_debug_command(
     return cmd
 
 
+def parse_sentinel(serial_text: str, sentinel: str) -> int | None:
+    cleaned = serial_text.replace("\r", "")
+    matches = re.findall(re.escape(sentinel) + r"([0-9]+)", cleaned)
+    return int(matches[-1]) if matches else None
+
+
+def run_qemu_smoke(
+    cmd: Sequence[str],
+    timeout_s: float,
+    log_path: Path,
+    sentinel: str,
+    expect_pattern: str | None = None,
+    quiet: bool = False,
+) -> tuple[int, float]:
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    start = time.monotonic()
+    timed_out = False
+    chunks: list[bytes] = []
+    with log_path.open("wb") as log_file:
+        proc = subprocess.Popen(
+            list(cmd),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+        assert proc.stdout is not None
+        deadline = start + timeout_s
+        sel = selectors.DefaultSelector()
+        sel.register(proc.stdout, selectors.EVENT_READ)
+        try:
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    timed_out = True
+                    break
+                events = sel.select(timeout=min(remaining, 0.2))
+                if events:
+                    data = os.read(proc.stdout.fileno(), 4096)
+                    if not data:
+                        break
+                    chunks.append(data)
+                    log_file.write(data)
+                    log_file.flush()
+                    if not quiet:
+                        sys.stdout.buffer.write(data)
+                        sys.stdout.buffer.flush()
+                elif proc.poll() is not None:
+                    while True:
+                        data = os.read(proc.stdout.fileno(), 4096)
+                        if not data:
+                            break
+                        chunks.append(data)
+                        log_file.write(data)
+                        if not quiet:
+                            sys.stdout.buffer.write(data)
+                    log_file.flush()
+                    if not quiet:
+                        sys.stdout.buffer.flush()
+                    break
+        finally:
+            sel.close()
+            if proc.poll() is None:
+                try:
+                    os.killpg(proc.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+                try:
+                    proc.wait(timeout=3.0)
+                except subprocess.TimeoutExpired:
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    proc.wait(timeout=3.0)
+            proc.stdout.close()
+
+    elapsed = time.monotonic() - start
+    serial_text = b"".join(chunks).decode("utf-8", errors="replace")
+    if timed_out:
+        sys.stderr.write(f"curie-qemu-debug: timed out after {timeout_s:.1f}s (log: {log_path})\n")
+        return 124, elapsed
+    if expect_pattern and not re.search(expect_pattern, serial_text, re.MULTILINE):
+        sys.stderr.write(
+            f"curie-qemu-debug: expected pattern {expect_pattern!r} not found in serial log ({log_path})\n"
+        )
+        return 124, elapsed
+    rc = parse_sentinel(serial_text, sentinel)
+    if rc is None:
+        sys.stderr.write(
+            f"curie-qemu-debug: missing sentinel {sentinel!r} in serial log (qemu rc={proc.returncode}, log={log_path})\n"
+        )
+        return 124, elapsed
+    return rc, elapsed
+
+
 def build_gdb_attach_hint(kernel: Path, gdb_script: Path, gdb_port: int) -> str:
     return (
         f"gdb -ex 'file {kernel.resolve()}' "
@@ -188,12 +292,32 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--extra-boot-args", help="Additional kernel command-line tokens")
     ap.add_argument("--vcpus", type=int, default=4)
     ap.add_argument("--mem-mib", type=int, default=512)
+    ap.add_argument(
+        "--moss-pcie-test",
+        action="store_true",
+        help=(
+            "M6.4a Moss PCIe/NVMe/virtio-gpu/xHCI smoke preset: enables q35 PCIe "
+            "root ports + ephemeral 64M NVMe + virtio-gpu-pci + qemu-xhci, appends "
+            "--pcie-smoke to boot args, and runs automated sentinel/timeout/symbolizer "
+            "capture unless --gdb is also passed"
+        ),
+    )
+    ap.add_argument("--gdb", action="store_true", help="Attach GDB server (-gdb/-S) even with --moss-pcie-test")
     ap.add_argument("--gdb-port", type=int, default=1234)
     ap.add_argument("--no-wait", action="store_true", help="Start guest immediately without QEMU -S freeze")
     ap.add_argument("--no-kvm", action="store_true", help="Use TCG software emulation instead of KVM")
+    ap.add_argument("--timeout", type=float, default=30.0, help="Timeout in seconds for --moss-pcie-test smoke runs")
+    ap.add_argument("--sentinel", default=DEFAULT_SENTINEL, help=f"Exit sentinel for smoke mode (default: {DEFAULT_SENTINEL})")
+    ap.add_argument("--expect-pattern", default=None, help="Optional regex required in smoke serial output")
+    ap.add_argument("--log", default=None, help="Path to write captured serial log in smoke mode")
+    ap.add_argument("--quiet", action="store_true", help="Suppress live serial stdout in smoke mode")
+    ap.add_argument("--symbolize", action="store_true", help="Always symbolize kernel addresses in smoke mode")
+    ap.add_argument("--no-symbolize", action="store_true", help="Disable auto-symbolization on non-zero exit")
+    ap.add_argument("--symbolizer-bin", default=os.environ.get("CURIE_SYMBOLIZER_BIN"))
     ap.add_argument("--trace-interrupts", action="store_true", help="Enable QEMU -d int,cpu_reset tracing")
     ap.add_argument("--trace-log", help="File path for QEMU -D trace log")
     ap.add_argument("--qemu-bin", default=os.environ.get("CURIE_QEMU_BIN", "qemu-system-x86_64"))
+    ap.add_argument("--kvm-device", default="/dev/kvm", help=argparse.SUPPRESS)
     ap.add_argument(
         "--gdb-script",
         default=str(Path(__file__).resolve().with_name("gdb_moss.py")),
@@ -207,17 +331,31 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap = build_parser()
     args = ap.parse_args(argv)
 
+    virtio_gpu = args.virtio_gpu
+    xhci = args.xhci
+    nvme_size = args.nvme_size
     boot_args = args.boot_args
+
+    if args.moss_pcie_test:
+        virtio_gpu = True
+        xhci = True
+        if not args.nvme and not nvme_size:
+            nvme_size = "64M"
+        if "--pcie-smoke" not in boot_args:
+            boot_args = f"{boot_args} --pcie-smoke".strip()
+
     if args.extra_boot_args:
         boot_args = f"{boot_args} {args.extra_boot_args}".strip()
+
+    smoke_mode = args.moss_pcie_test and not args.gdb
 
     temp_dir: tempfile.TemporaryDirectory[str] | None = None
     try:
         nvme_path = Path(args.nvme) if args.nvme else None
-        if args.nvme_size:
+        if nvme_size:
             if nvme_path is not None:
                 ap.error("--nvme and --nvme-size are mutually exclusive")
-            size_bytes = parse_size_bytes(args.nvme_size)
+            size_bytes = parse_size_bytes(nvme_size)
             temp_dir = tempfile.TemporaryDirectory(prefix="curie-qemu-debug.")
             nvme_path = Path(temp_dir.name) / "nvme0.img"
             if not args.dry_run:
@@ -232,40 +370,69 @@ def main(argv: Sequence[str] | None = None) -> int:
             boot_args=boot_args,
             vcpus=args.vcpus,
             mem_mib=args.mem_mib,
-            gdb_port=args.gdb_port,
+            gdb_port=None if smoke_mode else args.gdb_port,
             wait_for_gdb=not args.no_wait,
             use_kvm=not args.no_kvm,
             initrd=Path(args.initrd) if args.initrd else None,
             rw_rootfs=Path(args.rw_rootfs) if args.rw_rootfs else None,
             ro_drives=[Path(p) for p in args.ro_drive],
             nvme_disk=nvme_path,
-            virtio_gpu=args.virtio_gpu,
-            xhci=args.xhci,
+            virtio_gpu=virtio_gpu,
+            xhci=xhci,
             display=args.display,
             trace_interrupts=args.trace_interrupts,
             trace_log=Path(args.trace_log) if args.trace_log else None,
+            serial_mode="stdio" if smoke_mode else "mon:stdio",
         )
         gdb_hint = build_gdb_attach_hint(kernel, gdb_script, args.gdb_port)
 
         if args.dry_run:
-            print(
-                json.dumps(
-                    {
-                        "mode": "curie-qemu-debug",
-                        "command": cmd,
-                        "gdb_attach": gdb_hint,
-                    },
-                    indent=2,
-                )
-            )
+            payload: dict[str, object] = {
+                "mode": "moss-pcie-smoke" if smoke_mode else "curie-qemu-debug",
+                "command": cmd,
+            }
+            if not smoke_mode:
+                payload["gdb_attach"] = gdb_hint
+            else:
+                payload["sentinel"] = args.sentinel
+            print(json.dumps(payload, indent=2))
             return 0
 
-        if not args.no_kvm and not os.access("/dev/kvm", os.R_OK | os.W_OK):
-            sys.stderr.write("curie-qemu-debug: /dev/kvm is not read/writable (pass --no-kvm for TCG)\n")
+        if not args.no_kvm and not os.access(args.kvm_device, os.R_OK | os.W_OK):
+            sys.stderr.write(f"curie-qemu-debug: {args.kvm_device} is not read/writable (pass --no-kvm for TCG)\n")
             return 125
         if shutil.which(args.qemu_bin) is None and not Path(args.qemu_bin).is_file():
             sys.stderr.write(f"curie-qemu-debug: QEMU binary not found: {args.qemu_bin}\n")
             return 125
+
+        if smoke_mode:
+            if args.log:
+                log_path = Path(args.log)
+            else:
+                if temp_dir is None:
+                    temp_dir = tempfile.TemporaryDirectory(prefix="curie-qemu-debug.")
+                log_path = Path(temp_dir.name) / "serial.log"
+            rc, elapsed = run_qemu_smoke(
+                cmd=cmd,
+                timeout_s=args.timeout,
+                log_path=log_path,
+                sentinel=args.sentinel,
+                expect_pattern=args.expect_pattern,
+                quiet=args.quiet,
+            )
+            if not args.no_symbolize and (args.symbolize or rc != 0) and kernel.is_file():
+                serial_text = log_path.read_text(encoding="utf-8", errors="replace")
+                report = sym_mod.format_symbolized_report(
+                    kernel,
+                    serial_text,
+                    symbolizer_bin=args.symbolizer_bin,
+                )
+                if report:
+                    with log_path.open("a", encoding="utf-8") as fh:
+                        fh.write("\n" + report)
+                    sys.stderr.write(report)
+            sys.stderr.write(f"==> curie-qemu-debug exit={rc} elapsed={elapsed:.3f}s\n")
+            return rc
 
         sys.stderr.write(f"==> curie-qemu-debug listening on 127.0.0.1:{args.gdb_port}\n")
         sys.stderr.write(f"    Attach with: {gdb_hint}\n")

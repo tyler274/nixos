@@ -25,6 +25,12 @@ Two complementary mechanisms eliminate disk duplication across concurrent agent 
   - `.#moss-nixos-squashfs`: uncompressed SquashFS 4.0 (`/nix/store` closure with dynamically linked NixOS glibc `bash`, `coreutils`, `gnugrep`, `elymalloc`, and `ElyLD`-linked `moss-elyld-probe`).
   - `.#moss-nixos-rootfs` / `.#moss-nixos-rootfs-combined`: ext4 rootfs with `/sbin/init` running the glibc + `ElyLD` + `ElyMalloc` `LD_PRELOAD` smoke suite (`MOSS_NIXOS_SMOKE_PASS`).
   - `.#moss-nixos-runner`: runs `curie-firecracker` with `--rw-rootfs` + `--ro-drive` against a `moss-kernel` ELF.
+- **Moss NixOS `systemd` (PID 1) guest harness (`TYL-163`, `packages/curie-sandbox/moss-nixos-systemd.nix`)**:
+  - `.#moss-nixos-systemd-squashfs`: uncompressed SquashFS 4.0 (`/nix/store` closure with `systemdMinimal`, glibc, `bash`, `coreutils`, `gnugrep`, `util-linux`, `elymalloc`, and `moss-elyld-probe`).
+  - `.#moss-nixos-systemd-rootfs`: minimal ext4 rootfs with declarative `moss-smoke.target` / `moss-stage2-smoke.service`, `/sbin/stage1-init` (`MOSS_SYSTEMD_STAGE1_OK` -> `exec systemd`), and `/sbin/init` -> `systemd`.
+  - `.#moss-nixos-systemd-runner`: boots Moss (`--kernel <moss.elf>`) or the Linux reference oracle (`--linux-oracle`), asserting `MOSS_NIXOS_SYSTEMD_PASS` and `CURIE_FC_EXIT=0`.
+- **QEMU `q35` PCIe/NVMe/`virtio-gpu` Moss smoke harness (`M6.4a`, `curie-qemu-debug --moss-pcie-test`)**:
+  - Launches QEMU `q35` with PCIe root ports, ephemeral 64M NVMe (`nvme`), `virtio-gpu-pci`, and `qemu-xhci` (`--pcie-smoke` boot arg) with automated serial capture, sentinel exit codes, hard timeout, and auto-symbolization (or add `--gdb` to attach `gdb_moss.py`).
 - **Deterministic exit codes**: `0..123` (guest sentinel), `124` (timeout, missing sentinel, or unmatched `--expect-pattern`), `125` (missing `/dev/kvm` or hypervisor binary).
 - **QEMU `--gdb` fallback & PCIe hardware harness (`curie-qemu-debug`, `gdb_moss.py`, `curie-symbolize`)**:
   - Passing `--gdb` to `curie-firecracker` launches `qemu-system-x86_64` with the same kernel, initrd, SquashFS drive (`virtio_pci`), and boot args (`-S` on `127.0.0.1:1234`).
