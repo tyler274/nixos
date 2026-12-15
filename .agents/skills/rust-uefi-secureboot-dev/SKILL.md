@@ -77,7 +77,17 @@ When `EFI_TCG2_PROTOCOL` is available:
   - **PCR 8 / 9 / 11 / 12**: Kernel command line, initrd, and UKI sections (depending on policy; keep PCR assignments documented and stable so LUKS/ZFS TPM sealing does not drift).
 - Never silently ignore a `HashLogExtendEvent` error when TPM2 measurement is required by policy; surface or fail closed according to the bootloader security mode.
 
-## 5. Headless OVMF + `swtpm` Verification Matrix
+## 5. Rust 1.100+, `Allocator`, `DropGuard`, and Bounded Kani/Miri Verification
+
+- **Scoped `core::alloc::Allocator` & `DropGuard`**: Wire `ElyMalloc` UEFI arenas behind `core::alloc::Allocator` (feature-gated when supporting pre-1.100 toolchains) for fallible PE/UKI/BLS parsing, and use `core::mem::DropGuard` to guarantee temporary UEFI Boot Services buffers (`FreePages`/`CloseProtocol`) and temp ESP staging files in `nixos-tool` are cleaned up on every error path.
+- **Cargo hygiene**: Keep workspace crates free of unused dependencies and apply `min-publish-age` policy guidance on host tooling dependencies (`crates/nixos-tool`).
+- **Bounded Kani proofs + host unit-test twins**: Target the highest-consequence bootloader and installer invariants with `#[kani::proof]` harnesses plus matching `#[cfg(test)]` twins (run in Tier 2 CI):
+  - BLS `+tries-done` boot-counter parsing, decrement state machine, and version comparator total-order / panic-freedom.
+  - `.sbat` 512-byte section alignment and PE/COFF header bounds validation.
+  - Installer ESP path-traversal rejection and safe GC invariants (never deleting active, currently booted, or foreign ESP files).
+- **Miri on host crates**: Run `cargo +nightly miri test` on pure-Rust BLS/config/PE parsers and allocator core logic to verify strict provenance and absence of aliasing UB.
+
+## 6. Headless OVMF + `swtpm` Verification Matrix
 
 Every Secure Boot or TPM2 PR should run an automated headless QEMU + OVMF (Secure Boot build) + `swtpm` test suite verifying both positive and negative cases:
 
@@ -88,7 +98,7 @@ Every Secure Boot or TPM2 PR should run an automated headless QEMU + OVMF (Secur
    - Boot a **mutated signed UKI** (flip 1 byte in `.cmdline` or `.linux` after signing): MUST be rejected.
    - Where `dbx` revocation is tested, revoke the image digest in `dbx` and assert rejection even though the signing certificate is in `db`.
 
-## 6. Review Checklist
+## 7. Review Checklist
 
 - [ ] Both `x86_64-unknown-uefi` and `aarch64-unknown-uefi` pass `cargo build` and `cargo clippy`.
 - [ ] Zero references to host `/var/lib/sbctl` or real ESP paths.

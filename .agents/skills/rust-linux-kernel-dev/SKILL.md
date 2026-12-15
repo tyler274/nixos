@@ -119,7 +119,7 @@ const _: () = {
 
 ## 3. Async Kernel Core: AFIT, Precise Capturing, and `Pin` / `pin-init`
 
-- **AFIT & RPITIT**: Use native `async fn` in internal kernel traits where `Send` bounds are not required across dynamic dispatch, or desugar to `fn op(&self) -> impl Future<Output = T> + Send + use<'_, Self>` using Rust 2024 `use<...>` precise capturing so return futures do not over-capture unrelated lifetimes or type parameters.
+- **AFIT & RPITIT**: Use native `async fn` in internal kernel traits where `Send` bounds are not required across dynamic dispatch, or desugar to `impl Future<Output = T> + Send` with Rust 2024 `use<...>` precise capturing (in a fenced Rust block when specifying explicit lifetime parameters) so return futures do not over-capture unrelated lifetimes or type parameters.
 - **No locks held across `.await`**: Never hold a spinlock guard, IRQ-disable guard, or per-CPU borrow across an `.await` point. Extract data or copy descriptors into a local, drop the guard explicitly (`drop(guard)`), and then `.await`. Make spinlock guards `!Send` so the compiler rejects accidental cross-executor awaits when futures require `Send`.
 - **`Pin` and in-place initialization (`pin-init`)**:
   - Kernel wait-queue nodes, intrusive list links, timers, and DMA ring descriptors are address-sensitive and must never move once registered.
@@ -139,7 +139,31 @@ When adapting a hardened allocator (such as ElyMalloc) to `*-unknown-none`:
    - Quarantine rings where configured to delay slot reuse.
 3. **Bootstrap discipline**: Support a small early bump/static arena before the kernel VMM/PMM is initialized, or initialize the `BackingMemory` page provider before enabling the `#[global_allocator]` path. Never allocate from inside an interrupt handler while holding an allocator lock without IRQ-safe locking.
 
-## 5. Bare-Metal `x86_64` Linking & Verification Checklist
+## 5. Rust 1.100+, Nightly Parallel Frontend, and Rust-for-Linux Idioms
+
+### Rust 1.100.0 & Cargo hygiene
+- **`core::alloc::Allocator`**: Prefer fallible, scoped allocations (`Box::try_new_in`, `Vec::try_with_capacity_in`) backed by subsystem or DMA `ElyMalloc` arenas (`Heap`/`Arena` handles implementing `Allocator`) over infallible global allocations on untrusted or high-churn kernel paths. Gate behind a crate feature when supporting toolchains older than 1.100.0.
+- **Stabilized `!` (never type)**: Return `Result<T, !>` or `-> !` cleanly in infallible HAL traits, syscall dispatch loops, and `cpu_halt_loop() -> !` without dummy `Infallible` boilerplate.
+- **`core::mem::DropGuard`**: Replace ad-hoc defer structs with `core::mem::DropGuard::new(state, |s| ...)` for deterministic rollback of partial page-table mappings, IRQ masks, or DMA buffer setups; disarm on the success path with `DropGuard::dismiss`.
+- **`conjure_zst`**: Where zero-sized hardware/capability tokens must be reconstructed inside generic `unsafe` abstractions after verifying invariants, prefer explicit `conjure_zst` helpers over casting arbitrary dangling pointers.
+- **Cargo dependency hygiene**: Audit unused dependencies regularly (Cargo unused-deps warnings) and configure registry `min-publish-age` policies on workspace crates to reduce supply-chain risk for host tools and proc-macros.
+
+### Nightly parallel frontend & Rust-for-Linux (RfL) features
+- **Fast parallel frontend**: Enable `-Zunstable-options --jobs-frontend <N>` (or `-Z threads=<N>` on nightlies that use that spelling; verify against the pinned nightly before committing) in `Justfile` / local `.cargo/config.toml` to accelerate edit-check-boot cycles.
+- **`arbitrary_self_types` & `derive_coerce_pointee`**: Use smart-pointer receivers (`self: Arc<Self>`, `self: Pin<&mut Self>`) and `#[derive(CoercePointee)]` on kernel refcounted/pinned device & VFS handles so trait objects (`Arc<dyn BlockDevice>`, `Arc<dyn Inode>`) coerce cleanly without boilerplate.
+- **`asm_goto`**: Prefer `asm!` with `label { ... }` jumps over manual sentinel flags when implementing `.exception_fixups` user-access stubs or static-key jump labels.
+
+## 6. Prudent Formal Verification (Kani + Miri)
+
+Reserve formal verification for high-consequence, bounded unsafe invariants rather than whole-kernel proofs:
+- **Kani (`#[kani::proof]`) + matching `#[cfg(test)]` host twins**: Write bounded proofs alongside deterministic unit-test twins for:
+  - 4-level canonical VA bounds, non-canonical hole-crossing rejection, CoW PTE bit round-trips, and `PAT` `WC`/`UC` PTE encoding.
+  - Physical buddy allocator split/coalesce alignment and reservation non-overlap.
+  - Untrusted filesystem parsers (SquashFS/ext4 superblock & inode bounds, overflow panic-freedom on arbitrary byte slices).
+  - Lock-free SMP synchronization models (for example, Dekker TLB shootdown no-missed-flush / no-ABBA-deadlock state machines).
+- **Miri (`cargo +nightly miri test`)**: Run Miri on `libkernel` and `elymalloc-core` host unit tests with `-Zmiri-strict-provenance` / `-Zmiri-tree-borrows` to catch pointer provenance violations, unaligned reads, and aliasing UB before booting on hardware.
+
+## 7. Bare-Metal `x86_64` Linking & Verification Checklist
 
 - **Linker script hygiene** (`src/arch/x86_64/linker.ld` with `ElyLD` or `lld`):
   - Separate VMA and LMA via `AT(ADDR(.section) - KERNEL_VMA_OFFSET)` for higher-half kernels (`0xffffffff80000000` / `-C code-model=kernel`).

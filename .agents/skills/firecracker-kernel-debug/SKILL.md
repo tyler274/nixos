@@ -59,9 +59,16 @@ Avoid duplicating multi-gigabyte Nix stores or Rust build trees across agent san
   - Destroy finished runs with `curie-zfs-sandbox destroy --run-id <id>` or prune stale runs with `curie-zfs-sandbox gc --max-age-hours 24`.
   - Always test mutations first with `--dry-run` and never target datasets outside the dedicated sandbox root.
 
-## 4. Falling Back to QEMU `--gdb`
+## 4. Automatic Symbolization & Falling Back to QEMU `--gdb` / `curie-qemu-debug`
 
-Firecracker deliberately omits a GDB stub. When a kernel panics, triple-faults, or hangs before printing diagnostics, add `--gdb` to switch to `qemu-system-x86_64` with the same kernel, initrd, SquashFS drive, and boot arguments:
+### Automatic panic/backtrace symbolization
+Pass `--symbolize` to `curie-firecracker` (also enabled automatically on non-zero exits when the kernel ELF carries debug symbols) to resolve kernel addresses (`0xffffffff80...`) via `llvm-symbolizer` / `addr2line` directly onto stderr and into the captured serial log. Standalone logs can be symbolized offline via `curie-symbolize --kernel <kernel.elf> <serial.log>`.
+
+### QEMU `--gdb` fallback and `curie-qemu-debug` PCIe/hardware harness
+Firecracker deliberately omits a GDB stub, PCIe ECAM, NVMe, USB xHCI, and `virtio-gpu`. Use:
+- `curie-firecracker --gdb` for the exact same kernel/initrd/SquashFS image under QEMU `q35` with `-gdb tcp:127.0.0.1:1234 -S`.
+- `curie-qemu-debug` (`nix run .#curie-qemu-debug`) when bringing up PCIe drivers (NVMe, `virtio-gpu-pci`, `qemu-xhci`, dual-disk `virtio-blk`) with the `gdb_moss.py` GDB extension pre-wired (`moss-cpu`, `moss-walk <va>`, `moss-fault`, `moss-bt`, `moss-heap`).
+- Pair with fast nightly frontend builds (`-Zunstable-options --jobs-frontend <N>`) and Miri/Kani unit-test loops (`cargo +nightly miri test`, `cargo kani`) to shorten edit-check-debug cycles. See the `moss-kernel-debugging` skill for the complete triage playbook.
 
 ```bash
 # Terminal 1: Start QEMU halted at reset vector, listening on 127.0.0.1:1234
@@ -70,8 +77,11 @@ nix run .#curie-firecracker -- \
   --no-initrd --no-rootfs \
   --gdb --gdb-port 1234
 
-# Optional: add --no-kvm when single-stepping early 32-bit PVH / paging transitions
-# where KVM hardware step behavior differs from TCG.
+# Hardware/driver bring-up with PCIe NVMe + virtio-gpu + GDB helper instructions
+nix run .#curie-qemu-debug -- \
+  --kernel /path/to/moss.elf \
+  --nvme-size 64M --virtio-gpu --xhci \
+  --gdb-port 1234
 ```
 
 ```gdb

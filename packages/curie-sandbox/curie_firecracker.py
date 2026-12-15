@@ -30,6 +30,8 @@ import tempfile
 import time
 from typing import Sequence
 
+import symbolize as sym_mod
+
 DEFAULT_SENTINEL = "CURIE_FC_EXIT="
 DEFAULT_BOOT_ARGS = "console=ttyS0 reboot=k panic=1 pci=off i8042.noaux i8042.nomux i8042.dumbkbd"
 
@@ -397,6 +399,17 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--dry-run", action="store_true", help="Print Firecracker config or QEMU command and exit 0")
     ap.add_argument("--firecracker-bin", default=os.environ.get("CURIE_FC_BIN", "firecracker"))
     ap.add_argument("--qemu-bin", default=os.environ.get("CURIE_QEMU_BIN", "qemu-system-x86_64"))
+    ap.add_argument(
+        "--symbolize",
+        action="store_true",
+        help="Always symbolize kernel hex addresses in serial output via llvm-symbolizer/addr2line",
+    )
+    ap.add_argument(
+        "--no-symbolize",
+        action="store_true",
+        help="Disable automatic kernel address symbolization on non-zero exit",
+    )
+    ap.add_argument("--symbolizer-bin", default=os.environ.get("CURIE_SYMBOLIZER_BIN"))
     ap.add_argument("--kvm-device", default="/dev/kvm", help=argparse.SUPPRESS)
 
     gdb_group = ap.add_argument_group("QEMU --gdb fallback")
@@ -516,6 +529,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             expect_pattern=args.expect_pattern,
             quiet=args.quiet,
         )
+        if not args.no_symbolize and (args.symbolize or rc != 0) and kernel.is_file():
+            serial_text = log_path.read_text(encoding="utf-8", errors="replace")
+            report = sym_mod.format_symbolized_report(
+                kernel,
+                serial_text,
+                symbolizer_bin=args.symbolizer_bin,
+            )
+            if report:
+                with log_path.open("a", encoding="utf-8") as fh:
+                    fh.write("\n" + report)
+                sys.stderr.write(report)
         sys.stderr.write(f"==> curie-firecracker exit={rc} elapsed={elapsed:.3f}s\n")
         return rc
     finally:

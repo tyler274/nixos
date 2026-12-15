@@ -26,7 +26,10 @@ Two complementary mechanisms eliminate disk duplication across concurrent agent 
   - `.#moss-nixos-rootfs` / `.#moss-nixos-rootfs-combined`: ext4 rootfs with `/sbin/init` running the glibc + `ElyLD` + `ElyMalloc` `LD_PRELOAD` smoke suite (`MOSS_NIXOS_SMOKE_PASS`).
   - `.#moss-nixos-runner`: runs `curie-firecracker` with `--rw-rootfs` + `--ro-drive` against a `moss-kernel` ELF.
 - **Deterministic exit codes**: `0..123` (guest sentinel), `124` (timeout, missing sentinel, or unmatched `--expect-pattern`), `125` (missing `/dev/kvm` or hypervisor binary).
-- **QEMU `--gdb` fallback**: passing `--gdb` launches `qemu-system-x86_64` with the same kernel, initrd, SquashFS drive (via `virtio_pci`), and boot args (dropping `pci=off`), frozen at reset (`-S`) on `127.0.0.1:1234` (configurable via `--gdb-port`, `--no-wait`, `--no-kvm`).
+- **QEMU `--gdb` fallback & PCIe hardware harness (`curie-qemu-debug`, `gdb_moss.py`, `curie-symbolize`)**:
+  - Passing `--gdb` to `curie-firecracker` launches `qemu-system-x86_64` with the same kernel, initrd, SquashFS drive (`virtio_pci`), and boot args (`-S` on `127.0.0.1:1234`).
+  - `curie-firecracker` automatically symbolizes higher-half kernel addresses on non-zero exits (or whenever `--symbolize` is passed) via `llvm-symbolizer` / `addr2line`; standalone logs can be symbolized with `nix run .#curie-symbolize -- --kernel <elf> <serial.log>`.
+  - `nix run .#curie-qemu-debug` provides a QEMU `q35` PCIe + NVMe (`--nvme-size 64M`) + `virtio-gpu-pci` (`--virtio-gpu`) + `qemu-xhci` (`--xhci`) + `virtio-blk` + `-s -S` GDB harness pre-wired with `packages/curie-sandbox/gdb_moss.py` (`moss-cpu`, `moss-walk`, `moss-fault`, `moss-bt`, `moss-heap`).
 
 ## 3. Layered CI Tiers (`TYL-142`)
 
@@ -42,6 +45,8 @@ Two complementary mechanisms eliminate disk duplication across concurrent agent 
 
 Located under `.agents/skills/` and validated on every PR by SkillSpector:
 
-- `.agents/skills/rust-linux-kernel-dev/SKILL.md`: Rust 2024 `&raw const`/`&raw mut` provenance, `SyncUnsafeCell`/per-CPU statics, GATs, `const` generics & inline `const` assertions, AFIT/`Pin`/`pin-init`, `MI_SECURE` `no_std` allocators, and bare-metal `x86_64` linker hygiene.
-- `.agents/skills/rust-uefi-secureboot-dev/SKILL.md`: Dual-target UEFI `no_std` safety, `ExitBootServices` typestate, `MI_SECURE` UEFI allocator integration, direct custom-key vs Shim/SBAT, UKI signing, and headless OVMF + `swtpm` PCR/tamper testing.
-- `.agents/skills/firecracker-kernel-debug/SKILL.md`: Sub-second Firecracker boot loops, ZFS CoW + SquashFS workflows, QEMU `--gdb` fallback debugging, and OVMF serial/GDB triage.
+- `.agents/skills/rust-linux-kernel-dev/SKILL.md`: Rust 2024/1.100+ `&raw const`/`&raw mut` provenance, `SyncUnsafeCell`/per-CPU statics, GATs, `const` generics & inline `const` assertions, AFIT/`Pin`/`pin-init`, `Allocator`/`!`/`DropGuard`/`conjure_zst`, nightly `--jobs-frontend`, Rust-for-Linux (`arbitrary_self_types`, `derive_coerce_pointee`, `asm_goto`), `MI_SECURE` `no_std` allocators, and Kani/Miri verification.
+- `.agents/skills/rust-uefi-secureboot-dev/SKILL.md`: Dual-target UEFI `no_std` safety, `ExitBootServices` typestate, `MI_SECURE` UEFI allocator + `Allocator`/`DropGuard`, bounded Kani/Miri verification, direct custom-key vs Shim/SBAT, UKI signing, and headless OVMF + `swtpm` PCR/tamper testing.
+- `.agents/skills/firecracker-kernel-debug/SKILL.md`: Sub-second Firecracker boot loops, auto-symbolization, ZFS CoW + SquashFS workflows, QEMU `--gdb` / `curie-qemu-debug` fallback, and OVMF serial/GDB triage.
+- `.agents/skills/linux-driver-porting-moss/SKILL.md`: Clean-room Linux-to-Moss Rust 2024+ driver porting guide (PCIe ECAM, BAR/PAT `WC`/`UC`, MSI/MSI-X async IRQ-to-waker, DMA `sg_table`, `request_firmware`, `cdev`/`ioctl`/`mmap`/`dma-buf`, NVMe, xHCI/HID/`uinput`, NVIDIA GSP-RM + `nvidia-drm`, and Cyrene's hardware matrix).
+- `.agents/skills/moss-kernel-debugging/SKILL.md`: Firecracker + QEMU `q35` GDB debugging playbook, symbolized panic/fault triage, `gdb_moss.py` (`GSBASE`/`CR3`/`ElyMalloc`) inspection, and Kani/Miri debugging loops.

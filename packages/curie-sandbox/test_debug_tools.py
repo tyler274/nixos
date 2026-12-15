@@ -1,0 +1,209 @@
+"""Offline unit tests for symbolize.py, curie_qemu_debug.py, gdb_moss.py, and Firecracker auto-symbolization."""
+
+from contextlib import redirect_stdout
+import io
+import json
+from pathlib import Path
+import stat
+import tempfile
+import unittest
+
+import curie_firecracker as cf
+import curie_qemu_debug as cqd
+import gdb_moss as gm
+import symbolize as sym
+
+
+class SymbolizerTests(unittest.TestCase):
+    def test_extract_kernel_addresses_deduplicates_and_filters(self):
+        log = "\n".join(
+            [
+                "PANIC at rip=0xffffffff80104abc rsp=0xffff888000012000",
+                "#0 0xffffffff80104abc",
+                "#1 0xffffffff80200100",
+                "user ptr 0x00007fff00001000 ignored",
+            ]
+        )
+        addrs = sym.extract_kernel_addresses(log)
+        self.assertEqual(addrs, ["0xffffffff80104abc", "0xffffffff80200100"])
+
+    def test_parse_llvm_gnu_style_with_inlines(self):
+        addrs = ["0xffffffff80104abc", "0xffffffff80200100"]
+        stdout = (
+            "moss::memory::fault::handle_pf\n"
+            "src/arch/x86_64/memory/fault.rs:88\n"
+            "moss::exceptions::dispatch\n"
+            "src/arch/x86_64/exceptions/mod.rs:210\n"
+            "\n"
+            "moss::kmain\n"
+            "src/main.rs:42\n"
+        )
+        parsed = sym.parse_gnu_symbolizer_output(addrs, stdout)
+        self.assertEqual(len(parsed["0xffffffff80104abc"]), 2)
+        self.assertEqual(parsed["0xffffffff80104abc"][0].function, "moss::memory::fault::handle_pf")
+        self.assertEqual(parsed["0xffffffff80200100"][0].location, "src/main.rs:42")
+
+    def test_firecracker_auto_symbolizes_on_nonzero_exit(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            kernel = root / "moss.elf"
+            kernel.write_bytes(b"\x7fELF")
+            fake_kvm = root / "kvm"
+            fake_kvm.write_bytes(b"")
+            log_path = root / "serial.log"
+
+            fake_fc = root / "fc-panic"
+            fake_fc.write_text(
+                "#!/usr/bin/env bash\necho 'KERNEL PANIC rip=0xffffffff80123456'\necho 'CURIE_FC_EXIT=1'\n",
+                encoding="utf-8",
+            )
+            fake_fc.chmod(fake_fc.stat().st_mode | stat.S_IXUSR)
+
+            fake_sym = root / "llvm-symbolizer"
+            fake_sym.write_text(
+                "#!/usr/bin/env bash\nprintf 'moss::panic_handler\\nsrc/panic.rs:19\\n'\n",
+                encoding="utf-8",
+            )
+            fake_sym.chmod(fake_sym.stat().st_mode | stat.S_IXUSR)
+
+            rc = cf.main(
+                [
+                    "--kernel",
+                    str(kernel),
+                    "--no-initrd",
+                    "--no-rootfs",
+                    "--firecracker-bin",
+                    str(fake_fc),
+                    "--symbolizer-bin",
+                    str(fake_sym),
+                    "--kvm-device",
+                    str(fake_kvm),
+                    "--log",
+                    str(log_path),
+                    "--quiet",
+                ]
+            )
+            self.assertEqual(rc, 1)
+            logged = log_path.read_text(encoding="utf-8")
+            self.assertIn("SYMBOLIZED KERNEL ADDRESSES", logged)
+            self.assertIn("moss::panic_handler (src/panic.rs:19)", logged)
+
+
+class QemuDebugTests(unittest.TestCase):
+    def test_qemu_debug_pcie_nvme_virtio_gpu_xhci_and_dry_run(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            kernel = root / "moss.elf"
+            ext4 = root / "rootfs.ext4"
+            sqfs = root / "store.squashfs"
+            for p in (kernel, ext4, sqfs):
+                p.write_bytes(b"")
+
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = cqd.main(
+                    [
+                        "--kernel",
+                        str(kernel),
+                        "--rw-rootfs",
+                        str(ext4),
+                        "--ro-drive",
+                        str(sqfs),
+                        "--nvme-size",
+                        "64M",
+                        "--virtio-gpu",
+                        "--xhci",
+                        "--trace-interrupts",
+                        "--no-kvm",
+                        "--gdb-port",
+                        "2345",
+                        "--dry-run",
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            data = json.loads(buf.getvalue())
+            self.assertEqual(data["mode"], "curie-qemu-debug")
+            cmd = data["command"]
+            self.assertIn("q35", cmd)
+            self.assertIn("tcp:127.0.0.1:2345", cmd)
+            self.assertIn("-S", cmd)
+            self.assertIn("tcg", cmd)
+            self.assertTrue(any("nvme,drive=nvme0" in t for t in cmd))
+            self.assertTrue(any("virtio-gpu-pci" in t for t in cmd))
+            self.assertTrue(any("qemu-xhci" in t for t in cmd))
+            self.assertTrue(any("readonly=on" in t for t in cmd))
+            self.assertIn("gdb_moss.py", data["gdb_attach"])
+
+
+class GdbMossHelperTests(unittest.TestCase):
+    def test_canonical_and_pf_error_decoding(self):
+        self.assertTrue(gm.is_canonical_48(0x0000_7FFF_FFFF_F000))
+        self.assertTrue(gm.is_canonical_48(0xFFFF_8000_0000_0000))
+        self.assertFalse(gm.is_canonical_48(0x0000_8000_0000_0000))
+        self.assertFalse(gm.is_canonical_48(0x0123_4567_89AB_CDEF))
+
+        bits = gm.decode_pf_error(0x7)  # P | W | U
+        self.assertEqual(bits, ["P(protection-violation)", "W(write)", "U(user)"])
+
+    def test_cpulocal_offsets_match_moss_percpu_layout(self):
+        self.assertEqual(gm.CPULOCAL_OFFSETS["self_ptr"], 0)
+        self.assertEqual(gm.CPULOCAL_OFFSETS["cpu_id"], 8)
+        self.assertEqual(gm.CPULOCAL_APIC_META_OFFSET, 16)
+        self.assertEqual(gm.CPULOCAL_OFFSETS["timer_irqs"], 24)
+        self.assertEqual(gm.CPULOCAL_OFFSETS["ipi_irqs"], 32)
+        self.assertEqual(gm.CPULOCAL_OFFSETS["kernel_rsp"], 40)
+        self.assertEqual(gm.CPULOCAL_OFFSETS["user_rsp_scratch"], 48)
+        self.assertEqual(gm.CPULOCAL_OFFSETS["active_pml4"], 56)
+        self.assertEqual(gm.CPULOCAL_OFFSETS["elymalloc_tls"], 64)
+        self.assertEqual(gm.CPULOCAL_OFFSETS["tlb_req"], 128)
+        self.assertEqual(gm.CPULOCAL_OFFSETS["tlb_ack"], 136)
+
+    def test_four_level_page_table_walk_4k_and_2m_and_cow_flags(self):
+        # Build synthetic 4-level tables in physical memory map.
+        pml4_phys = 0x1000
+        pdpt_phys = 0x2000
+        pd_phys = 0x3000
+        pt_phys = 0x4000
+        target_va = 0xFFFF_8000_0020_5123
+
+        pml4_idx = (target_va >> 39) & 0x1FF
+        pdpt_idx = (target_va >> 30) & 0x1FF
+        pd_idx = (target_va >> 21) & 0x1FF
+        pt_idx = (target_va >> 12) & 0x1FF
+
+        phys_mem = {
+            pml4_phys + pml4_idx * 8: pdpt_phys | 0x3,
+            pdpt_phys + pdpt_idx * 8: pd_phys | 0x3,
+            pd_phys + pd_idx * 8: pt_phys | 0x3,
+            # Mapped 4 KiB page at phys 0x0050_0000 with P|US|COW(bit9)|NX(bit63)
+            pt_phys + pt_idx * 8: 0x0050_0000 | 0x1 | (1 << 2) | (1 << 9) | (1 << 63),
+        }
+
+        res = gm.walk_page_table(target_va, pml4_phys, lambda p: phys_mem.get(p, 0))
+        self.assertTrue(res.canonical)
+        self.assertTrue(res.mapped)
+        self.assertEqual(res.page_size, 4096)
+        self.assertEqual(res.phys_addr, 0x0050_0123)
+        self.assertIn("COW", res.steps[-1].flags)
+        self.assertIn("NX", res.steps[-1].flags)
+        self.assertIn("MAPPED phys=0x0000000000500123", gm.format_walk_result(res))
+
+        # Test 2 MiB huge page leaf at PD level with PAT bit 12 + PWT (WC)
+        huge_va = 0xFFFF_8000_0040_0ABC
+        huge_pd_idx = (huge_va >> 21) & 0x1FF
+        phys_mem[pd_phys + huge_pd_idx * 8] = 0x0100_0000 | 0x3 | (1 << 7) | (1 << 3) | (1 << 12)
+        huge_res = gm.walk_page_table(huge_va, pml4_phys, lambda p: phys_mem.get(p, 0))
+        self.assertTrue(huge_res.mapped)
+        self.assertEqual(huge_res.page_size, 1 << 21)
+        self.assertEqual(huge_res.phys_addr, 0x0100_0ABC)
+        self.assertIn("PS", huge_res.steps[-1].flags)
+        self.assertIn("PAT", huge_res.steps[-1].flags)
+
+        # Non-canonical VA fails cleanly
+        bad_res = gm.walk_page_table(0x0000_8000_0000_0000, pml4_phys, lambda p: 0)
+        self.assertFalse(bad_res.canonical)
+        self.assertFalse(bad_res.mapped)
+
+
+if __name__ == "__main__":
+    unittest.main()
