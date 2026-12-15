@@ -524,6 +524,7 @@
         "nixpkgs": "nixpkgs",
         "nixpkgs-stable": "nixpkgs-stable",
         "plasma-manager": "plasma-manager",
+        "sprout": "sprout",
         "ungate": "ungate"
       }
     },
@@ -604,6 +605,27 @@
       "original": {
         "type": "git",
         "url": "https://spectrum-os.org/git/spectrum"
+      }
+    },
+    "sprout": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1797362739,
+        "narHash": "sha256-ajjvR1zvqdWo0Kl9kq6yQD7HywEp+Brdw4AccioJaUI=",
+        "owner": "tyler274",
+        "repo": "sprout",
+        "rev": "8d47e8a0efa154ee05f63bab375fe709425c27ec",
+        "type": "github"
+      },
+      "original": {
+        "owner": "tyler274",
+        "ref": "feat/tyl-153-nixos-lanzaboote-parity",
+        "repo": "sprout",
+        "type": "github"
       }
     },
     "ungate": {

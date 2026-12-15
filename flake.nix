@@ -23,6 +23,12 @@
       url = "git+https://github.com/nix-community/lanzaboote.git?shallow=1";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    # Sprout UEFI bootloader with declarative NixOS Secure Boot integration
+    # (opt-in Cyrene switchover in hosts/cyrene/zfs/sprout.nix, default off).
+    sprout = {
+      url = "github:tyler274/sprout/feat/tyl-153-nixos-lanzaboote-parity";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
     # Enables a certain anime game launcher
     aagl = {
       url = "github:ezKEa/aagl-gtk-on-nix";
@@ -94,6 +100,7 @@
       nixos-wsl,
       home-manager,
       lanzaboote,
+      sprout,
       plasma-manager,
       ...
     }@inputs:
@@ -236,6 +243,10 @@
           ++ extraModules;
         };
       curieSandbox = import ./packages/curie-sandbox { pkgs = pinnedPkgs; };
+      cyreneSproutVerification = import ./tests/cyrene-sprout-eval.nix {
+        pkgs = pinnedPkgs;
+        inherit nixpkgs inputs system;
+      };
     in
     {
       packages.${system} = {
@@ -255,6 +266,13 @@
           curie-firecracker-check
           curie-zfs-sandbox
           ;
+        cyrene-sprout-ovmf-test = cyreneSproutVerification.ovmfTest;
+        sprout-nixos-tool-elyld = cyreneSproutVerification.sproutNixosToolElyld;
+      };
+
+      checks.${system} = {
+        cyrene-sprout-eval = cyreneSproutVerification.evalCheck;
+        sprout-nixos-tool-elyld = cyreneSproutVerification.elyldToolCheck;
       };
 
       apps.${system} = {
@@ -274,15 +292,21 @@
           type = "app";
           program = "${curieSandbox.curie-zfs-sandbox}/bin/curie-zfs-sandbox";
         };
+        cyrene-sprout-ovmf-test = {
+          type = "app";
+          program = "${cyreneSproutVerification.ovmfTest}/bin/cyrene-sprout-ovmf-test";
+        };
       };
 
       nixosConfigurations = {
         Cyrene = mkHost ./hosts/cyrene [
           lanzaboote.nixosModules.lanzaboote
+          sprout.nixosModules.sprout
         ];
 
         CyreneMinimal = mkHost ./hosts/cyrene/minimal.nix [
           lanzaboote.nixosModules.lanzaboote
+          sprout.nixosModules.sprout
         ];
 
         eula = mkHost ./hosts/wsl [
