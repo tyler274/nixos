@@ -1,0 +1,1100 @@
+/*
+ * Curie Differential Userspace ABI Oracle Guest Battery (M7.1 / P-TYL-15).
+ *
+ * Compiled as a 100% static x86_64 ELF so the exact same binary executes inside
+ * BOTH the pinned Linux Firecracker oracle (`--linux-oracle`) and a Moss
+ * kernel ext4 rootfs (`/sbin/init`). Each test case runs inside an isolated
+ * forked child with a watchdog timeout so an ENOSYS or unexpected signal on
+ * one case never aborts the rest of the battery.
+ */
+
+#define _GNU_SOURCE
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <inttypes.h>
+#include <linux/futex.h>
+#include <poll.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/epoll.h>
+#include <sys/eventfd.h>
+#include <sys/mman.h>
+#include <sys/mount.h>
+#include <sys/resource.h>
+#include <sys/signalfd.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/timerfd.h>
+#include <sys/utsname.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+#ifndef F_ADD_SEALS
+#define F_ADD_SEALS 1033
+#endif
+#ifndef F_GET_SEALS
+#define F_GET_SEALS 1034
+#endif
+#ifndef F_SEAL_SHRINK
+#define F_SEAL_SHRINK 0x0002
+#endif
+#ifndef F_SEAL_GROW
+#define F_SEAL_GROW 0x0004
+#endif
+#ifndef MFD_CLOEXEC
+#define MFD_CLOEXEC 0x0001U
+#endif
+#ifndef MFD_ALLOW_SEALING
+#define MFD_ALLOW_SEALING 0x0002U
+#endif
+
+static char g_self_path[256] = "/sbin/init";
+static size_t g_pagesz = 4096;
+
+struct case_result {
+    int passed;
+    int err;
+    char detail[128];
+};
+
+static struct case_result ok(const char *msg) {
+    struct case_result r;
+    memset(&r, 0, sizeof(r));
+    r.passed = 1;
+    snprintf(r.detail, sizeof(r.detail), "%s", msg ? msg : "ok");
+    return r;
+}
+
+static struct case_result fail_msg(int err, const char *msg) {
+    struct case_result r;
+    memset(&r, 0, sizeof(r));
+    r.passed = 0;
+    r.err = err;
+    snprintf(r.detail, sizeof(r.detail), "%s", msg ? msg : "failed");
+    return r;
+}
+
+/* =========================== 1. Memory Management ========================= */
+
+static struct case_result test_mm_mmap_anon_rw_munmap(void) {
+    size_t len = 2 * g_pagesz;
+    uint8_t *p = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (p == MAP_FAILED) {
+        return fail_msg(errno, "mmap anon failed");
+    }
+    for (size_t i = 0; i < len; i += 257) {
+        if (p[i] != 0) {
+            munmap(p, len);
+            return fail_msg(0, "anon page not zero-initialized");
+        }
+        p[i] = (uint8_t)((i ^ 0x5A) & 0xFF);
+    }
+    for (size_t i = 0; i < len; i += 257) {
+        if (p[i] != (uint8_t)((i ^ 0x5A) & 0xFF)) {
+            munmap(p, len);
+            return fail_msg(0, "readback mismatch");
+        }
+    }
+    if (munmap(p, len) != 0) {
+        return fail_msg(errno, "munmap failed");
+    }
+    return ok("anon rw zero-init + munmap");
+}
+
+static void *g_prot_none_page = NULL;
+static volatile sig_atomic_t g_prot_none_hits = 0;
+
+static void prot_none_handler(int sig, siginfo_t *si, void *uctx) {
+    (void)sig;
+    (void)uctx;
+    if (g_prot_none_page && si->si_addr == g_prot_none_page) {
+        if (mprotect(g_prot_none_page, g_pagesz, PROT_READ | PROT_WRITE) == 0) {
+            g_prot_none_hits++;
+            return;
+        }
+    }
+    signal(SIGSEGV, SIG_DFL);
+}
+
+static struct case_result test_mm_mprotect_prot_none_fault_and_restore(void) {
+    void *p = mmap(NULL, g_pagesz, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (p == MAP_FAILED) {
+        return fail_msg(errno, "mmap PROT_NONE failed");
+    }
+    g_prot_none_page = p;
+    g_prot_none_hits = 0;
+
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_sigaction = prot_none_handler;
+    sa.sa_flags = SA_SIGINFO;
+    sigemptyset(&sa.sa_mask);
+    if (sigaction(SIGSEGV, &sa, NULL) != 0) {
+        int e = errno;
+        munmap(p, g_pagesz);
+        return fail_msg(e, "sigaction SIGSEGV failed");
+    }
+
+    *(volatile uint32_t *)p = 0x5E67C0DEu;
+    uint32_t got = *(volatile uint32_t *)p;
+    munmap(p, g_pagesz);
+
+    if (g_prot_none_hits != 1 || got != 0x5E67C0DEu) {
+        return fail_msg(0, "guard page retry mismatch");
+    }
+    return ok("PROT_NONE -> SIGSEGV -> mprotect -> retry");
+}
+
+static struct case_result test_mm_mmap_map_fixed_replace(void) {
+    uint8_t *p = mmap(NULL, g_pagesz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (p == MAP_FAILED) {
+        return fail_msg(errno, "initial mmap failed");
+    }
+    memset(p, 0xCC, g_pagesz);
+
+    uint8_t *q = mmap(p, g_pagesz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+    if (q != p) {
+        int e = errno;
+        munmap(p, g_pagesz);
+        return fail_msg(e, "MAP_FIXED failed");
+    }
+    for (size_t i = 0; i < g_pagesz; i += 64) {
+        if (q[i] != 0) {
+            munmap(q, g_pagesz);
+            return fail_msg(0, "MAP_FIXED did not replace with zeroed page");
+        }
+    }
+    munmap(q, g_pagesz);
+    return ok("MAP_FIXED replaced mapping cleanly");
+}
+
+static struct case_result test_mm_memfd_create_ftruncate_mmap_seals(void) {
+    int fd = (int)syscall(SYS_memfd_create, "curie-abi", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    if (fd < 0) {
+        return fail_msg(errno, "memfd_create failed");
+    }
+    if (ftruncate(fd, (off_t)g_pagesz) != 0) {
+        int e = errno;
+        close(fd);
+        return fail_msg(e, "ftruncate memfd failed");
+    }
+    uint8_t *m = mmap(NULL, g_pagesz, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (m == MAP_FAILED) {
+        int e = errno;
+        close(fd);
+        return fail_msg(e, "mmap memfd failed");
+    }
+    memcpy(m, "MEMFD_OK", 8);
+    char check[8] = {0};
+    if (pread(fd, check, 8, 0) != 8 || memcmp(check, "MEMFD_OK", 8) != 0) {
+        int e = errno;
+        munmap(m, g_pagesz);
+        close(fd);
+        return fail_msg(e, "memfd pread coherence mismatch");
+    }
+    if (fcntl(fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW) != 0) {
+        int e = errno;
+        munmap(m, g_pagesz);
+        close(fd);
+        return fail_msg(e, "F_ADD_SEALS failed");
+    }
+    int seals = fcntl(fd, F_GET_SEALS);
+    munmap(m, g_pagesz);
+    close(fd);
+    if ((seals & (F_SEAL_SHRINK | F_SEAL_GROW)) != (F_SEAL_SHRINK | F_SEAL_GROW)) {
+        return fail_msg(0, "F_GET_SEALS mismatch");
+    }
+    return ok("memfd_create + mmap + seals");
+}
+
+/* =========================== 2. IPC & Event Loops ========================= */
+
+static struct case_result test_ipc_pipe2_cloexec_nonblock(void) {
+    int fds[2] = {-1, -1};
+    if (pipe2(fds, O_CLOEXEC | O_NONBLOCK) != 0) {
+        return fail_msg(errno, "pipe2 failed");
+    }
+    int flags0 = fcntl(fds[0], F_GETFD);
+    int flags1 = fcntl(fds[1], F_GETFD);
+    if ((flags0 & FD_CLOEXEC) == 0 || (flags1 & FD_CLOEXEC) == 0) {
+        close(fds[0]);
+        close(fds[1]);
+        return fail_msg(0, "FD_CLOEXEC not set by pipe2");
+    }
+    char ch = 0;
+    errno = 0;
+    ssize_t r0 = read(fds[0], &ch, 1);
+    if (r0 != -1 || (errno != EAGAIN && errno != EWOULDBLOCK)) {
+        int e = errno;
+        close(fds[0]);
+        close(fds[1]);
+        return fail_msg(e, "nonblock empty pipe did not return EAGAIN");
+    }
+    const char msg[] = "PIPE2_OK";
+    if (write(fds[1], msg, sizeof(msg)) != (ssize_t)sizeof(msg)) {
+        int e = errno;
+        close(fds[0]);
+        close(fds[1]);
+        return fail_msg(e, "pipe write failed");
+    }
+    char buf[16] = {0};
+    ssize_t n = read(fds[0], buf, sizeof(buf));
+    close(fds[0]);
+    close(fds[1]);
+    if (n != (ssize_t)sizeof(msg) || memcmp(buf, msg, sizeof(msg)) != 0) {
+        return fail_msg(0, "pipe readback mismatch");
+    }
+    return ok("pipe2 O_CLOEXEC|O_NONBLOCK");
+}
+
+static struct case_result test_ipc_epoll_pipe_eventfd(void) {
+    int ep = epoll_create1(EPOLL_CLOEXEC);
+    if (ep < 0) {
+        return fail_msg(errno, "epoll_create1 failed");
+    }
+    int efd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    if (efd < 0) {
+        int e = errno;
+        close(ep);
+        return fail_msg(e, "eventfd failed");
+    }
+    struct epoll_event ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.events = EPOLLIN;
+    ev.data.fd = efd;
+    if (epoll_ctl(ep, EPOLL_CTL_ADD, efd, &ev) != 0) {
+        int e = errno;
+        close(efd);
+        close(ep);
+        return fail_msg(e, "epoll_ctl ADD failed");
+    }
+    uint64_t inc = 7;
+    if (write(efd, &inc, sizeof(inc)) != (ssize_t)sizeof(inc)) {
+        int e = errno;
+        close(efd);
+        close(ep);
+        return fail_msg(e, "eventfd write failed");
+    }
+    struct epoll_event out;
+    int n = epoll_wait(ep, &out, 1, 500);
+    uint64_t val = 0;
+    ssize_t rn = read(efd, &val, sizeof(val));
+    close(efd);
+    close(ep);
+    if (n != 1 || out.data.fd != efd || rn != (ssize_t)sizeof(val) || val != 7) {
+        return fail_msg(0, "epoll_wait/eventfd readiness mismatch");
+    }
+    return ok("epoll_create1 + eventfd");
+}
+
+static struct case_result test_ipc_timerfd_oneshot_epoll(void) {
+    int tfd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
+    if (tfd < 0) {
+        return fail_msg(errno, "timerfd_create failed");
+    }
+    int ep = epoll_create1(EPOLL_CLOEXEC);
+    if (ep < 0) {
+        int e = errno;
+        close(tfd);
+        return fail_msg(e, "epoll_create1 failed");
+    }
+    struct epoll_event ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.events = EPOLLIN;
+    ev.data.fd = tfd;
+    if (epoll_ctl(ep, EPOLL_CTL_ADD, tfd, &ev) != 0) {
+        int e = errno;
+        close(ep);
+        close(tfd);
+        return fail_msg(e, "epoll_ctl timerfd failed");
+    }
+    struct itimerspec its;
+    memset(&its, 0, sizeof(its));
+    its.it_value.tv_nsec = 5 * 1000 * 1000; /* 5 ms */
+    if (timerfd_settime(tfd, 0, &its, NULL) != 0) {
+        int e = errno;
+        close(ep);
+        close(tfd);
+        return fail_msg(e, "timerfd_settime failed");
+    }
+    struct epoll_event out;
+    int n = epoll_wait(ep, &out, 1, 1000);
+    uint64_t exp = 0;
+    ssize_t rn = read(tfd, &exp, sizeof(exp));
+    close(ep);
+    close(tfd);
+    if (n != 1 || rn != (ssize_t)sizeof(exp) || exp < 1) {
+        return fail_msg(0, "timerfd expiration missed");
+    }
+    return ok("timerfd oneshot via epoll");
+}
+
+static struct case_result test_ipc_signalfd_sigusr1(void) {
+    sigset_t mask;
+    sigemptyset(&mask);
+    sigaddset(&mask, SIGUSR1);
+    if (sigprocmask(SIG_BLOCK, &mask, NULL) != 0) {
+        return fail_msg(errno, "sigprocmask failed");
+    }
+    int sfd = signalfd(-1, &mask, SFD_NONBLOCK | SFD_CLOEXEC);
+    if (sfd < 0) {
+        return fail_msg(errno, "signalfd failed");
+    }
+    if (kill(getpid(), SIGUSR1) != 0) {
+        int e = errno;
+        close(sfd);
+        return fail_msg(e, "kill(SIGUSR1) failed");
+    }
+    struct signalfd_siginfo info;
+    memset(&info, 0, sizeof(info));
+    ssize_t n = read(sfd, &info, sizeof(info));
+    close(sfd);
+    if (n != (ssize_t)sizeof(info) || info.ssi_signo != SIGUSR1) {
+        return fail_msg(errno, "signalfd read mismatch");
+    }
+    return ok("signalfd SIGUSR1 delivery");
+}
+
+static struct case_result test_ipc_socketpair_unix_stream(void) {
+    int sv[2] = {-1, -1};
+    if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sv) != 0) {
+        return fail_msg(errno, "socketpair failed");
+    }
+    const char ping[] = "PING_UNIX";
+    const char pong[] = "PONG_UNIX";
+    char buf[16] = {0};
+    if (send(sv[0], ping, sizeof(ping), 0) != (ssize_t)sizeof(ping) ||
+        recv(sv[1], buf, sizeof(buf), 0) != (ssize_t)sizeof(ping) ||
+        memcmp(buf, ping, sizeof(ping)) != 0) {
+        int e = errno;
+        close(sv[0]);
+        close(sv[1]);
+        return fail_msg(e, "socketpair ping mismatch");
+    }
+    memset(buf, 0, sizeof(buf));
+    if (send(sv[1], pong, sizeof(pong), 0) != (ssize_t)sizeof(pong) ||
+        recv(sv[0], buf, sizeof(buf), 0) != (ssize_t)sizeof(pong) ||
+        memcmp(buf, pong, sizeof(pong)) != 0) {
+        int e = errno;
+        close(sv[0]);
+        close(sv[1]);
+        return fail_msg(e, "socketpair pong mismatch");
+    }
+    shutdown(sv[0], SHUT_WR);
+    struct pollfd pfd = {.fd = sv[1], .events = POLLIN};
+    int prc = poll(&pfd, 1, 300);
+    if (prc <= 0) {
+        int e = errno;
+        close(sv[0]);
+        close(sv[1]);
+        return fail_msg(e, "shutdown(SHUT_WR) did not signal peer readiness/EOF");
+    }
+    ssize_t eof = recv(sv[1], buf, sizeof(buf), MSG_DONTWAIT);
+    close(sv[0]);
+    close(sv[1]);
+    if (eof != 0) {
+        return fail_msg(errno, "shutdown(SHUT_WR) did not yield EOF");
+    }
+    return ok("AF_UNIX socketpair + shutdown EOF");
+}
+
+static struct case_result test_ipc_unix_scm_rights_fd_passing(void) {
+    int sv[2] = {-1, -1};
+    if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sv) != 0) {
+        return fail_msg(errno, "socketpair failed");
+    }
+    int pfd[2] = {-1, -1};
+    if (pipe2(pfd, O_CLOEXEC) != 0) {
+        int e = errno;
+        close(sv[0]);
+        close(sv[1]);
+        return fail_msg(e, "pipe2 failed");
+    }
+    if (write(pfd[1], "RIGHTS_OK", 9) != 9) {
+        int e = errno;
+        close(pfd[0]);
+        close(pfd[1]);
+        close(sv[0]);
+        close(sv[1]);
+        return fail_msg(e, "pipe write failed");
+    }
+
+    char dummy = 'R';
+    struct iovec iov = {.iov_base = &dummy, .iov_len = 1};
+    union {
+        char buf[CMSG_SPACE(sizeof(int))];
+        struct cmsghdr align;
+    } cbuf;
+    memset(&cbuf, 0, sizeof(cbuf));
+
+    struct msghdr msg;
+    memset(&msg, 0, sizeof(msg));
+    msg.msg_iov = &iov;
+    msg.msg_iovlen = 1;
+    msg.msg_control = cbuf.buf;
+    msg.msg_controllen = sizeof(cbuf.buf);
+
+    struct cmsghdr *cmsg = CMSG_FIRSTHDR(&msg);
+    cmsg->cmsg_level = SOL_SOCKET;
+    cmsg->cmsg_type = SCM_RIGHTS;
+    cmsg->cmsg_len = CMSG_LEN(sizeof(int));
+    memcpy(CMSG_DATA(cmsg), &pfd[0], sizeof(int));
+
+    if (sendmsg(sv[0], &msg, 0) != 1) {
+        int e = errno;
+        close(pfd[0]);
+        close(pfd[1]);
+        close(sv[0]);
+        close(sv[1]);
+        return fail_msg(e, "sendmsg SCM_RIGHTS failed");
+    }
+
+    char rdummy = 0;
+    struct iovec riov = {.iov_base = &rdummy, .iov_len = 1};
+    memset(&cbuf, 0, sizeof(cbuf));
+    struct msghdr rmsg;
+    memset(&rmsg, 0, sizeof(rmsg));
+    rmsg.msg_iov = &riov;
+    rmsg.msg_iovlen = 1;
+    rmsg.msg_control = cbuf.buf;
+    rmsg.msg_controllen = sizeof(cbuf.buf);
+
+    ssize_t rn = recvmsg(sv[1], &rmsg, 0);
+    int recv_fd = -1;
+    if (rn == 1) {
+        struct cmsghdr *rc = CMSG_FIRSTHDR(&rmsg);
+        if (rc && rc->cmsg_level == SOL_SOCKET && rc->cmsg_type == SCM_RIGHTS &&
+            rc->cmsg_len >= CMSG_LEN(sizeof(int))) {
+            memcpy(&recv_fd, CMSG_DATA(rc), sizeof(int));
+        }
+    }
+    close(pfd[0]);
+    close(pfd[1]);
+    close(sv[0]);
+    close(sv[1]);
+
+    if (recv_fd < 0) {
+        return fail_msg(errno, "recvmsg did not deliver SCM_RIGHTS fd");
+    }
+    char out[16] = {0};
+    ssize_t got = read(recv_fd, out, 9);
+    close(recv_fd);
+    if (got != 9 || memcmp(out, "RIGHTS_OK", 9) != 0) {
+        return fail_msg(errno, "SCM_RIGHTS received fd readback mismatch");
+    }
+    return ok("AF_UNIX SCM_RIGHTS fd passing");
+}
+
+/* ==================== 3. Process, Threads & Futex ========================= */
+
+static struct case_result test_proc_fork_wait4_exit_status(void) {
+    pid_t pid = fork();
+    if (pid < 0) {
+        return fail_msg(errno, "fork failed");
+    }
+    if (pid == 0) {
+        _exit(42);
+    }
+    int st = 0;
+    struct rusage ru;
+    memset(&ru, 0, sizeof(ru));
+    pid_t w = wait4(pid, &st, 0, &ru);
+    if (w != pid || !WIFEXITED(st) || WEXITSTATUS(st) != 42) {
+        return fail_msg(errno, "wait4 exit status mismatch");
+    }
+    return ok("fork + wait4 exit=42");
+}
+
+static struct case_result test_proc_execve_cloexec_inheritance(void) {
+    int p_keep[2] = {-1, -1};
+    int p_close[2] = {-1, -1};
+    if (pipe2(p_keep, 0) != 0 || pipe2(p_close, O_CLOEXEC) != 0) {
+        return fail_msg(errno, "pipe2 setup failed");
+    }
+    if (write(p_keep[1], "KEEP", 4) != 4) {
+        return fail_msg(errno, "pipe write failed");
+    }
+    pid_t pid = fork();
+    if (pid < 0) {
+        return fail_msg(errno, "fork failed");
+    }
+    if (pid == 0) {
+        char keep_s[16], close_s[16];
+        snprintf(keep_s, sizeof(keep_s), "%d", p_keep[0]);
+        snprintf(close_s, sizeof(close_s), "%d", p_close[0]);
+        char *argv[] = {g_self_path, "--exec-sentinel", keep_s, close_s, NULL};
+        char *envp[] = {"CURIE_EXEC=1", NULL};
+        execve(g_self_path, argv, envp);
+        _exit(98);
+    }
+    close(p_keep[0]);
+    close(p_keep[1]);
+    close(p_close[0]);
+    close(p_close[1]);
+    int st = 0;
+    pid_t w = waitpid(pid, &st, 0);
+    if (w != pid || !WIFEXITED(st) || WEXITSTATUS(st) != 77) {
+        return fail_msg(errno, "execve sentinel exit mismatch");
+    }
+    return ok("execve preserved plain fd & closed O_CLOEXEC fd");
+}
+
+static void *clone_worker(void *arg) {
+    volatile uint32_t *counter = (volatile uint32_t *)arg;
+    for (int i = 0; i < 1000; i++) {
+        __atomic_add_fetch(counter, 1, __ATOMIC_SEQ_CST);
+    }
+    return (void *)(uintptr_t)0x1234;
+}
+
+static struct case_result test_proc_clone_pthread_shared_memory(void) {
+    volatile uint32_t counter = 0;
+    pthread_t th;
+    if (pthread_create(&th, NULL, clone_worker, (void *)&counter) != 0) {
+        return fail_msg(errno, "pthread_create failed");
+    }
+    for (int i = 0; i < 1000; i++) {
+        __atomic_add_fetch(&counter, 1, __ATOMIC_SEQ_CST);
+    }
+    void *ret = NULL;
+    if (pthread_join(th, &ret) != 0) {
+        return fail_msg(errno, "pthread_join failed");
+    }
+    if (counter != 2000 || (uintptr_t)ret != 0x1234) {
+        return fail_msg(0, "pthread shared counter/retval mismatch");
+    }
+    return ok("clone/pthread shared memory atomic=2000");
+}
+
+static void *futex_waker(void *arg) {
+    uint32_t *word = (uint32_t *)arg;
+    struct timespec nap = {0, 5 * 1000 * 1000}; /* 5 ms */
+    nanosleep(&nap, NULL);
+    __atomic_store_n(word, 1, __ATOMIC_SEQ_CST);
+    (void)syscall(SYS_futex, word, FUTEX_WAKE_PRIVATE, 1, NULL, NULL, 0);
+    return NULL;
+}
+
+static struct case_result test_proc_futex_wait_wake_and_eagain(void) {
+    uint32_t word = 0;
+    errno = 0;
+    long rc = syscall(SYS_futex, &word, FUTEX_WAIT_PRIVATE, 99, NULL, NULL, 0);
+    if (rc != -1 || errno != EAGAIN) {
+        return fail_msg(errno, "futex mismatched val did not return EAGAIN");
+    }
+    pthread_t th;
+    if (pthread_create(&th, NULL, futex_waker, &word) != 0) {
+        return fail_msg(errno, "pthread_create failed");
+    }
+    struct timespec to = {1, 0};
+    while (__atomic_load_n(&word, __ATOMIC_SEQ_CST) == 0) {
+        long wrc = syscall(SYS_futex, &word, FUTEX_WAIT_PRIVATE, 0, &to, NULL, 0);
+        if (wrc == -1 && errno == ETIMEDOUT) {
+            pthread_join(th, NULL);
+            return fail_msg(ETIMEDOUT, "futex wait timed out");
+        }
+    }
+    pthread_join(th, NULL);
+    return ok("futex EAGAIN + WAIT/WAKE");
+}
+
+/* =========================== 4. Signals =================================== */
+
+static uintptr_t g_alt_lo = 0, g_alt_hi = 0;
+static volatile sig_atomic_t g_usr2_ok = 0;
+
+static void usr2_alt_handler(int sig, siginfo_t *si, void *uctx) {
+    (void)uctx;
+    volatile int marker = 0;
+    uintptr_t sp = (uintptr_t)&marker;
+    if (sig == SIGUSR2 && si && si->si_signo == SIGUSR2 && sp >= g_alt_lo && sp < g_alt_hi) {
+        g_usr2_ok = 1;
+    }
+}
+
+static struct case_result test_sig_sigaction_siginfo_altstack_rt_sigreturn(void) {
+    size_t alt_sz = 32 * 1024;
+    void *alt_mem = mmap(NULL, alt_sz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (alt_mem == MAP_FAILED) {
+        return fail_msg(errno, "mmap altstack failed");
+    }
+    g_alt_lo = (uintptr_t)alt_mem;
+    g_alt_hi = g_alt_lo + alt_sz;
+    g_usr2_ok = 0;
+
+    stack_t ss = {.ss_sp = alt_mem, .ss_size = alt_sz, .ss_flags = 0};
+    if (sigaltstack(&ss, NULL) != 0) {
+        int e = errno;
+        munmap(alt_mem, alt_sz);
+        return fail_msg(e, "sigaltstack failed");
+    }
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_sigaction = usr2_alt_handler;
+    sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    sigemptyset(&sa.sa_mask);
+    if (sigaction(SIGUSR2, &sa, NULL) != 0) {
+        int e = errno;
+        munmap(alt_mem, alt_sz);
+        return fail_msg(e, "sigaction SIGUSR2 failed");
+    }
+    raise(SIGUSR2);
+    munmap(alt_mem, alt_sz);
+    if (!g_usr2_ok) {
+        return fail_msg(0, "SIGUSR2 did not execute on altstack with valid siginfo");
+    }
+    return ok("SA_SIGINFO|SA_ONSTACK + sigaltstack + rt_sigreturn");
+}
+
+static struct case_result test_sig_default_sigsegv_terminates_child(void) {
+    void *p = mmap(NULL, g_pagesz, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (p == MAP_FAILED) {
+        return fail_msg(errno, "mmap PROT_NONE failed");
+    }
+    pid_t pid = fork();
+    if (pid < 0) {
+        int e = errno;
+        munmap(p, g_pagesz);
+        return fail_msg(e, "fork failed");
+    }
+    if (pid == 0) {
+        signal(SIGSEGV, SIG_DFL);
+        *(volatile uint32_t *)p = 0xDEADBEEFu;
+        _exit(0);
+    }
+    int st = 0;
+    pid_t w = waitpid(pid, &st, 0);
+    munmap(p, g_pagesz);
+    if (w != pid || !WIFSIGNALED(st) || WTERMSIG(st) != SIGSEGV) {
+        return fail_msg(0, "unhandled #PF did not terminate with SIGSEGV");
+    }
+    return ok("fail-closed default SIGSEGV");
+}
+
+/* ==================== 5. POSIX Filesystem (pjdfstest-style) =============== */
+
+static struct case_result test_fs_open_excl_stat_ftruncate(void) {
+    const char *p = "/tmp/abi_excl_test.bin";
+    unlink(p);
+    int fd = open(p, O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, 0644);
+    if (fd < 0) {
+        return fail_msg(errno, "open O_CREAT|O_EXCL failed");
+    }
+    errno = 0;
+    int dup_fd = open(p, O_CREAT | O_EXCL | O_RDWR, 0644);
+    if (dup_fd >= 0 || errno != EEXIST) {
+        int e = errno;
+        if (dup_fd >= 0) close(dup_fd);
+        close(fd);
+        unlink(p);
+        return fail_msg(e, "duplicate O_EXCL did not return EEXIST");
+    }
+    if (write(fd, "ABCDEFGH", 8) != 8 || ftruncate(fd, 4) != 0) {
+        int e = errno;
+        close(fd);
+        unlink(p);
+        return fail_msg(e, "write/ftruncate shrink failed");
+    }
+    struct stat st;
+    if (fstat(fd, &st) != 0 || st.st_size != 4) {
+        int e = errno;
+        close(fd);
+        unlink(p);
+        return fail_msg(e, "fstat size after shrink != 4");
+    }
+    if (ftruncate(fd, 16) != 0) {
+        int e = errno;
+        close(fd);
+        unlink(p);
+        return fail_msg(e, "ftruncate extend failed");
+    }
+    char buf[16];
+    memset(buf, 0xFF, sizeof(buf));
+    if (pread(fd, buf, 16, 0) != 16 || memcmp(buf, "ABCD", 4) != 0) {
+        int e = errno;
+        close(fd);
+        unlink(p);
+        return fail_msg(e, "pread after extend failed");
+    }
+    for (int i = 4; i < 16; i++) {
+        if (buf[i] != 0) {
+            close(fd);
+            unlink(p);
+            return fail_msg(0, "ftruncate extension not zero-filled");
+        }
+    }
+    close(fd);
+    unlink(p);
+    return ok("O_EXCL + fstat + ftruncate shrink/zero-extend");
+}
+
+static struct case_result test_fs_hardlink_unlink_nlink(void) {
+    const char *a = "/tmp/abi_hl_a";
+    const char *b = "/tmp/abi_hl_b";
+    unlink(a);
+    unlink(b);
+    int fd = open(a, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+    if (fd < 0 || write(fd, "HLINK", 5) != 5) {
+        int e = errno;
+        if (fd >= 0) close(fd);
+        unlink(a);
+        return fail_msg(e, "create source failed");
+    }
+    close(fd);
+    if (link(a, b) != 0) {
+        int e = errno;
+        unlink(a);
+        return fail_msg(e, "link() failed");
+    }
+    struct stat sa, sb;
+    if (stat(a, &sa) != 0 || stat(b, &sb) != 0 || sa.st_ino != sb.st_ino || sa.st_nlink != 2) {
+        int e = errno;
+        unlink(a);
+        unlink(b);
+        return fail_msg(e, "hardlink inode/nlink mismatch");
+    }
+    if (unlink(a) != 0) {
+        int e = errno;
+        unlink(b);
+        return fail_msg(e, "unlink(a) failed");
+    }
+    if (stat(b, &sb) != 0 || sb.st_nlink != 1) {
+        int e = errno;
+        unlink(b);
+        return fail_msg(e, "nlink after unlink != 1");
+    }
+    unlink(b);
+    return ok("link/unlink nlink 2->1 shared inode");
+}
+
+static struct case_result test_fs_rename_atomic_replace(void) {
+    const char *src = "/tmp/abi_ren_src";
+    const char *dst = "/tmp/abi_ren_dst";
+    unlink(src);
+    unlink(dst);
+    int f1 = open(src, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+    int f2 = open(dst, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+    if (f1 < 0 || f2 < 0 || write(f1, "NEW", 3) != 3 || write(f2, "OLD", 3) != 3) {
+        int e = errno;
+        if (f1 >= 0) close(f1);
+        if (f2 >= 0) close(f2);
+        unlink(src);
+        unlink(dst);
+        return fail_msg(e, "setup failed");
+    }
+    close(f1);
+    close(f2);
+    if (rename(src, dst) != 0) {
+        int e = errno;
+        unlink(src);
+        unlink(dst);
+        return fail_msg(e, "rename failed");
+    }
+    struct stat st;
+    if (stat(src, &st) == 0 || errno != ENOENT) {
+        unlink(src);
+        unlink(dst);
+        return fail_msg(errno, "rename left src behind");
+    }
+    int r = open(dst, O_RDONLY);
+    char buf[8] = {0};
+    ssize_t n = (r >= 0) ? read(r, buf, 3) : -1;
+    if (r >= 0) close(r);
+    unlink(dst);
+    if (n != 3 || memcmp(buf, "NEW", 3) != 0) {
+        return fail_msg(errno, "rename dst content mismatch");
+    }
+    return ok("rename atomic overwrite");
+}
+
+static struct case_result test_fs_symlink_lstat_readlink_dir(void) {
+    const char *dir = "/tmp/abi_dir_test";
+    const char *tgt = "/tmp/abi_dir_test/target.txt";
+    const char *lnk = "/tmp/abi_dir_test/sym";
+    unlink(lnk);
+    unlink(tgt);
+    rmdir(dir);
+    if (mkdir(dir, 0755) != 0) {
+        return fail_msg(errno, "mkdir failed");
+    }
+    int fd = open(tgt, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+    if (fd < 0 || write(fd, "SYM_DATA", 8) != 8) {
+        int e = errno;
+        if (fd >= 0) close(fd);
+        rmdir(dir);
+        return fail_msg(e, "create target failed");
+    }
+    close(fd);
+    if (symlink("target.txt", lnk) != 0) {
+        int e = errno;
+        unlink(tgt);
+        rmdir(dir);
+        return fail_msg(e, "symlink failed");
+    }
+    struct stat lst, st;
+    if (lstat(lnk, &lst) != 0 || !S_ISLNK(lst.st_mode)) {
+        int e = errno;
+        unlink(lnk);
+        unlink(tgt);
+        rmdir(dir);
+        return fail_msg(e, "lstat S_ISLNK failed");
+    }
+    char rbuf[64] = {0};
+    ssize_t rl = readlink(lnk, rbuf, sizeof(rbuf) - 1);
+    if (rl != 10 || strcmp(rbuf, "target.txt") != 0) {
+        int e = errno;
+        unlink(lnk);
+        unlink(tgt);
+        rmdir(dir);
+        return fail_msg(e, "readlink mismatch");
+    }
+    if (stat(lnk, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size != 8) {
+        int e = errno;
+        unlink(lnk);
+        unlink(tgt);
+        rmdir(dir);
+        return fail_msg(e, "stat following symlink failed");
+    }
+    DIR *d = opendir(dir);
+    bool saw_tgt = false, saw_lnk = false;
+    if (d) {
+        struct dirent *de;
+        while ((de = readdir(d)) != NULL) {
+            if (strcmp(de->d_name, "target.txt") == 0) saw_tgt = true;
+            if (strcmp(de->d_name, "sym") == 0) saw_lnk = true;
+        }
+        closedir(d);
+    }
+    unlink(lnk);
+    unlink(tgt);
+    rmdir(dir);
+    if (!saw_tgt || !saw_lnk) {
+        return fail_msg(0, "readdir missing expected entries");
+    }
+    return ok("mkdir + symlink + lstat/readlink/stat + readdir + rmdir");
+}
+
+/* =========================== Runner Harness =============================== */
+
+struct test_case {
+    const char *name;
+    const char *category;
+    struct case_result (*fn)(void);
+};
+
+static const struct test_case CASES[] = {
+    {"mm_mmap_anon_rw_munmap", "mm", test_mm_mmap_anon_rw_munmap},
+    {"mm_mprotect_prot_none_fault_and_restore", "mm", test_mm_mprotect_prot_none_fault_and_restore},
+    {"mm_mmap_map_fixed_replace", "mm", test_mm_mmap_map_fixed_replace},
+    {"mm_memfd_create_ftruncate_mmap_seals", "mm", test_mm_memfd_create_ftruncate_mmap_seals},
+    {"ipc_pipe2_cloexec_nonblock", "ipc", test_ipc_pipe2_cloexec_nonblock},
+    {"ipc_epoll_pipe_eventfd", "ipc", test_ipc_epoll_pipe_eventfd},
+    {"ipc_timerfd_oneshot_epoll", "ipc", test_ipc_timerfd_oneshot_epoll},
+    {"ipc_signalfd_sigusr1", "ipc", test_ipc_signalfd_sigusr1},
+    {"ipc_socketpair_unix_stream", "ipc", test_ipc_socketpair_unix_stream},
+    {"ipc_unix_scm_rights_fd_passing", "ipc", test_ipc_unix_scm_rights_fd_passing},
+    {"proc_fork_wait4_exit_status", "proc", test_proc_fork_wait4_exit_status},
+    {"proc_execve_cloexec_inheritance", "proc", test_proc_execve_cloexec_inheritance},
+    {"proc_clone_pthread_shared_memory", "proc", test_proc_clone_pthread_shared_memory},
+    {"proc_futex_wait_wake_and_eagain", "proc", test_proc_futex_wait_wake_and_eagain},
+    {"sig_sigaction_siginfo_altstack_rt_sigreturn", "signal", test_sig_sigaction_siginfo_altstack_rt_sigreturn},
+    {"sig_default_sigsegv_terminates_child", "signal", test_sig_default_sigsegv_terminates_child},
+    {"fs_open_excl_stat_ftruncate", "fs", test_fs_open_excl_stat_ftruncate},
+    {"fs_hardlink_unlink_nlink", "fs", test_fs_hardlink_unlink_nlink},
+    {"fs_rename_atomic_replace", "fs", test_fs_rename_atomic_replace},
+    {"fs_symlink_lstat_readlink_dir", "fs", test_fs_symlink_lstat_readlink_dir},
+};
+
+static int run_exec_sentinel(int keep_fd, int close_fd) {
+    char buf[8] = {0};
+    if (read(keep_fd, buf, 4) != 4 || memcmp(buf, "KEEP", 4) != 0) {
+        return 10;
+    }
+    errno = 0;
+    if (fcntl(close_fd, F_GETFD) != -1 || errno != EBADF) {
+        return 11;
+    }
+    return 77;
+}
+
+static void run_isolated_case(const struct test_case *tc, int *passed_out, int *err_out, int *sig_out, char *detail, size_t detail_sz) {
+    *passed_out = 0;
+    *err_out = 0;
+    *sig_out = 0;
+    snprintf(detail, detail_sz, "unknown");
+
+    int pfd[2] = {-1, -1};
+    if (pipe2(pfd, O_CLOEXEC) != 0) {
+        *err_out = errno;
+        snprintf(detail, detail_sz, "harness pipe2 failed");
+        return;
+    }
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        *err_out = errno;
+        snprintf(detail, detail_sz, "harness fork failed");
+        close(pfd[0]);
+        close(pfd[1]);
+        return;
+    }
+    if (pid == 0) {
+        close(pfd[0]);
+        alarm(3);
+        struct case_result r = tc->fn();
+        ssize_t unused = write(pfd[1], &r, sizeof(r));
+        (void)unused;
+        close(pfd[1]);
+        _exit(r.passed ? 0 : 1);
+    }
+
+    close(pfd[1]);
+    int st = 0;
+    bool timed_out = false;
+    struct timespec t0, now;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    for (;;) {
+        pid_t w = waitpid(pid, &st, WNOHANG);
+        if (w == pid) {
+            break;
+        }
+        if (w < 0) {
+            break;
+        }
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        int64_t elapsed_ms =
+            (int64_t)(now.tv_sec - t0.tv_sec) * 1000LL + (int64_t)(now.tv_nsec - t0.tv_nsec) / 1000000LL;
+        if (elapsed_ms >= 1500) {
+            timed_out = true;
+            kill(pid, SIGKILL);
+            for (int rtry = 0; rtry < 20; rtry++) {
+                if (waitpid(pid, &st, WNOHANG) == pid) {
+                    break;
+                }
+                struct timespec rnap = {0, 10 * 1000 * 1000};
+                nanosleep(&rnap, NULL);
+            }
+            break;
+        }
+        struct timespec nap = {0, 5 * 1000 * 1000}; /* 5 ms */
+        nanosleep(&nap, NULL);
+    }
+
+    struct case_result r;
+    memset(&r, 0, sizeof(r));
+    ssize_t n = read(pfd[0], &r, sizeof(r));
+    close(pfd[0]);
+
+    if (timed_out) {
+        *sig_out = SIGKILL;
+        snprintf(detail, detail_sz, "case timed out after 1500ms");
+        return;
+    }
+    if (WIFSIGNALED(st)) {
+        *sig_out = WTERMSIG(st);
+        snprintf(detail, detail_sz, "terminated by signal %d", *sig_out);
+        return;
+    }
+    if (n == (ssize_t)sizeof(r)) {
+        *passed_out = r.passed;
+        *err_out = r.err;
+        snprintf(detail, detail_sz, "%s", r.detail);
+    } else {
+        snprintf(detail, detail_sz, "child exited rc=%d without result", WIFEXITED(st) ? WEXITSTATUS(st) : -1);
+    }
+}
+
+int main(int argc, char **argv) {
+    if (argc >= 4 && strcmp(argv[1], "--exec-sentinel") == 0) {
+        return run_exec_sentinel(atoi(argv[2]), atoi(argv[3]));
+    }
+    if (argc > 0 && argv[0] && argv[0][0] == '/') {
+        snprintf(g_self_path, sizeof(g_self_path), "%s", argv[0]);
+    }
+    long ps = sysconf(_SC_PAGESIZE);
+    g_pagesz = (ps > 0) ? (size_t)ps : 4096;
+
+    /* Ensure /tmp exists and is writable when running directly as PID 1 on Moss. */
+    (void)mkdir("/tmp", 01777);
+    if (getpid() == 1) {
+        (void)mkdir("/proc", 0755);
+        (void)mount("proc", "/proc", "proc", 0, NULL);
+    }
+
+    struct utsname uts;
+    memset(&uts, 0, sizeof(uts));
+    if (uname(&uts) != 0) {
+        snprintf(uts.sysname, sizeof(uts.sysname), "unknown");
+        snprintf(uts.release, sizeof(uts.release), "unknown");
+        snprintf(uts.machine, sizeof(uts.machine), "unknown");
+    }
+
+    size_t total = sizeof(CASES) / sizeof(CASES[0]);
+    size_t passed_cnt = 0;
+
+    /* Run all isolated test cases first so kernel dmesg lines (e.g. from the
+     * expected fail-closed SIGSEGV child) never interleave with our JSON line. */
+    struct {
+        int passed;
+        int err;
+        int sig;
+        char detail[128];
+    } results[sizeof(CASES) / sizeof(CASES[0])];
+
+    for (size_t i = 0; i < total; i++) {
+        fprintf(stderr, "ABI_RUN %zu/%zu %s\n", i + 1, total, CASES[i].name);
+        fflush(stderr);
+        run_isolated_case(
+            &CASES[i],
+            &results[i].passed,
+            &results[i].err,
+            &results[i].sig,
+            results[i].detail,
+            sizeof(results[i].detail)
+        );
+        if (results[i].passed) {
+            passed_cnt++;
+        }
+        fprintf(
+            stderr,
+            "ABI_END %zu/%zu %s -> %s (errno=%d sig=%d detail=%s)\n",
+            i + 1, total, CASES[i].name,
+            results[i].passed ? "pass" : "fail",
+            results[i].err, results[i].sig, results[i].detail
+        );
+        fflush(stderr);
+    }
+
+    printf(
+        "\nCURIE_ABI_ORACLE_JSON={\"sysname\":\"%s\",\"release\":\"%s\",\"machine\":\"%s\",\"cases\":[",
+        uts.sysname, uts.release, uts.machine
+    );
+    for (size_t i = 0; i < total; i++) {
+        printf(
+            "%s{\"name\":\"%s\",\"category\":\"%s\",\"status\":\"%s\",\"errno\":%d,\"signal\":%d,\"detail\":\"%s\"}",
+            (i == 0) ? "" : ",",
+            CASES[i].name,
+            CASES[i].category,
+            results[i].passed ? "pass" : "fail",
+            results[i].err,
+            results[i].sig,
+            results[i].detail
+        );
+    }
+    printf("],\"passed\":%zu,\"total\":%zu}\n", passed_cnt, total);
+    fflush(stdout);
+
+    if (getpid() == 1) {
+        printf("CURIE_FC_EXIT=0\n");
+        fflush(stdout);
+    }
+    return 0;
+}
