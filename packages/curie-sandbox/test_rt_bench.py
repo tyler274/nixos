@@ -142,6 +142,61 @@ class CurieRtBenchTests(unittest.TestCase):
             self.assertTrue(plan["thresholds"]["require_uffd"])
             self.assertIn("curie_rt_mode=segv-recovery", " ".join(plan["command"]))
 
+    def test_cpu_features_evaluation_and_cli_dry_run(self):
+        sample_cf = (
+            'CURIE_RT_BENCH_JSON={"mode":"cpu-features","cpu_features":{'
+            '"vendor":"AuthenticAMD","family":26,"model":68,"stepping":0,'
+            '"timers":{"tsc":true,"invariant_tsc":true,"tsc_deadline":true,"arat":true,'
+            '"rdtscp":true,"rdpid":true,"tsc_monotonic_ok":true,"rdtscp_ok":true},'
+            '"xsave":{"xsave":true,"osxsave":true,"xsaveopt":true,"xsavec":true,"xsaves":true,'
+            '"xcr0":"0xe7","xsave_size_bytes":2432,"os_avx":true,"os_avx512":true},'
+            '"memory_security":{"clzero":true,"erms":true,"fsrm":true,"rdrand":true,"rdseed":true},'
+            '"parity_checks":{"avx2_status":"pass","avx2_signal_preserve":true,'
+            '"avx512f_status":"pass","avx512f_signal_preserve":true,'
+            '"clzero_status":"pass","erms_status":"pass","rdrand_status":"pass","rdseed_status":"pass"}}}\r\n'
+        )
+        parsed = rt.parse_rt_bench_json(sample_cf)
+        self.assertIsNotNone(parsed)
+        assert parsed is not None
+        self.assertEqual(
+            rt.evaluate_cpu_features(
+                parsed, require_avx512=True, require_xsave=True, require_arat=True, require_clzero=True
+            ),
+            [],
+        )
+
+        # Unsupported AVX-512 / CLZERO passes without --require-* flags, fails when required.
+        minimal = json.loads(json.dumps(parsed))
+        minimal["cpu_features"]["parity_checks"]["avx512f_status"] = "unsupported"
+        minimal["cpu_features"]["parity_checks"]["clzero_status"] = "unsupported"
+        self.assertEqual(rt.evaluate_cpu_features(minimal), [])
+        self.assertEqual(len(rt.evaluate_cpu_features(minimal, require_avx512=True, require_clzero=True)), 2)
+
+        with tempfile.TemporaryDirectory() as td:
+            guest = Path(td) / "guest"
+            guest.mkdir()
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = rt.main(
+                    [
+                        "--linux-oracle",
+                        "--guest-dir",
+                        str(guest),
+                        "--cpu-features",
+                        "--require-avx512",
+                        "--require-xsave",
+                        "--require-arat",
+                        "--require-clzero",
+                        "--dry-run",
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            plan = json.loads(buf.getvalue())
+            self.assertEqual(plan["mode"], "linux-oracle:cpu-features")
+            self.assertTrue(plan["cpu_features"])
+            self.assertTrue(plan["thresholds"]["require_avx512"])
+            self.assertIn("curie_rt_mode=cpu-features", " ".join(plan["command"]))
+
 
 if __name__ == "__main__":
     unittest.main()

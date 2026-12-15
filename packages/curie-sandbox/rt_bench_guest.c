@@ -31,6 +31,10 @@
 #include <time.h>
 #include <ucontext.h>
 #include <unistd.h>
+#if defined(__x86_64__)
+#include <cpuid.h>
+#include <immintrin.h>
+#endif
 
 #ifndef SCHED_DEADLINE
 #define SCHED_DEADLINE 6
@@ -889,16 +893,428 @@ static struct segv_recovery_report run_segv_recovery_suite(void) {
     return rep;
 }
 
+/* ------ 5. Zen 5 / x86_64 CPU Features & SIMD/XSAVE Parity (M6.5) --------- */
+
+#if defined(__x86_64__)
+static volatile sig_atomic_t g_usr1_seen = 0;
+
+static void rt_m65_usr1_handler(int sig) {
+    (void)sig;
+    g_usr1_seen++;
+}
+
+static uint64_t read_xcr0(void) {
+    uint32_t lo = 0, hi = 0;
+    __asm__ volatile ("xgetbv" : "=a"(lo), "=d"(hi) : "c"(0));
+    return ((uint64_t)hi << 32) | lo;
+}
+
+static uint64_t read_rdtsc(void) {
+    uint32_t lo = 0, hi = 0;
+    __asm__ volatile ("rdtsc" : "=a"(lo), "=d"(hi));
+    return ((uint64_t)hi << 32) | lo;
+}
+
+static uint64_t read_rdtscp(uint32_t *aux_out) {
+    uint32_t lo = 0, hi = 0, aux = 0;
+    __asm__ volatile ("rdtscp" : "=a"(lo), "=d"(hi), "=c"(aux));
+    if (aux_out) {
+        *aux_out = aux;
+    }
+    return ((uint64_t)hi << 32) | lo;
+}
+
+__attribute__((target("avx2"), noinline))
+static bool verify_avx2_parity_and_signal_preserve(bool *signal_preserve_ok) {
+    uint64_t a[4] = {0x1122334455667788ULL, 0x99AABBCCDDEEFF00ULL, 0x0102030405060708ULL, 0xFEDCBA9876543210ULL};
+    uint64_t b[4] = {0x0001000200030004ULL, 0x1020304050607080ULL, 0xCAFEBABE12345678ULL, 0x0011223344556677ULL};
+    uint64_t out[4] = {0};
+
+    __m256i va = _mm256_loadu_si256((const __m256i *)a);
+    __m256i vb = _mm256_loadu_si256((const __m256i *)b);
+    __m256i vsum = _mm256_add_epi64(va, vb);
+    _mm256_storeu_si256((__m256i *)out, vsum);
+
+    bool math_ok = true;
+    for (int i = 0; i < 4; i++) {
+        if (out[i] != a[i] + b[i]) {
+            math_ok = false;
+        }
+    }
+
+    /* Verify YMM state survives a live SIGUSR1 signal frame (XSAVE/XRSTOR). */
+    g_usr1_seen = 0;
+    struct sigaction sa, old_sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = rt_m65_usr1_handler;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGUSR1, &sa, &old_sa);
+
+    uint64_t after[4] = {0};
+    __m256i saved = _mm256_loadu_si256((const __m256i *)a);
+    __asm__ volatile ("" : "+x"(saved));
+    raise(SIGUSR1);
+    __asm__ volatile ("" : "+x"(saved));
+    _mm256_storeu_si256((__m256i *)after, saved);
+    sigaction(SIGUSR1, &old_sa, NULL);
+
+    bool pres_ok = (g_usr1_seen == 1 && memcmp(a, after, sizeof(a)) == 0);
+    *signal_preserve_ok = pres_ok;
+    return math_ok;
+}
+
+__attribute__((target("avx512f"), noinline))
+static bool verify_avx512f_parity_and_signal_preserve(bool *signal_preserve_ok) {
+    uint64_t a[8], b[8], out[8];
+    for (int i = 0; i < 8; i++) {
+        a[i] = 0x1020304050607080ULL ^ ((uint64_t)(i + 1) * 0x0101010101010101ULL);
+        b[i] = 0x00BAB10C00000001ULL + ((uint64_t)i * 0x123456789ABCDEFULL);
+        out[i] = 0;
+    }
+
+    __m512i va = _mm512_loadu_si512((const void *)a);
+    __m512i vb = _mm512_loadu_si512((const void *)b);
+    __m512i vsum = _mm512_add_epi64(va, vb);
+    _mm512_storeu_si512((void *)out, vsum);
+
+    bool math_ok = true;
+    for (int i = 0; i < 8; i++) {
+        if (out[i] != a[i] + b[i]) {
+            math_ok = false;
+        }
+    }
+
+    /* Verify full 512-bit ZMM register survives a live SIGUSR1 frame (XSAVE/XRSTOR). */
+    g_usr1_seen = 0;
+    struct sigaction sa, old_sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = rt_m65_usr1_handler;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGUSR1, &sa, &old_sa);
+
+    uint64_t after[8] = {0};
+    __m512i saved = _mm512_loadu_si512((const void *)a);
+    __asm__ volatile ("" : "+v"(saved));
+    raise(SIGUSR1);
+    __asm__ volatile ("" : "+v"(saved));
+    _mm512_storeu_si512((void *)after, saved);
+    sigaction(SIGUSR1, &old_sa, NULL);
+
+    bool pres_ok = (g_usr1_seen == 1 && memcmp(a, after, sizeof(a)) == 0);
+    *signal_preserve_ok = pres_ok;
+    return math_ok;
+}
+
+static bool verify_clzero_64b(void) {
+    /* 192 bytes aligned to 64B: [guard 64B (0xA5) | target 64B (0x5A) | guard 64B (0xA5)]. */
+    _Alignas(64) uint8_t buf[192];
+    memset(buf, 0xA5, 64);
+    memset(buf + 64, 0x5A, 64);
+    memset(buf + 128, 0xA5, 64);
+
+    void *target = buf + 64;
+    /* Encode CLZERO (0F 01 FC, operand in RAX) directly so older binutils work too. */
+    __asm__ volatile (".byte 0x0f, 0x01, 0xfc" : : "a"(target) : "memory");
+
+    for (int i = 0; i < 64; i++) {
+        if (buf[i] != 0xA5 || buf[64 + i] != 0x00 || buf[128 + i] != 0xA5) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool verify_erms_rep_stosb(void) {
+    uint8_t buf[192];
+    memset(buf, 0xC3, 64);
+    memset(buf + 64, 0x7E, 64);
+    memset(buf + 128, 0xC3, 64);
+
+    void *dst = buf + 64;
+    size_t cnt = 64;
+    __asm__ volatile ("rep stosb" : "+D"(dst), "+c"(cnt) : "a"(0) : "memory");
+
+    for (int i = 0; i < 64; i++) {
+        if (buf[i] != 0xC3 || buf[64 + i] != 0x00 || buf[128 + i] != 0xC3) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool verify_rdrand(void) {
+    for (int i = 0; i < 16; i++) {
+        uint64_t val = 0;
+        unsigned char ok = 0;
+        __asm__ volatile ("rdrand %0; setc %1" : "=r"(val), "=qm"(ok));
+        if (ok && val != 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool verify_rdseed(void) {
+    for (int i = 0; i < 16; i++) {
+        uint64_t val = 0;
+        unsigned char ok = 0;
+        __asm__ volatile ("rdseed %0; setc %1" : "=r"(val), "=qm"(ok));
+        if (ok && val != 0) {
+            return true;
+        }
+    }
+    return false;
+}
+#endif
+
+static int run_cpu_features_mode(void) {
+#if defined(__x86_64__)
+    unsigned int eax = 0, ebx = 0, ecx = 0, edx = 0;
+    unsigned int max_basic = __get_cpuid_max(0, NULL);
+    unsigned int max_ext = __get_cpuid_max(0x80000000u, NULL);
+
+    char vendor[13] = {0};
+    if (max_basic > 0) {
+        __cpuid(0, eax, ebx, ecx, edx);
+        memcpy(vendor + 0, &ebx, 4);
+        memcpy(vendor + 4, &edx, 4);
+        memcpy(vendor + 8, &ecx, 4);
+    }
+
+    unsigned int family = 0, model = 0, stepping = 0;
+    bool tsc = false, tsc_deadline = false, sse4_2 = false, avx = false;
+    bool xsave = false, osxsave = false, fma = false, rdrand = false;
+    if (max_basic >= 1) {
+        __cpuid(1, eax, ebx, ecx, edx);
+        stepping = eax & 0xFu;
+        unsigned int base_model = (eax >> 4) & 0xFu;
+        unsigned int base_family = (eax >> 8) & 0xFu;
+        unsigned int ext_model = (eax >> 16) & 0xFu;
+        unsigned int ext_family = (eax >> 20) & 0xFFu;
+        family = (base_family == 0xFu) ? (base_family + ext_family) : base_family;
+        model = (base_family == 6 || base_family == 0xFu) ? ((ext_model << 4) | base_model) : base_model;
+        tsc = (edx & (1u << 4)) != 0;
+        sse4_2 = (ecx & (1u << 20)) != 0;
+        tsc_deadline = (ecx & (1u << 24)) != 0;
+        xsave = (ecx & (1u << 26)) != 0;
+        osxsave = (ecx & (1u << 27)) != 0;
+        avx = (ecx & (1u << 28)) != 0;
+        fma = (ecx & (1u << 12)) != 0;
+        rdrand = (ecx & (1u << 30)) != 0;
+    }
+
+    bool arat = false;
+    if (max_basic >= 6) {
+        __cpuid(6, eax, ebx, ecx, edx);
+        arat = (eax & (1u << 2)) != 0;
+    }
+
+    bool fsgsbase = false, bmi1 = false, avx2 = false, bmi2 = false, erms = false;
+    bool invpcid = false, avx512f = false, avx512dq = false, rdseed = false, adx = false;
+    bool clflushopt = false, clwb = false, sha_ni = false, avx512bw = false, avx512vl = false;
+    bool avx512_vbmi = false, pku = false, ospke = false, avx512_vbmi2 = false;
+    bool gfni = false, vaes = false, vpclmulqdq = false, avx512_vnni = false;
+    bool avx512_vpopcntdq = false, rdpid = false, fsrm = false;
+    if (max_basic >= 7) {
+        __cpuid_count(7, 0, eax, ebx, ecx, edx);
+        fsgsbase = (ebx & (1u << 0)) != 0;
+        bmi1 = (ebx & (1u << 3)) != 0;
+        avx2 = (ebx & (1u << 5)) != 0;
+        bmi2 = (ebx & (1u << 8)) != 0;
+        erms = (ebx & (1u << 9)) != 0;
+        invpcid = (ebx & (1u << 10)) != 0;
+        avx512f = (ebx & (1u << 16)) != 0;
+        avx512dq = (ebx & (1u << 17)) != 0;
+        rdseed = (ebx & (1u << 18)) != 0;
+        adx = (ebx & (1u << 19)) != 0;
+        clflushopt = (ebx & (1u << 23)) != 0;
+        clwb = (ebx & (1u << 24)) != 0;
+        sha_ni = (ebx & (1u << 29)) != 0;
+        avx512bw = (ebx & (1u << 30)) != 0;
+        avx512vl = (ebx & (1u << 31)) != 0;
+
+        avx512_vbmi = (ecx & (1u << 1)) != 0;
+        pku = (ecx & (1u << 3)) != 0;
+        ospke = (ecx & (1u << 4)) != 0;
+        avx512_vbmi2 = (ecx & (1u << 6)) != 0;
+        gfni = (ecx & (1u << 8)) != 0;
+        vaes = (ecx & (1u << 9)) != 0;
+        vpclmulqdq = (ecx & (1u << 10)) != 0;
+        avx512_vnni = (ecx & (1u << 11)) != 0;
+        avx512_vpopcntdq = (ecx & (1u << 14)) != 0;
+        rdpid = (ecx & (1u << 22)) != 0;
+
+        fsrm = (edx & (1u << 4)) != 0;
+    }
+
+    bool xsaveopt = false, xsavec = false, xsaves = false;
+    uint32_t xsave_size = 0;
+    uint64_t xcr0 = 0;
+    if (max_basic >= 0x0Du && xsave) {
+        __cpuid_count(0x0Du, 0, eax, ebx, ecx, edx);
+        xsave_size = ecx;
+        __cpuid_count(0x0Du, 1, eax, ebx, ecx, edx);
+        xsaveopt = (eax & (1u << 0)) != 0;
+        xsavec = (eax & (1u << 1)) != 0;
+        xsaves = (eax & (1u << 3)) != 0;
+        if (osxsave) {
+            xcr0 = read_xcr0();
+        }
+    }
+
+    bool pdpe1gb = false, rdtscp = false, invariant_tsc = false, clzero = false;
+    if (max_ext >= 0x80000001u) {
+        __cpuid(0x80000001u, eax, ebx, ecx, edx);
+        pdpe1gb = (edx & (1u << 26)) != 0;
+        rdtscp = (edx & (1u << 27)) != 0;
+    }
+    if (max_ext >= 0x80000007u) {
+        __cpuid(0x80000007u, eax, ebx, ecx, edx);
+        invariant_tsc = (edx & (1u << 8)) != 0;
+    }
+    if (max_ext >= 0x80000008u) {
+        __cpuid(0x80000008u, eax, ebx, ecx, edx);
+        clzero = (ebx & (1u << 0)) != 0;
+    }
+
+    /* Live runtime parity checks (strictly gated by CPUID + XCR0). */
+    bool tsc_monotonic_ok = true;
+    if (tsc) {
+        uint64_t prev = read_rdtsc();
+        for (int i = 0; i < 1000; i++) {
+            uint64_t cur = read_rdtsc();
+            if (cur < prev) {
+                tsc_monotonic_ok = false;
+                break;
+            }
+            prev = cur;
+        }
+    } else {
+        tsc_monotonic_ok = false;
+    }
+
+    bool rdtscp_ok = false;
+    if (rdtscp) {
+        uint32_t aux = 0;
+        uint64_t t1 = read_rdtscp(&aux);
+        uint64_t t2 = read_rdtscp(&aux);
+        rdtscp_ok = (t2 >= t1);
+    }
+
+    bool os_avx = osxsave && ((xcr0 & 0x06ULL) == 0x06ULL);
+    bool os_avx512 = osxsave && ((xcr0 & 0xE6ULL) == 0xE6ULL);
+
+    const char *avx2_status = "unsupported";
+    bool avx2_sig_preserve = false;
+    if (avx2 && os_avx) {
+        bool math_ok = verify_avx2_parity_and_signal_preserve(&avx2_sig_preserve);
+        avx2_status = (math_ok && avx2_sig_preserve) ? "pass" : "fail";
+    }
+
+    const char *avx512_status = "unsupported";
+    bool avx512_sig_preserve = false;
+    if (avx512f && os_avx512) {
+        bool math_ok = verify_avx512f_parity_and_signal_preserve(&avx512_sig_preserve);
+        avx512_status = (math_ok && avx512_sig_preserve) ? "pass" : "fail";
+    }
+
+    const char *clzero_status = "unsupported";
+    if (clzero) {
+        clzero_status = verify_clzero_64b() ? "pass" : "fail";
+    }
+
+    const char *erms_status = verify_erms_rep_stosb() ? "pass" : "fail";
+    const char *rdrand_status = rdrand ? (verify_rdrand() ? "pass" : "fail") : "unsupported";
+    const char *rdseed_status = rdseed ? (verify_rdseed() ? "pass" : "fail") : "unsupported";
+
+    bool overall_ok = tsc_monotonic_ok &&
+                      (!rdtscp || rdtscp_ok) &&
+                      strcmp(avx2_status, "fail") != 0 &&
+                      strcmp(avx512_status, "fail") != 0 &&
+                      strcmp(clzero_status, "fail") != 0 &&
+                      strcmp(erms_status, "fail") != 0 &&
+                      strcmp(rdrand_status, "fail") != 0 &&
+                      strcmp(rdseed_status, "fail") != 0;
+
+    printf(
+        "CURIE_RT_BENCH_JSON={"
+        "\"mode\":\"cpu-features\","
+        "\"cpu_features\":{"
+            "\"vendor\":\"%s\",\"family\":%u,\"model\":%u,\"stepping\":%u,"
+            "\"timers\":{"
+                "\"tsc\":%s,\"invariant_tsc\":%s,\"tsc_deadline\":%s,\"arat\":%s,"
+                "\"rdtscp\":%s,\"rdpid\":%s,\"tsc_monotonic_ok\":%s,\"rdtscp_ok\":%s"
+            "},"
+            "\"xsave\":{"
+                "\"xsave\":%s,\"osxsave\":%s,\"xsaveopt\":%s,\"xsavec\":%s,\"xsaves\":%s,"
+                "\"xcr0\":\"0x%" PRIx64 "\",\"xsave_size_bytes\":%" PRIu32 ","
+                "\"os_avx\":%s,\"os_avx512\":%s"
+            "},"
+            "\"simd_crypto\":{"
+                "\"sse4_2\":%s,\"avx\":%s,\"avx2\":%s,\"fma\":%s,\"bmi1\":%s,\"bmi2\":%s,\"adx\":%s,"
+                "\"avx512f\":%s,\"avx512dq\":%s,\"avx512bw\":%s,\"avx512vl\":%s,"
+                "\"avx512_vnni\":%s,\"avx512_vbmi\":%s,\"avx512_vbmi2\":%s,\"avx512_vpopcntdq\":%s,"
+                "\"vaes\":%s,\"vpclmulqdq\":%s,\"gfni\":%s,\"sha_ni\":%s"
+            "},"
+            "\"memory_security\":{"
+                "\"erms\":%s,\"fsrm\":%s,\"clzero\":%s,\"clflushopt\":%s,\"clwb\":%s,"
+                "\"fsgsbase\":%s,\"invpcid\":%s,\"pku\":%s,\"ospke\":%s,"
+                "\"rdrand\":%s,\"rdseed\":%s,\"pdpe1gb\":%s"
+            "},"
+            "\"parity_checks\":{"
+                "\"avx2_status\":\"%s\",\"avx2_signal_preserve\":%s,"
+                "\"avx512f_status\":\"%s\",\"avx512f_signal_preserve\":%s,"
+                "\"clzero_status\":\"%s\",\"erms_status\":\"%s\","
+                "\"rdrand_status\":\"%s\",\"rdseed_status\":\"%s\""
+            "}"
+        "}}\n",
+        vendor, family, model, stepping,
+        tsc ? "true" : "false", invariant_tsc ? "true" : "false",
+        tsc_deadline ? "true" : "false", arat ? "true" : "false",
+        rdtscp ? "true" : "false", rdpid ? "true" : "false",
+        tsc_monotonic_ok ? "true" : "false", rdtscp_ok ? "true" : "false",
+        xsave ? "true" : "false", osxsave ? "true" : "false",
+        xsaveopt ? "true" : "false", xsavec ? "true" : "false", xsaves ? "true" : "false",
+        xcr0, xsave_size, os_avx ? "true" : "false", os_avx512 ? "true" : "false",
+        sse4_2 ? "true" : "false", avx ? "true" : "false", avx2 ? "true" : "false",
+        fma ? "true" : "false", bmi1 ? "true" : "false", bmi2 ? "true" : "false", adx ? "true" : "false",
+        avx512f ? "true" : "false", avx512dq ? "true" : "false",
+        avx512bw ? "true" : "false", avx512vl ? "true" : "false",
+        avx512_vnni ? "true" : "false", avx512_vbmi ? "true" : "false",
+        avx512_vbmi2 ? "true" : "false", avx512_vpopcntdq ? "true" : "false",
+        vaes ? "true" : "false", vpclmulqdq ? "true" : "false",
+        gfni ? "true" : "false", sha_ni ? "true" : "false",
+        erms ? "true" : "false", fsrm ? "true" : "false", clzero ? "true" : "false",
+        clflushopt ? "true" : "false", clwb ? "true" : "false",
+        fsgsbase ? "true" : "false", invpcid ? "true" : "false",
+        pku ? "true" : "false", ospke ? "true" : "false",
+        rdrand ? "true" : "false", rdseed ? "true" : "false", pdpe1gb ? "true" : "false",
+        avx2_status, avx2_sig_preserve ? "true" : "false",
+        avx512_status, avx512_sig_preserve ? "true" : "false",
+        clzero_status, erms_status, rdrand_status, rdseed_status
+    );
+    fflush(stdout);
+    return overall_ok ? 0 : 1;
+#else
+    printf("CURIE_RT_BENCH_JSON={\"mode\":\"cpu-features\",\"cpu_features\":{\"vendor\":\"non-x86_64\"}}\n");
+    fflush(stdout);
+    return 0;
+#endif
+}
+
 int main(int argc, char **argv) {
     size_t loops = 300;
     int64_t interval_us = 1000;
     size_t pi_iters = 60;
     size_t dl_loops = 40;
     bool segv_recovery_mode = false;
+    bool cpu_features_mode = false;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--segv-recovery") == 0) {
             segv_recovery_mode = true;
+        } else if (strcmp(argv[i], "--cpu-features") == 0) {
+            cpu_features_mode = true;
         } else if (strcmp(argv[i], "--loops") == 0 && i + 1 < argc) {
             loops = (size_t)strtoull(argv[++i], NULL, 10);
         } else if (strcmp(argv[i], "--interval-us") == 0 && i + 1 < argc) {
@@ -908,6 +1324,10 @@ int main(int argc, char **argv) {
         } else if (strcmp(argv[i], "--dl-loops") == 0 && i + 1 < argc) {
             dl_loops = (size_t)strtoull(argv[++i], NULL, 10);
         }
+    }
+
+    if (cpu_features_mode) {
+        return run_cpu_features_mode();
     }
 
     if (segv_recovery_mode) {
