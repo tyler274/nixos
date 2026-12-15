@@ -269,6 +269,8 @@
           curie-firecracker
           curie-firecracker-guest
           curie-firecracker-check
+          curie-qemu-debug
+          curie-symbolize
           curie-zfs-sandbox
           ;
         inherit (mossNixosGuest)
@@ -300,6 +302,14 @@
         curie-firecracker = {
           type = "app";
           program = "${curieSandbox.curie-firecracker}/bin/curie-firecracker";
+        };
+        curie-qemu-debug = {
+          type = "app";
+          program = "${curieSandbox.curie-qemu-debug}/bin/curie-qemu-debug";
+        };
+        curie-symbolize = {
+          type = "app";
+          program = "${curieSandbox.curie-symbolize}/bin/curie-symbolize";
         };
         curie-zfs-sandbox = {
           type = "app";

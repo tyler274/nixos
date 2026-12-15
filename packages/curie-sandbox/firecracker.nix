@@ -17,6 +17,8 @@
   coreutils,
   bash,
   gnugrep,
+  binutils-unwrapped,
+  llvmPackages,
   buildEnv,
   runCommand,
   writeShellScriptBin,
@@ -90,24 +92,62 @@ let
     printf '%s\n' ${lib.escapeShellArg sentinel} > $out/sentinel
   '';
 
+  # Keep all sandbox Python modules in one directory so relative imports
+  # (`import symbolize`) and `gdb_moss.py` paths resolve reliably from the store.
+  pyLib = runCommand "curie-sandbox-pylib" { } ''
+    mkdir -p $out
+    cp ${./curie_firecracker.py} $out/curie_firecracker.py
+    cp ${./symbolize.py} $out/symbolize.py
+    cp ${./curie_qemu_debug.py} $out/curie_qemu_debug.py
+    cp ${./gdb_moss.py} $out/gdb_moss.py
+    cp ${./zfs_cow_sandbox.py} $out/zfs_cow_sandbox.py
+  '';
+
+  symbolizerBins = [
+    llvmPackages.bintools-unwrapped
+    binutils-unwrapped
+  ];
+
   runner = writeShellScriptBin "curie-firecracker" ''
     export PATH="${
-      lib.makeBinPath [
-        python3
-        firecracker
-        qemu_kvm
-        coreutils
-      ]
+      lib.makeBinPath (
+        [
+          python3
+          firecracker
+          qemu_kvm
+          coreutils
+        ]
+        ++ symbolizerBins
+      )
     }:$PATH"
     export CURIE_FC_GUEST="''${CURIE_FC_GUEST:-${guest}}"
     export CURIE_FC_VCPUS="''${CURIE_FC_VCPUS:-${toString vcpus}}"
     export CURIE_FC_MEM_MIB="''${CURIE_FC_MEM_MIB:-${toString memMib}}"
-    exec ${python3}/bin/python3 -B ${./curie_firecracker.py} "$@"
+    exec ${python3}/bin/python3 -B ${pyLib}/curie_firecracker.py "$@"
+  '';
+
+  qemuDebug = writeShellScriptBin "curie-qemu-debug" ''
+    export PATH="${
+      lib.makeBinPath (
+        [
+          python3
+          qemu_kvm
+          coreutils
+        ]
+        ++ symbolizerBins
+      )
+    }:$PATH"
+    exec ${python3}/bin/python3 -B ${pyLib}/curie_qemu_debug.py --gdb-script ${pyLib}/gdb_moss.py "$@"
+  '';
+
+  symbolizeCli = writeShellScriptBin "curie-symbolize" ''
+    export PATH="${lib.makeBinPath ([ python3 ] ++ symbolizerBins)}:$PATH"
+    exec ${python3}/bin/python3 -B ${pyLib}/symbolize.py "$@"
   '';
 
   zfsSandbox = writeShellScriptBin "curie-zfs-sandbox" ''
     export PATH="${lib.makeBinPath [ python3 ]}:$PATH"
-    exec ${python3}/bin/python3 -B ${./zfs_cow_sandbox.py} "$@"
+    exec ${python3}/bin/python3 -B ${pyLib}/zfs_cow_sandbox.py "$@"
   '';
 in
 {
@@ -116,6 +156,8 @@ in
     initrd
     rootfs
     runner
+    qemuDebug
+    symbolizeCli
     zfsSandbox
     ;
   inherit (storeLib) mkStoreSquashfs mkFirecrackerInitrd;
