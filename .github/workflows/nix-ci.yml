@@ -60,10 +60,13 @@ jobs:
                   json.dumps({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "inspect_perf_report", "arguments": {"report_path": str(rep)}}}),
                   json.dumps({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "run_redteam_suite", "arguments": {"repro_bundle": "/tmp/ci-redteam-repro", "dry_run": True}}}),
                   json.dumps({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "diff_repro_bundles", "arguments": {"baseline_dir": "../escape", "candidate_dir": td}}}),
+                  json.dumps({"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "run_diff_fuzz", "arguments": {"ops": 16, "seed": 1, "dry_run": True}}}),
+                  json.dumps({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "run_chaos_monkey", "arguments": {"mode": "zfs-raidz", "seed": 1, "dry_run": True}}}),
               ]) + "\n"
               proc = subprocess.run([sys.executable, "packages/curie-sandbox/moss_dev_mcp.py"], input=reqs, text=True, capture_output=True, check=True)
               resps = [json.loads(line) for line in proc.stdout.strip().splitlines()]
-              assert len(resps) == 5 and not resps[2]["result"]["isError"] and resps[4]["result"]["isError"]
+              assert len(resps) == 7 and len(resps[1]["result"]["tools"]) == 17
+              assert not resps[2]["result"]["isError"] and resps[4]["result"]["isError"]
               assert json.loads(resps[2]["result"]["content"][0]["text"])["passed"] is True
           print("OK curie-moss-dev-mcp stdio smoke")
           PY
@@ -167,6 +170,7 @@ jobs:
       - name: Run curie-chaos-monkey --mode zfs-raidz dry-run & unit smoke
         run: |
           nix run .#curie-chaos-monkey -- --mode zfs-raidz --dry-run >/dev/null
+          nix run .#curie-diff-fuzz -- --linux-oracle --quiet
           nix shell nixpkgs#python3 -c python3 -W error -m unittest discover -s packages/curie-sandbox -p test_diff_fuzz_chaos.py
       - name: Run curie-perf-bench --linux-oracle
         run: nix run .#curie-perf-bench -- --linux-oracle --quiet
