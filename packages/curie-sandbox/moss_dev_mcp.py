@@ -220,6 +220,7 @@ def tool_definitions() -> list[dict[str, Any]]:
                 "properties": {
                     "kernel": {"type": "string", "description": "Optional Moss kernel ELF path"},
                     "repro_bundle": {"type": "string", "description": "Optional repro bundle directory"},
+                    "race_torture": {"type": "boolean", "default": False},
                     "archive_always": {"type": "boolean", "default": False},
                     "dry_run": {"type": "boolean", "default": False},
                 },
@@ -444,10 +445,13 @@ def dispatch_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         }
 
     if name == "run_redteam_suite":
-        _check_allowed_keys(arguments, {"kernel", "repro_bundle", "archive_always", "dry_run"})
+        _check_allowed_keys(arguments, {"kernel", "repro_bundle", "race_torture", "archive_always", "dry_run"})
         dry_run = _require_bool(arguments, "dry_run", False)
         archive_always = _require_bool(arguments, "archive_always", False)
+        race_torture = _require_bool(arguments, "race_torture", False)
         cmd = [bins["redteam"], "--quiet"]
+        if race_torture:
+            cmd.append("--race-torture")
         if "kernel" in arguments and arguments["kernel"] is not None:
             k = validate_safe_path(arguments["kernel"], must_exist=not dry_run)
             cmd.extend(["--diff", "--kernel", str(k)])

@@ -35,7 +35,11 @@ let
     mount -t tmpfs -o size=32m tmpfs /tmp
     chmod 1777 /tmp
 
-    /bin/curie-redteam-guest
+    if grep -q 'curie_race_torture=1' /proc/cmdline; then
+      /bin/curie-redteam-guest --race-torture
+    else
+      /bin/curie-redteam-guest
+    fi
     rc="$?"
     echo "${sentinel}$rc"
     sync

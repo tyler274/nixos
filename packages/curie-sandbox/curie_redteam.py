@@ -134,6 +134,8 @@ def _write_repro_bundle(
         replay_cmd.append("--diff")
     elif args.linux_oracle or not args.kernel:
         replay_cmd.append("--linux-oracle")
+    if getattr(args, "race_torture", False):
+        replay_cmd.append("--race-torture")
     if args.kernel:
         replay_cmd.extend(["--kernel", str(Path(args.kernel).resolve())])
     if args.ratchet:
@@ -179,6 +181,8 @@ def build_linux_fc_cmd(args: argparse.Namespace, log_path: Path) -> list[str]:
     ]
     if args.quiet:
         cmd.append("--quiet")
+    if getattr(args, "race_torture", False):
+        cmd.extend(["--extra-boot-args", "curie_race_torture=1"])
     return cmd
 
 
@@ -206,6 +210,8 @@ def build_moss_fc_cmd(args: argparse.Namespace, rw_rootfs: Path, log_path: Path)
     ]
     if args.quiet:
         cmd.append("--quiet")
+    if getattr(args, "race_torture", False):
+        cmd.extend(["--extra-boot-args", "curie_race_torture=1"])
     return cmd
 
 
@@ -220,6 +226,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--linux-oracle", action="store_true", help="Run red-team suite on pinned Linux Firecracker oracle")
     ap.add_argument("--kernel", default=None, help="Run red-team suite on a Moss kernel ELF")
     ap.add_argument("--diff", action="store_true", help="Run BOTH --linux-oracle and --kernel and enforce security-ratchet.json")
+    ap.add_argument("--race-torture", action="store_true", help="Run multi-threaded syscall/ioctl/VFS/mmap race torture suite")
     ap.add_argument("--guest-dir", default=os.environ.get("CURIE_REDTEAM_GUEST"))
     ap.add_argument("--moss-rootfs", default=os.environ.get("CURIE_REDTEAM_MOSS_ROOTFS"))
     ap.add_argument("--ratchet", default=os.environ.get("CURIE_REDTEAM_RATCHET"))
@@ -290,7 +297,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     _write_repro_bundle(
                         Path(args.repro_bundle),
                         args,
-                        {"mode": "linux-oracle", "passed": False, "rc": rc, "error": f"Linux oracle failed (rc={rc})"},
+                        {"mode": "race-torture" if args.race_torture else "linux-oracle", "passed": False, "rc": rc, "error": f"Linux oracle failed (rc={rc})"},
                         False,
                         serial_log_text=serial_txt,
                     )
@@ -303,10 +310,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             if rc != 0 or moss_report is None:
                 serial_txt = moss_log.read_text(encoding="utf-8", errors="replace") if moss_log.is_file() else ""
                 if args.repro_bundle:
+                    fail_mode = ("race-torture-diff" if linux_report is not None else "race-torture") if args.race_torture else ("diff" if linux_report is not None else "moss")
                     _write_repro_bundle(
                         Path(args.repro_bundle),
                         args,
-                        {"mode": "diff" if linux_report is not None else "moss", "passed": False, "rc": rc, "error": f"Moss run failed (rc={rc})"},
+                        {"mode": fail_mode, "passed": False, "rc": rc, "error": f"Moss run failed (rc={rc})"},
                         False,
                         serial_log_text=serial_txt,
                     )
@@ -315,17 +323,31 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         if moss_report is not None:
             ratchet_data: dict = {"cases": {}}
-            if args.ratchet and Path(args.ratchet).is_file():
+            if args.race_torture:
+                ratchet_data = {
+                    "cases": {
+                        c["name"]: "pass"
+                        for c in (moss_report.get("cases") or [])
+                        if isinstance(c, dict) and "name" in c
+                    }
+                }
+            elif args.ratchet and Path(args.ratchet).is_file():
                 ratchet_data = json.loads(Path(args.ratchet).read_text(encoding="utf-8"))
             diff = compare_with_ratchet(moss_report, ratchet_data, linux_report=linux_report)
+            if args.race_torture and not ratchet_data["cases"]:
+                diff["passed"] = False
+            if args.race_torture:
+                mode_str = "race-torture-diff" if linux_report is not None else "race-torture"
+            else:
+                mode_str = "diff" if linux_report is not None else "moss"
             envelope = {
-                "mode": "diff" if linux_report is not None else "moss",
+                "mode": mode_str,
                 "passed": diff["passed"],
                 "diff": diff,
                 "linux": linux_report,
                 "moss": moss_report,
             }
-            if args.update_ratchet and diff["passed"]:
+            if args.update_ratchet and not args.race_torture and diff["passed"]:
                 out_r = Path(args.update_ratchet)
                 out_r.parent.mkdir(parents=True, exist_ok=True)
                 out_r.write_text(json.dumps(build_ratchet_payload(moss_report, linux_report), indent=2) + "\n", encoding="utf-8")
@@ -338,7 +360,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 if c.get("status") not in ("pass", "skip")
             ]
             envelope = {
-                "mode": "linux-oracle",
+                "mode": "race-torture" if args.race_torture else "linux-oracle",
                 "passed": len(linux_failures) == 0,
                 "linux_failures": linux_failures,
                 "linux": linux_report,

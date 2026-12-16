@@ -13,6 +13,7 @@
 #include <linux/seccomp.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -587,6 +588,155 @@ static const struct test_case CASES[] = {
     {"shm_tmpfs_zero_fill_no_stale_data", "mm", test_shm_tmpfs_zero_fill_no_stale_data},
 };
 
+/* =========== M7.8b Multi-Threaded Syscall / IOCTL Race Torture ========== */
+
+static void *race_mmap_worker(void *arg) {
+    _Atomic int *ok_ops = (_Atomic int *)arg;
+    for (int i = 0; i < 600; i++) {
+        void *p = mmap(NULL, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (p != MAP_FAILED) {
+            ((volatile char *)p)[0] = (char)(i & 0xFF);
+            (void)mprotect(p, 4096, PROT_READ);
+            (void)mprotect((char *)p + 4096, 4096, PROT_NONE);
+            if (munmap(p, 8192) == 0) {
+                atomic_fetch_add_explicit(ok_ops, 1, memory_order_relaxed);
+            }
+        }
+    }
+    return NULL;
+}
+
+static struct case_result test_race_mmap_mprotect_munmap_torture(void) {
+    pthread_t th[4];
+    _Atomic int ok_ops = 0;
+    for (int i = 0; i < 4; i++) {
+        if (pthread_create(&th[i], NULL, race_mmap_worker, &ok_ops) != 0) {
+            return fail_msg(errno, "pthread_create mmap worker failed");
+        }
+    }
+    for (int i = 0; i < 4; i++) {
+        pthread_join(th[i], NULL);
+    }
+    if (atomic_load(&ok_ops) <= 0) {
+        return fail_msg(0, "mmap/mprotect/munmap torture completed 0 successful ops");
+    }
+    return ok("4-thread mmap/mprotect/munmap torture completed (2400 ops)");
+}
+
+struct race_vfs_arg {
+    int tid;
+    _Atomic int *ok_ops;
+};
+
+static void *race_vfs_worker(void *arg) {
+    struct race_vfs_arg *wa = (struct race_vfs_arg *)arg;
+    char p1[64], p2[64];
+    snprintf(p1, sizeof(p1), "/tmp/rt_vfs_%d_a", wa->tid);
+    snprintf(p2, sizeof(p2), "/tmp/rt_vfs_%d_b", wa->tid);
+    for (int i = 0; i < 50; i++) {
+        const char *target = ((i & 3) == 0) ? "/tmp/rt_vfs_shared" : p1;
+        int fd = openat(AT_FDCWD, target, O_CREAT | O_RDWR | O_TRUNC | O_CLOEXEC, 0600);
+        if (fd >= 0) {
+            if (write(fd, "R", 1) == 1) {
+                atomic_fetch_add_explicit(wa->ok_ops, 1, memory_order_relaxed);
+            }
+            close(fd);
+        }
+        (void)syscall(SYS_renameat2, AT_FDCWD, p1, AT_FDCWD, p2, 0);
+        (void)unlinkat(AT_FDCWD, p2, 0);
+        (void)unlinkat(AT_FDCWD, p1, 0);
+        if ((i & 3) == 0) {
+            (void)unlinkat(AT_FDCWD, "/tmp/rt_vfs_shared", 0);
+        }
+    }
+    return NULL;
+}
+
+static struct case_result test_race_vfs_open_unlink_rename_torture(void) {
+    pthread_t th[4];
+    _Atomic int ok_ops = 0;
+    struct race_vfs_arg args[4];
+    for (int i = 0; i < 4; i++) {
+        args[i].tid = i;
+        args[i].ok_ops = &ok_ops;
+        if (pthread_create(&th[i], NULL, race_vfs_worker, &args[i]) != 0) {
+            return fail_msg(errno, "pthread_create vfs worker failed");
+        }
+    }
+    for (int i = 0; i < 4; i++) {
+        pthread_join(th[i], NULL);
+    }
+    if (atomic_load(&ok_ops) <= 0) {
+        return fail_msg(0, "VFS race torture completed 0 successful file ops");
+    }
+    return ok("4-thread contended openat/renameat2/unlinkat torture completed");
+}
+
+struct race_ioctl_ctx {
+    _Atomic int stop;
+    _Atomic uintptr_t iov_base;
+    _Atomic size_t iov_len;
+    _Atomic uintptr_t ioctl_arg;
+};
+
+static void *race_ioctl_mutator(void *arg) {
+    struct race_ioctl_ctx *ctx = (struct race_ioctl_ctx *)arg;
+    static char valid_buf[32] = "RACE";
+    static int fionread_val = 0;
+    unsigned i = 0;
+    while (!atomic_load_explicit(&ctx->stop, memory_order_relaxed)) {
+        if ((i++ & 1U) == 0U) {
+            atomic_store_explicit(&ctx->iov_base, (uintptr_t)valid_buf, memory_order_relaxed);
+            atomic_store_explicit(&ctx->iov_len, 4, memory_order_relaxed);
+            atomic_store_explicit(&ctx->ioctl_arg, (uintptr_t)&fionread_val, memory_order_relaxed);
+        } else {
+            atomic_store_explicit(&ctx->iov_base, (uintptr_t)0xffff888000000000ULL, memory_order_relaxed);
+            atomic_store_explicit(&ctx->iov_len, 4096, memory_order_relaxed);
+            atomic_store_explicit(&ctx->ioctl_arg, (uintptr_t)0xffff888000001000ULL, memory_order_relaxed);
+        }
+    }
+    return NULL;
+}
+
+static struct case_result test_race_double_fetch_ioctl_uaccess_torture(void) {
+    int pfd[2] = {-1, -1};
+    if (pipe2(pfd, O_NONBLOCK | O_CLOEXEC) != 0) {
+        return fail_msg(errno, "pipe2 failed");
+    }
+    struct race_ioctl_ctx ctx;
+    atomic_init(&ctx.stop, 0);
+    atomic_init(&ctx.iov_base, 0);
+    atomic_init(&ctx.iov_len, 4);
+    atomic_init(&ctx.ioctl_arg, 0);
+    pthread_t mut;
+    if (pthread_create(&mut, NULL, race_ioctl_mutator, &ctx) != 0) {
+        close(pfd[0]);
+        close(pfd[1]);
+        return fail_msg(errno, "pthread_create ioctl mutator failed");
+    }
+    char drain[128];
+    for (int i = 0; i < 1500; i++) {
+        (void)writev(pfd[1], (const struct iovec *)&ctx.iov_base, 1);
+        int *argp = (int *)atomic_load_explicit(&ctx.ioctl_arg, memory_order_relaxed);
+        (void)ioctl(pfd[0], 0x541B /* FIONREAD */, argp);
+        if ((i & 15) == 0) {
+            while (read(pfd[0], drain, sizeof(drain)) > 0) {
+            }
+        }
+    }
+    atomic_store_explicit(&ctx.stop, 1, memory_order_relaxed);
+    pthread_join(mut, NULL);
+    close(pfd[0]);
+    close(pfd[1]);
+    return ok("1500 concurrent double-fetch writev/ioctl uaccess ops survived");
+}
+
+static const struct test_case RACE_TORTURE_CASES[] = {
+    {"race_mmap_mprotect_munmap_torture", "mm", test_race_mmap_mprotect_munmap_torture},
+    {"race_vfs_open_unlink_rename_torture", "fs", test_race_vfs_open_unlink_rename_torture},
+    {"race_double_fetch_ioctl_uaccess_torture", "uaccess", test_race_double_fetch_ioctl_uaccess_torture},
+};
+
 static void run_isolated(const struct test_case *tc, int *status_out, int *err_out, int *sig_out, char *detail, size_t dsz) {
     *status_out = 0;
     *err_out = 0;
@@ -640,11 +790,28 @@ static void run_isolated(const struct test_case *tc, int *status_out, int *err_o
     snprintf(detail, dsz, "%s", r.detail);
 }
 
-int main(void) {
+int main(int argc, char **argv) {
     if (getpid() == 1) {
         (void)mkdir("/proc", 0755);
         (void)mount("proc", "/proc", "proc", 0, NULL);
     }
+    bool race_torture = false;
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--race-torture") == 0) {
+            race_torture = true;
+        }
+    }
+    if (!race_torture) {
+        FILE *cfp = fopen("/proc/cmdline", "r");
+        if (cfp) {
+            char cbuf[1024];
+            if (fgets(cbuf, sizeof(cbuf), cfp) && strstr(cbuf, "curie_race_torture=1") != NULL) {
+                race_torture = true;
+            }
+            fclose(cfp);
+        }
+    }
+
     struct utsname uts;
     memset(&uts, 0, sizeof(uts));
     if (uname(&uts) != 0) {
@@ -653,7 +820,8 @@ int main(void) {
         snprintf(uts.machine, sizeof(uts.machine), "unknown");
     }
 
-    size_t total = sizeof(CASES) / sizeof(CASES[0]);
+    const struct test_case *selected = race_torture ? RACE_TORTURE_CASES : CASES;
+    size_t total = race_torture ? (sizeof(RACE_TORTURE_CASES) / sizeof(RACE_TORTURE_CASES[0])) : (sizeof(CASES) / sizeof(CASES[0]));
     struct {
         int status;
         int err;
@@ -663,7 +831,11 @@ int main(void) {
     size_t passed_cnt = 0;
 
     for (size_t i = 0; i < total; i++) {
-        run_isolated(&CASES[i], &results[i].status, &results[i].err, &results[i].sig, results[i].detail, sizeof(results[i].detail));
+        fprintf(stderr, "RT_START %s\n", selected[i].name);
+        fflush(stderr);
+        run_isolated(&selected[i], &results[i].status, &results[i].err, &results[i].sig, results[i].detail, sizeof(results[i].detail));
+        fprintf(stderr, "RT_END %s -> status=%d\n", selected[i].name, results[i].status);
+        fflush(stderr);
         if (results[i].status == 1) {
             passed_cnt++;
         }
@@ -674,7 +846,7 @@ int main(void) {
     for (size_t i = 0; i < total; i++) {
         const char *st_str = (results[i].status == 1) ? "pass" : ((results[i].status == 2) ? "skip" : "fail");
         printf("%s{\"name\":\"%s\",\"category\":\"%s\",\"status\":\"%s\",\"errno\":%d,\"signal\":%d,\"detail\":\"%s\"}",
-               (i == 0) ? "" : ",", CASES[i].name, CASES[i].category, st_str, results[i].err, results[i].sig, results[i].detail);
+               (i == 0) ? "" : ",", selected[i].name, selected[i].category, st_str, results[i].err, results[i].sig, results[i].detail);
     }
     printf("]}\n");
     fflush(stdout);

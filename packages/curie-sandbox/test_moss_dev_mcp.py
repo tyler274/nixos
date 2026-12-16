@@ -392,6 +392,17 @@ class MossDevMcpTests(unittest.TestCase):
             assert bad_d is not None
             self.assertTrue(bad_d["result"]["isError"])
 
+            bad_rt_flag = mcp.handle_jsonrpc_request(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 24,
+                    "method": "tools/call",
+                    "params": {"name": "run_redteam_suite", "arguments": {"race_torture": "yes", "dry_run": True}},
+                }
+            )
+            assert bad_rt_flag is not None
+            self.assertTrue(bad_rt_flag["result"]["isError"])
+
 
 if __name__ == "__main__":
     unittest.main()
