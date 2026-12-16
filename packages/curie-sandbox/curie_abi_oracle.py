@@ -301,6 +301,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             out_p = Path(args.out)
             out_p.parent.mkdir(parents=True, exist_ok=True)
             out_p.write_text(rendered, encoding="utf-8")
+        try:
+            os.set_blocking(sys.stdout.fileno(), True)
+        except OSError:
+            pass
         print(rendered, end="")
         return 0 if envelope["passed"] else 1
 

@@ -56,6 +56,9 @@ def build_qemu_debug_command(
     ro_drives: Sequence[Path] = (),
     nvme_disk: Path | None = None,
     nvme_serial: str = "CURIE0001",
+    zfs_disk: Path | None = None,
+    zfs_bus: str = "virtio",
+    zfs_nvme_serial: str = "CURIEZFS0",
     virtio_gpu: bool = False,
     xhci: bool = False,
     iommu: str = "none",
@@ -136,6 +139,32 @@ def build_qemu_debug_command(
                 f"nvme,drive=nvme0,serial={nvme_serial},bus={port_id}",
             ]
         )
+
+    if zfs_disk is not None:
+        if zfs_bus == "virtio":
+            cmd.extend(
+                [
+                    "-drive",
+                    f"id=zfs0,file={zfs_disk.resolve()},format=raw,if=none",
+                    "-device",
+                    "virtio-blk-pci,drive=zfs0",
+                ]
+            )
+        elif zfs_bus == "nvme":
+            port_id = f"rp{next_slot}"
+            next_slot += 1
+            cmd.extend(
+                [
+                    "-device",
+                    f"pcie-root-port,id={port_id},chassis={next_slot},slot={next_slot}",
+                    "-drive",
+                    f"id=zfs0,file={zfs_disk.resolve()},format=raw,if=none",
+                    "-device",
+                    f"nvme,drive=zfs0,serial={zfs_nvme_serial},bus={port_id}",
+                ]
+            )
+        else:
+            raise ValueError(f"Unsupported ZFS bus mode: {zfs_bus!r}")
 
     if virtio_gpu:
         port_id = f"rp{next_slot}"
@@ -293,6 +322,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--nvme-size",
         help="Create an ephemeral zero-filled raw NVMe disk of this size (e.g. 64M)",
     )
+    ap.add_argument(
+        "--zfs-disk",
+        help="Attach an OpenZFS pool image or block device as a secondary VirtIO/NVMe block device (ZFS-M3b)",
+    )
+    ap.add_argument(
+        "--zfs-bus",
+        choices=("virtio", "nvme"),
+        default="virtio",
+        help="Bus type for --zfs-disk attachment (default: virtio)",
+    )
     ap.add_argument("--virtio-gpu", action="store_true", help="Attach a PCIe virtio-gpu-pci device")
     ap.add_argument("--xhci", action="store_true", help="Attach a PCIe qemu-xhci controller + USB kbd/tablet")
     ap.add_argument(
@@ -397,6 +436,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 with nvme_path.open("wb") as fh:
                     fh.truncate(size_bytes)
 
+        zfs_path = Path(args.zfs_disk) if args.zfs_disk else None
+        if zfs_path is not None and not args.dry_run and not zfs_path.exists():
+            sys.stderr.write(f"curie-qemu-debug: --zfs-disk path does not exist: {zfs_path}\n")
+            return 2
+
         kernel = Path(args.kernel)
         gdb_script = Path(args.gdb_script)
         cmd = build_qemu_debug_command(
@@ -412,6 +456,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             rw_rootfs=Path(args.rw_rootfs) if args.rw_rootfs else None,
             ro_drives=[Path(p) for p in args.ro_drive],
             nvme_disk=nvme_path,
+            zfs_disk=zfs_path,
+            zfs_bus=args.zfs_bus,
             virtio_gpu=virtio_gpu,
             xhci=xhci,
             iommu=iommu,
@@ -434,6 +480,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "iommu": iommu,
                 "command": cmd,
             }
+            if zfs_path is not None:
+                payload["zfs_disk"] = str(zfs_path.resolve())
+                payload["zfs_bus"] = args.zfs_bus
             if not smoke_mode:
                 payload["gdb_attach"] = gdb_hint
             else:

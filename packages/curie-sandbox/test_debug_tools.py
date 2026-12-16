@@ -228,6 +228,52 @@ class QemuDebugTests(unittest.TestCase):
             self.assertIn("intel-iommu,intremap=on,device-iotlb=on", plan2["command"])
             self.assertIn("-S", plan2["command"])
 
+    def test_zfs_disk_virtio_nvme_and_missing_path(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            kernel = root / "moss.elf"
+            zfs_img = root / "zpool.img"
+            kernel.write_bytes(b"\x7fELF")
+            zfs_img.write_bytes(b"")
+
+            # 1. Default virtio-blk-pci attachment for --zfs-disk
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = cqd.main(
+                    ["--kernel", str(kernel), "--zfs-disk", str(zfs_img), "--dry-run"]
+                )
+            self.assertEqual(rc, 0)
+            plan = json.loads(buf.getvalue())
+            self.assertEqual(plan["zfs_disk"], str(zfs_img.resolve()))
+            self.assertEqual(plan["zfs_bus"], "virtio")
+            cmd = plan["command"]
+            self.assertTrue(any("id=zfs0" in t and str(zfs_img.resolve()) in t for t in cmd))
+            self.assertIn("virtio-blk-pci,drive=zfs0", cmd)
+
+            # 2. NVMe attachment via --zfs-bus nvme
+            buf2 = io.StringIO()
+            with redirect_stdout(buf2):
+                rc = cqd.main(
+                    [
+                        "--kernel",
+                        str(kernel),
+                        "--zfs-disk",
+                        str(zfs_img),
+                        "--zfs-bus",
+                        "nvme",
+                        "--dry-run",
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            plan2 = json.loads(buf2.getvalue())
+            self.assertEqual(plan2["zfs_bus"], "nvme")
+            self.assertTrue(any("nvme,drive=zfs0,serial=CURIEZFS0" in t for t in plan2["command"]))
+
+            # 3. Missing --zfs-disk fails closed with exit code 2 when not --dry-run
+            missing = root / "missing.img"
+            rc_missing = cqd.main(["--kernel", str(kernel), "--zfs-disk", str(missing)])
+            self.assertEqual(rc_missing, 2)
+
 
 class GdbMossHelperTests(unittest.TestCase):
     def test_canonical_and_pf_error_decoding(self):

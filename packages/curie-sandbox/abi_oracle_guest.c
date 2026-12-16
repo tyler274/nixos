@@ -13,9 +13,12 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
+#include <linux/filter.h>
 #include <linux/futex.h>
+#include <linux/seccomp.h>
 #include <poll.h>
 #include <pthread.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -25,6 +28,7 @@
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
 #include <sys/file.h>
+#include <sys/inotify.h>
 #include <sys/mman.h>
 #include <sys/mount.h>
 #include <sys/prctl.h>
@@ -49,6 +53,60 @@
 #endif
 #ifndef SYS_pidfd_send_signal
 #define SYS_pidfd_send_signal 424
+#endif
+#ifndef SYS_seccomp
+#define SYS_seccomp 317
+#endif
+#ifndef SYS_copy_file_range
+#define SYS_copy_file_range 326
+#endif
+#ifndef SYS_statx
+#define SYS_statx 332
+#endif
+#ifndef SYS_epoll_pwait2
+#define SYS_epoll_pwait2 441
+#endif
+#ifndef SYS_futex_waitv
+#define SYS_futex_waitv 449
+#endif
+#ifndef F_SEAL_SEAL
+#define F_SEAL_SEAL 0x0001
+#endif
+#ifndef F_SEAL_WRITE
+#define F_SEAL_WRITE 0x0008
+#endif
+#ifndef CLONE_NEWNS
+#define CLONE_NEWNS 0x00020000
+#endif
+#ifndef CLONE_NEWUTS
+#define CLONE_NEWUTS 0x04000000
+#endif
+#ifndef CLONE_NEWUSER
+#define CLONE_NEWUSER 0x10000000
+#endif
+#ifndef SECCOMP_SET_MODE_FILTER
+#define SECCOMP_SET_MODE_FILTER 1
+#endif
+#ifndef SECCOMP_RET_ERRNO
+#define SECCOMP_RET_ERRNO 0x00050000U
+#endif
+#ifndef SECCOMP_RET_ALLOW
+#define SECCOMP_RET_ALLOW 0x7fff0000U
+#endif
+#ifndef FUTEX_32
+#define FUTEX_32 2
+#endif
+#ifndef STATX_BASIC_STATS
+#define STATX_BASIC_STATS 0x000007ffU
+#endif
+#ifndef STATX_MODE
+#define STATX_MODE 0x00000002U
+#endif
+#ifndef STATX_INO
+#define STATX_INO 0x00000100U
+#endif
+#ifndef STATX_SIZE
+#define STATX_SIZE 0x00000200U
 #endif
 #ifndef PR_SET_NO_NEW_PRIVS
 #define PR_SET_NO_NEW_PRIVS 38
@@ -1561,6 +1619,417 @@ static struct case_result test_proc_clone_tls_fs_base_isolation(void) {
     return ok("3-way concurrent __thread TLS fs_base isolation");
 }
 
+/* ==================== 7. M7.3/M7.4 Proton & Container ABI ================== */
+
+static struct case_result test_proc_unshare_user_ns_uts(void) {
+    if (unshare(CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWUTS) != 0) {
+        return fail_msg(errno, "unshare(NEWUSER|NEWNS|NEWUTS) failed");
+    }
+    if (sethostname("curie-ns", 8) != 0) {
+        return fail_msg(errno, "sethostname in new UTS ns failed");
+    }
+    struct utsname u;
+    memset(&u, 0, sizeof(u));
+    if (uname(&u) != 0) {
+        return fail_msg(errno, "uname in new UTS ns failed");
+    }
+    if (strcmp(u.nodename, "curie-ns") != 0) {
+        return fail_msg(0, "UTS nodename mismatch after sethostname");
+    }
+    return ok("unshare(CLONE_NEWUSER|CLONE_NEWNS|CLONE_NEWUTS) + sethostname");
+}
+
+static struct case_result test_proc_seccomp_bpf_filter_eperm(void) {
+    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) {
+        return fail_msg(errno, "prctl(PR_SET_NO_NEW_PRIVS) failed");
+    }
+    struct sock_filter filter[] = {
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, 0), /* seccomp_data.nr */
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_getegid, 0, 1),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (uint32_t)EPERM),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+    };
+    struct sock_fprog prog = {
+        .len = (unsigned short)(sizeof(filter) / sizeof(filter[0])),
+        .filter = filter,
+    };
+    if (syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, 0, &prog) != 0) {
+        return fail_msg(errno, "seccomp(SECCOMP_SET_MODE_FILTER) failed");
+    }
+    errno = 0;
+    long r = syscall(SYS_getegid);
+    if (r != -1 || errno != EPERM) {
+        return fail_msg(errno, "seccomp filter did not return EPERM for SYS_getegid");
+    }
+    if (getpid() <= 0) {
+        return fail_msg(errno, "getpid failed under seccomp allow");
+    }
+    return ok("seccomp(SECCOMP_SET_MODE_FILTER) EPERM + allow");
+}
+
+static struct case_result test_ipc_epoll_pwait2_and_ppoll(void) {
+    int efd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    if (efd < 0) {
+        return fail_msg(errno, "eventfd failed");
+    }
+    struct pollfd pfd = {.fd = efd, .events = POLLIN, .revents = 0};
+    struct timespec ts_short = {.tv_sec = 0, .tv_nsec = 2 * 1000 * 1000};
+    sigset_t empty_mask;
+    sigemptyset(&empty_mask);
+    int prc = ppoll(&pfd, 1, &ts_short, &empty_mask);
+    if (prc != 0) {
+        int e = errno;
+        close(efd);
+        return fail_msg(e, "ppoll empty eventfd expected timeout 0");
+    }
+    uint64_t one = 1;
+    if (write(efd, &one, sizeof(one)) != (ssize_t)sizeof(one)) {
+        int e = errno;
+        close(efd);
+        return fail_msg(e, "eventfd write failed");
+    }
+    pfd.revents = 0;
+    prc = ppoll(&pfd, 1, &ts_short, &empty_mask);
+    if (prc != 1 || (pfd.revents & POLLIN) == 0) {
+        int e = errno;
+        close(efd);
+        return fail_msg(e, "ppoll ready eventfd failed");
+    }
+
+    int ep = epoll_create1(EPOLL_CLOEXEC);
+    if (ep < 0) {
+        int e = errno;
+        close(efd);
+        return fail_msg(e, "epoll_create1 failed");
+    }
+    struct epoll_event ev = {.events = EPOLLIN, .data = {.u64 = 0xCAFE}};
+    if (epoll_ctl(ep, EPOLL_CTL_ADD, efd, &ev) != 0) {
+        int e = errno;
+        close(ep);
+        close(efd);
+        return fail_msg(e, "epoll_ctl add failed");
+    }
+    struct epoll_event out_ev;
+    memset(&out_ev, 0, sizeof(out_ev));
+    struct timespec ts_wait = {.tv_sec = 0, .tv_nsec = 20 * 1000 * 1000};
+    long erc = syscall(SYS_epoll_pwait2, ep, &out_ev, 1, &ts_wait, &empty_mask, (size_t)(_NSIG / 8));
+    if (erc != 1 || (out_ev.events & EPOLLIN) == 0 || out_ev.data.u64 != 0xCAFE) {
+        int e = errno;
+        close(ep);
+        close(efd);
+        return fail_msg(e, "epoll_pwait2 ready eventfd failed");
+    }
+    uint64_t val = 0;
+    if (read(efd, &val, sizeof(val)) != (ssize_t)sizeof(val)) {
+        int e = errno;
+        close(ep);
+        close(efd);
+        return fail_msg(e, "eventfd drain failed");
+    }
+    erc = syscall(SYS_epoll_pwait2, ep, &out_ev, 1, &ts_short, &empty_mask, (size_t)(_NSIG / 8));
+    close(ep);
+    close(efd);
+    if (erc != 0) {
+        return fail_msg(errno, "epoll_pwait2 empty expected timeout 0");
+    }
+    return ok("ppoll + epoll_pwait2 timespec ready and timeout");
+}
+
+struct obn_futex_waitv {
+    uint64_t val;
+    uint64_t uaddr;
+    uint32_t flags;
+    uint32_t __reserved;
+};
+
+struct waitv_wake_ctx {
+    uint32_t *addr;
+    int woken;
+};
+
+static void *waitv_waker_thread(void *arg) {
+    struct waitv_wake_ctx *ctx = (struct waitv_wake_ctx *)arg;
+    struct timespec nap = {0, 15 * 1000 * 1000};
+    nanosleep(&nap, NULL);
+    __atomic_store_n(ctx->addr, 1U, __ATOMIC_RELEASE);
+    syscall(SYS_futex, ctx->addr, FUTEX_WAKE, 1, NULL, NULL, 0);
+    ctx->woken = 1;
+    return NULL;
+}
+
+static struct case_result test_proc_futex_waitv_multi(void) {
+    uint32_t f[2] = {10U, 20U};
+    struct obn_futex_waitv wv[2];
+    memset(wv, 0, sizeof(wv));
+    wv[0].val = 10U;
+    wv[0].uaddr = (uint64_t)(uintptr_t)&f[0];
+    wv[0].flags = FUTEX_32;
+    wv[1].val = 99U; /* mismatch -> immediate EAGAIN */
+    wv[1].uaddr = (uint64_t)(uintptr_t)&f[1];
+    wv[1].flags = FUTEX_32;
+
+    errno = 0;
+    long rc = syscall(SYS_futex_waitv, wv, 2U, 0U, NULL, CLOCK_MONOTONIC);
+    if (rc != -1 || errno != EAGAIN) {
+        return fail_msg(errno, "futex_waitv mismatch expected EAGAIN");
+    }
+
+    f[0] = 0U;
+    f[1] = 0U;
+    wv[0].val = 0U;
+    wv[1].val = 0U;
+    struct waitv_wake_ctx ctx = {.addr = &f[1], .woken = 0};
+    pthread_t th;
+    if (pthread_create(&th, NULL, waitv_waker_thread, &ctx) != 0) {
+        return fail_msg(errno, "pthread_create for futex_waitv failed");
+    }
+    struct timespec abs_to;
+    clock_gettime(CLOCK_MONOTONIC, &abs_to);
+    abs_to.tv_sec += 1;
+    rc = syscall(SYS_futex_waitv, wv, 2U, 0U, &abs_to, CLOCK_MONOTONIC);
+    int saved_err = errno;
+    pthread_join(th, NULL);
+    if (rc != 1) {
+        return fail_msg(saved_err, "futex_waitv expected wake index 1");
+    }
+    return ok("futex_waitv EAGAIN + multi-futex wake index 1");
+}
+
+static struct case_result test_mm_memfd_seals_enforce_write_grow_shrink_seal(void) {
+    int fd = (int)syscall(SYS_memfd_create, "curie-seal", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    if (fd < 0) {
+        return fail_msg(errno, "memfd_create failed");
+    }
+    if (ftruncate(fd, (off_t)g_pagesz) != 0) {
+        int e = errno;
+        close(fd);
+        return fail_msg(e, "ftruncate memfd failed");
+    }
+    if (pwrite(fd, "SEAL", 4, 0) != 4) {
+        int e = errno;
+        close(fd);
+        return fail_msg(e, "pwrite memfd failed");
+    }
+    if (fcntl(fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE) != 0) {
+        int e = errno;
+        close(fd);
+        return fail_msg(e, "F_ADD_SEALS write/grow/shrink failed");
+    }
+    errno = 0;
+    if (ftruncate(fd, (off_t)(g_pagesz / 2)) != -1 || errno != EPERM) {
+        int e = errno;
+        close(fd);
+        return fail_msg(e, "F_SEAL_SHRINK did not block ftruncate shrink");
+    }
+    errno = 0;
+    if (ftruncate(fd, (off_t)(g_pagesz * 2)) != -1 || errno != EPERM) {
+        int e = errno;
+        close(fd);
+        return fail_msg(e, "F_SEAL_GROW did not block ftruncate grow");
+    }
+    errno = 0;
+    if (pwrite(fd, "X", 1, 0) != -1 || errno != EPERM) {
+        int e = errno;
+        close(fd);
+        return fail_msg(e, "F_SEAL_WRITE did not block pwrite");
+    }
+    errno = 0;
+    void *bad_map = mmap(NULL, g_pagesz, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (bad_map != MAP_FAILED || errno != EPERM) {
+        int e = errno;
+        if (bad_map != MAP_FAILED) {
+            munmap(bad_map, g_pagesz);
+        }
+        close(fd);
+        return fail_msg(e, "F_SEAL_WRITE did not block shared PROT_WRITE mmap");
+    }
+    void *ro_map = mmap(NULL, g_pagesz, PROT_READ, MAP_SHARED, fd, 0);
+    if (ro_map == MAP_FAILED) {
+        int e = errno;
+        close(fd);
+        return fail_msg(e, "shared PROT_READ mmap after F_SEAL_WRITE failed");
+    }
+    int match = (memcmp(ro_map, "SEAL", 4) == 0);
+    munmap(ro_map, g_pagesz);
+    if (!match) {
+        close(fd);
+        return fail_msg(0, "memfd readback mismatch");
+    }
+    if (fcntl(fd, F_ADD_SEALS, F_SEAL_SEAL) != 0) {
+        int e = errno;
+        close(fd);
+        return fail_msg(e, "F_SEAL_SEAL failed");
+    }
+    errno = 0;
+    if (fcntl(fd, F_ADD_SEALS, F_SEAL_SHRINK) != -1 || errno != EPERM) {
+        int e = errno;
+        close(fd);
+        return fail_msg(e, "F_SEAL_SEAL did not block further F_ADD_SEALS");
+    }
+    close(fd);
+    return ok("memfd_create F_SEAL_WRITE|GROW|SHRINK|SEAL enforced");
+}
+
+struct obn_statx_timestamp {
+    int64_t tv_sec;
+    uint32_t tv_nsec;
+    int32_t __reserved;
+};
+
+struct obn_statx {
+    uint32_t stx_mask;
+    uint32_t stx_blksize;
+    uint64_t stx_attributes;
+    uint32_t stx_nlink;
+    uint32_t stx_uid;
+    uint32_t stx_gid;
+    uint16_t stx_mode;
+    uint16_t __spare0[1];
+    uint64_t stx_ino;
+    uint64_t stx_size;
+    uint64_t stx_blocks;
+    uint64_t stx_attributes_mask;
+    struct obn_statx_timestamp stx_atime;
+    struct obn_statx_timestamp stx_btime;
+    struct obn_statx_timestamp stx_ctime;
+    struct obn_statx_timestamp stx_mtime;
+    uint32_t stx_rdev_major;
+    uint32_t stx_rdev_minor;
+    uint32_t stx_dev_major;
+    uint32_t stx_dev_minor;
+    uint64_t stx_mnt_id;
+    uint32_t stx_dio_mem_align;
+    uint32_t stx_dio_offset_align;
+    uint64_t __spare3[12];
+};
+
+static struct case_result test_fs_statx_file_metadata(void) {
+    const char *path = "/tmp/curie_statx_test";
+    unlink(path);
+    int fd = open(path, O_CREAT | O_WRONLY | O_TRUNC | O_CLOEXEC, 0640);
+    if (fd < 0) {
+        return fail_msg(errno, "open for statx failed");
+    }
+    if (fchmod(fd, 0640) != 0 || write(fd, "STATX_PAYLOAD", 13) != 13) {
+        int e = errno;
+        close(fd);
+        unlink(path);
+        return fail_msg(e, "write/fchmod for statx failed");
+    }
+    close(fd);
+
+    struct obn_statx stx;
+    memset(&stx, 0, sizeof(stx));
+    long rc = syscall(SYS_statx, AT_FDCWD, path, 0, STATX_BASIC_STATS, &stx);
+    int saved_err = errno;
+    unlink(path);
+    if (rc != 0) {
+        return fail_msg(saved_err, "statx failed");
+    }
+    if ((stx.stx_mask & (STATX_SIZE | STATX_MODE | STATX_INO)) != (STATX_SIZE | STATX_MODE | STATX_INO)) {
+        return fail_msg(0, "statx mask missing SIZE/MODE/INO");
+    }
+    if (stx.stx_size != 13 || !S_ISREG(stx.stx_mode) || (stx.stx_mode & 0777) != 0640 || stx.stx_ino == 0) {
+        return fail_msg(0, "statx metadata mismatch");
+    }
+    return ok("statx size/mode/ino verified");
+}
+
+static struct case_result test_fs_copy_file_range_partial_and_offset(void) {
+    const char *src_path = "/tmp/curie_cfr_src";
+    const char *dst_path = "/tmp/curie_cfr_dst";
+    unlink(src_path);
+    unlink(dst_path);
+
+    int sfd = open(src_path, O_CREAT | O_RDWR | O_TRUNC | O_CLOEXEC, 0600);
+    int dfd = open(dst_path, O_CREAT | O_RDWR | O_TRUNC | O_CLOEXEC, 0600);
+    if (sfd < 0 || dfd < 0) {
+        int e = errno;
+        if (sfd >= 0) close(sfd);
+        if (dfd >= 0) close(dfd);
+        unlink(src_path);
+        unlink(dst_path);
+        return fail_msg(e, "open for copy_file_range failed");
+    }
+    if (write(sfd, "0123456789ABCDEF", 16) != 16) {
+        int e = errno;
+        close(sfd);
+        close(dfd);
+        unlink(src_path);
+        unlink(dst_path);
+        return fail_msg(e, "write src for copy_file_range failed");
+    }
+    off_t off_in = 4;
+    off_t off_out = 2;
+    ssize_t copied = syscall(SYS_copy_file_range, sfd, &off_in, dfd, &off_out, 8, 0);
+    int saved_err = errno;
+    char buf[16] = {0};
+    ssize_t rlen = pread(dfd, buf, 8, 2);
+    close(sfd);
+    close(dfd);
+    unlink(src_path);
+    unlink(dst_path);
+    if (copied != 8) {
+        return fail_msg(saved_err, "copy_file_range failed or short copy");
+    }
+    if (off_in != 12 || off_out != 10 || rlen != 8 || memcmp(buf, "456789AB", 8) != 0) {
+        return fail_msg(0, "copy_file_range offset or payload mismatch");
+    }
+    return ok("copy_file_range partial + offsets verified");
+}
+
+static struct case_result test_fs_inotify_init1_add_watch_events(void) {
+    const char *dir = "/tmp/curie_inotify_dir";
+    const char *file = "/tmp/curie_inotify_dir/probe";
+    unlink(file);
+    rmdir(dir);
+    if (mkdir(dir, 0755) != 0) {
+        return fail_msg(errno, "mkdir for inotify failed");
+    }
+    int ifd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    if (ifd < 0) {
+        int e = errno;
+        rmdir(dir);
+        return fail_msg(e, "inotify_init1 failed");
+    }
+    int wd = inotify_add_watch(ifd, dir, IN_CREATE | IN_DELETE);
+    if (wd < 0) {
+        int e = errno;
+        close(ifd);
+        rmdir(dir);
+        return fail_msg(e, "inotify_add_watch failed");
+    }
+    int fd = open(file, O_CREAT | O_WRONLY | O_CLOEXEC, 0600);
+    if (fd >= 0) {
+        close(fd);
+    }
+    unlink(file);
+
+    char evbuf[1024];
+    ssize_t n = read(ifd, evbuf, sizeof(evbuf));
+    int saved_err = errno;
+    close(ifd);
+    rmdir(dir);
+    if (n <= 0) {
+        return fail_msg(saved_err, "read inotify events failed");
+    }
+    bool saw_create = false;
+    bool saw_delete = false;
+    ssize_t off = 0;
+    while (off + (ssize_t)sizeof(struct inotify_event) <= n) {
+        const struct inotify_event *ev = (const struct inotify_event *)(evbuf + off);
+        if (ev->wd == wd && ev->len > 0 && strcmp(ev->name, "probe") == 0) {
+            if (ev->mask & IN_CREATE) saw_create = true;
+            if (ev->mask & IN_DELETE) saw_delete = true;
+        }
+        off += (ssize_t)sizeof(struct inotify_event) + (ssize_t)ev->len;
+    }
+    if (!saw_create || !saw_delete) {
+        return fail_msg(0, "missing IN_CREATE or IN_DELETE inotify event");
+    }
+    return ok("inotify_init1 + inotify_add_watch CREATE/DELETE");
+}
+
 /* =========================== Runner Harness =============================== */
 
 struct test_case {
@@ -1606,6 +2075,14 @@ static const struct test_case CASES[] = {
     {"mm_madvise_dontneed_zeroes_anon", "mm", test_mm_madvise_dontneed_zeroes_anon},
     {"proc_futex_wait_wake_bitset", "proc", test_proc_futex_wait_wake_bitset},
     {"proc_clone_tls_fs_base_isolation", "proc", test_proc_clone_tls_fs_base_isolation},
+    {"proc_unshare_user_ns_uts", "proc", test_proc_unshare_user_ns_uts},
+    {"proc_seccomp_bpf_filter_eperm", "proc", test_proc_seccomp_bpf_filter_eperm},
+    {"ipc_epoll_pwait2_and_ppoll", "ipc", test_ipc_epoll_pwait2_and_ppoll},
+    {"proc_futex_waitv_multi", "proc", test_proc_futex_waitv_multi},
+    {"mm_memfd_seals_enforce_write_grow_shrink_seal", "mm", test_mm_memfd_seals_enforce_write_grow_shrink_seal},
+    {"fs_statx_file_metadata", "fs", test_fs_statx_file_metadata},
+    {"fs_copy_file_range_partial_and_offset", "fs", test_fs_copy_file_range_partial_and_offset},
+    {"fs_inotify_init1_add_watch_events", "fs", test_fs_inotify_init1_add_watch_events},
 };
 
 static int run_exec_sentinel(int keep_fd, int close_fd) {
