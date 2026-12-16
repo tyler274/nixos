@@ -115,7 +115,9 @@ class RedteamTests(unittest.TestCase):
         rat_path = Path(__file__).resolve().with_name("security-ratchet.json")
         data = json.loads(rat_path.read_text(encoding="utf-8"))
         self.assertEqual(data.get("schema_version"), 1)
+        self.assertEqual(data.get("total"), 16)
         self.assertIn("cases", data)
+        self.assertEqual(len(data["cases"]), 16)
 
 
 if __name__ == "__main__":

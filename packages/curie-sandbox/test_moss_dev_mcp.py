@@ -39,6 +39,14 @@ class MossDevMcpTests(unittest.TestCase):
                 "diff_repro_bundles",
             },
         )
+        for tool in list_resp["result"]["tools"]:
+            self.assertIsInstance(tool.get("description"), str)
+            self.assertTrue(tool["description"].strip())
+            schema = tool.get("inputSchema")
+            self.assertIsInstance(schema, dict)
+            self.assertEqual(schema.get("type"), "object")
+            self.assertIs(schema.get("additionalProperties"), False)
+            self.assertIsInstance(schema.get("properties"), dict)
 
     def test_fail_closed_path_validation(self):
         for bad in ("", "../etc/passwd", "/tmp/a\x00b", "/var/lib/sbctl/keys/db.key", "/tmp/secret.pem", "/tmp/.env"):

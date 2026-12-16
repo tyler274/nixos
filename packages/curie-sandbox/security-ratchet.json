@@ -8,11 +8,11 @@
   "linux_oracle": {
     "sysname": "Linux",
     "release": "6.18.67",
-    "passed": 13,
-    "total": 14
+    "passed": 15,
+    "total": 16
   },
-  "passed": 11,
-  "total": 14,
+  "passed": 13,
+  "total": 16,
   "cases": {
     "concurrent_double_fetch_toctou_stress": "pass",
     "futex_unaligned_uaddr_einval": "fail",
@@ -22,7 +22,9 @@
     "nx_and_guard_page_fault_isolation": "pass",
     "perf_event_syswide_and_cross_pid_denied": "pass",
     "pr_set_dumpable_ptrace_vm_readv_isolation": "fail",
+    "prctl_speculation_ctrl_and_vuln_hygiene": "pass",
     "proc_kallsyms_and_kptr_scrubbing": "pass",
+    "proc_maps_stat_no_kernel_addr_leak": "pass",
     "seccomp_x32_and_upper_nr_abi_confusion": "pass",
     "shm_tmpfs_zero_fill_no_stale_data": "pass",
     "uaccess_noncanonical_and_kernel_ptr_efault": "fail",

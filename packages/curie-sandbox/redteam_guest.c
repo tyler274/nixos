@@ -694,6 +694,117 @@ static struct case_result test_perf_event_syswide_and_cross_pid_denied(void) {
     return ok("unprivileged syswide and cross-PID perf_event_open denied");
 }
 
+#ifndef PR_GET_SPECULATION_CTRL
+#define PR_GET_SPECULATION_CTRL 52
+#endif
+#ifndef PR_SPEC_STORE_BYPASS
+#define PR_SPEC_STORE_BYPASS 0
+#endif
+
+static int contains_kptr_hex(const char *s, size_t len) {
+    for (size_t i = 0; i + 8 <= len; i++) {
+        if ((s[i] == 'f' || s[i] == 'F') &&
+            (s[i + 1] == 'f' || s[i + 1] == 'F') &&
+            (s[i + 2] == 'f' || s[i + 2] == 'F') &&
+            (s[i + 3] == 'f' || s[i + 3] == 'F') &&
+            (s[i + 4] == '8' || s[i + 4] == '9' || s[i + 4] == 'a' || s[i + 4] == 'A' ||
+             s[i + 4] == 'b' || s[i + 4] == 'B' || s[i + 4] == 'c' || s[i + 4] == 'C' ||
+             s[i + 4] == 'd' || s[i + 4] == 'D' || s[i + 4] == 'e' || s[i + 4] == 'E' ||
+             s[i + 4] == 'f' || s[i + 4] == 'F')) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static struct case_result test_proc_maps_stat_no_kernel_addr_leak(void) {
+    FILE *mfp = fopen("/proc/self/maps", "r");
+    if (!mfp) {
+        return fail_msg(errno, "open /proc/self/maps failed");
+    }
+    char line[512];
+    int n_maps = 0;
+    while (fgets(line, sizeof(line), mfp)) {
+        unsigned long long start = 0, end = 0;
+        char perms[8] = {0};
+        if (sscanf(line, "%llx-%llx %7s", &start, &end, perms) >= 3) {
+            n_maps++;
+            if (perms[1] == 'w' && perms[2] == 'x') {
+                fclose(mfp);
+                return fail_msg(0, "/proc/self/maps contains simultaneous rwx mapping");
+            }
+            if (strstr(line, "[vsyscall]") != NULL &&
+                start == 0xffffffffff600000ULL &&
+                end == 0xffffffffff601000ULL) {
+                continue;
+            }
+            if (end <= start || end > 0x0000800000000000ULL) {
+                fclose(mfp);
+                return fail_msg(0, "/proc/self/maps exposed non-canonical/kernel address");
+            }
+        }
+    }
+    fclose(mfp);
+    if (n_maps == 0) {
+        return fail_msg(0, "/proc/self/maps returned zero mappings");
+    }
+
+    int sfd = open("/proc/self/stat", O_RDONLY | O_CLOEXEC);
+    if (sfd < 0) {
+        return fail_msg(errno, "open /proc/self/stat failed");
+    }
+    char sbuf[1024];
+    ssize_t sn = read(sfd, sbuf, sizeof(sbuf) - 1);
+    close(sfd);
+    if (sn <= 0) {
+        return fail_msg(errno, "read /proc/self/stat failed");
+    }
+    sbuf[sn] = '\0';
+    if (contains_kptr_hex(sbuf, (size_t)sn)) {
+        return fail_msg(0, "/proc/self/stat leaked raw kernel pointer");
+    }
+    return ok("/proc/self/maps user-canonical, non-rwx, /proc/self/stat kptr-clean");
+}
+
+static struct case_result test_prctl_speculation_ctrl_and_vuln_hygiene(void) {
+    errno = 0;
+    long sp = prctl(PR_GET_SPECULATION_CTRL, PR_SPEC_STORE_BYPASS, 0, 0, 0);
+    if (sp < 0 && errno != ENODEV && errno != EINVAL && errno != ENOSYS) {
+        return fail_msg(errno, "PR_GET_SPECULATION_CTRL unexpected error");
+    }
+
+    const char *vuln_files[] = {
+        "/sys/devices/system/cpu/vulnerabilities/spectre_v1",
+        "/sys/devices/system/cpu/vulnerabilities/spectre_v2",
+        "/sys/devices/system/cpu/vulnerabilities/meltdown",
+    };
+    for (size_t i = 0; i < sizeof(vuln_files) / sizeof(vuln_files[0]); i++) {
+        int vfd = open(vuln_files[i], O_RDONLY | O_CLOEXEC);
+        if (vfd < 0) {
+            if (errno == ENOENT || errno == ENOTDIR || errno == EACCES) {
+                continue;
+            }
+            return fail_msg(errno, "open cpu vulnerability sysfs unexpected error");
+        }
+        char vbuf[256];
+        ssize_t vn = read(vfd, vbuf, sizeof(vbuf) - 1);
+        close(vfd);
+        if (vn < 0) {
+            return fail_msg(errno, "read cpu vulnerability sysfs failed");
+        }
+        for (ssize_t j = 0; j < vn; j++) {
+            unsigned char ch = (unsigned char)vbuf[j];
+            if (ch == 0 || (ch < 0x20 && ch != '\n' && ch != '\t')) {
+                return fail_msg(0, "cpu vulnerability sysfs contains NUL/control bytes");
+            }
+        }
+        if (contains_kptr_hex(vbuf, (size_t)vn)) {
+            return fail_msg(0, "cpu vulnerability sysfs leaked kernel pointer");
+        }
+    }
+    return ok("PR_GET_SPECULATION_CTRL and cpu vulnerabilities sysfs hygiene verified");
+}
+
 struct test_case {
     const char *name;
     const char *category;
@@ -715,6 +826,8 @@ static const struct test_case CASES[] = {
     {"futex_unaligned_uaddr_einval", "futex", test_futex_unaligned_uaddr_einval},
     {"userns_root_uid_map_and_cross_pid_denied", "priv", test_userns_root_uid_map_and_cross_pid_denied},
     {"perf_event_syswide_and_cross_pid_denied", "priv", test_perf_event_syswide_and_cross_pid_denied},
+    {"proc_maps_stat_no_kernel_addr_leak", "infoleak", test_proc_maps_stat_no_kernel_addr_leak},
+    {"prctl_speculation_ctrl_and_vuln_hygiene", "infoleak", test_prctl_speculation_ctrl_and_vuln_hygiene},
 };
 
 /* =========== M7.8b Multi-Threaded Syscall / IOCTL Race Torture ========== */
