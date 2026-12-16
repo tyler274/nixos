@@ -8,16 +8,19 @@
   "linux_oracle": {
     "sysname": "Linux",
     "release": "6.18.67",
-    "passed": 6,
-    "total": 6
+    "passed": 8,
+    "total": 9
   },
-  "passed": 4,
-  "total": 6,
+  "passed": 7,
+  "total": 9,
   "cases": {
     "concurrent_double_fetch_toctou_stress": "pass",
+    "kmsg_syslog_kptr_leak_blocked": "pass",
+    "kvm_invalid_memslot_and_kptr_uaccess": "pass",
     "nx_and_guard_page_fault_isolation": "pass",
     "pr_set_dumpable_ptrace_vm_readv_isolation": "fail",
     "proc_kallsyms_and_kptr_scrubbing": "pass",
+    "seccomp_x32_and_upper_nr_abi_confusion": "pass",
     "uaccess_noncanonical_and_kernel_ptr_efault": "fail",
     "unprivileged_setuid_cap_seccomp_containment": "pass"
   }

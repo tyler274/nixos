@@ -126,6 +126,7 @@ def _write_repro_bundle(
     args: argparse.Namespace,
     report: dict,
     passed: bool,
+    serial_log_text: str | None = None,
 ) -> None:
     bundle_dir.mkdir(parents=True, exist_ok=True)
     replay_cmd: list[str] = ["curie-redteam"]
@@ -148,6 +149,8 @@ def _write_repro_bundle(
     }
     (bundle_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     (bundle_dir / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    if serial_log_text is not None:
+        (bundle_dir / "serial.log").write_text(serial_log_text, encoding="utf-8")
     replay_sh = bundle_dir / "replay.sh"
     replay_sh.write_text("#!/usr/bin/env sh\nset -eu\nexec " + " ".join(shlex.quote(c) for c in replay_cmd) + " \"$@\"\n", encoding="utf-8")
     os.chmod(replay_sh, 0o755)
@@ -282,6 +285,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         if linux_cmd is not None:
             rc, linux_report = _run_fc(linux_cmd, linux_log)
             if rc != 0 or linux_report is None:
+                serial_txt = linux_log.read_text(encoding="utf-8", errors="replace") if linux_log.is_file() else ""
+                if args.repro_bundle:
+                    _write_repro_bundle(
+                        Path(args.repro_bundle),
+                        args,
+                        {"mode": "linux-oracle", "passed": False, "rc": rc, "error": f"Linux oracle failed (rc={rc})"},
+                        False,
+                        serial_log_text=serial_txt,
+                    )
                 sys.stderr.write(f"curie-redteam: Linux oracle failed (rc={rc})\n")
                 return 1
 
@@ -289,6 +301,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             shutil.copyfile(Path(args.moss_rootfs), moss_rw)
             rc, moss_report = _run_fc(moss_cmd, moss_log)
             if rc != 0 or moss_report is None:
+                serial_txt = moss_log.read_text(encoding="utf-8", errors="replace") if moss_log.is_file() else ""
+                if args.repro_bundle:
+                    _write_repro_bundle(
+                        Path(args.repro_bundle),
+                        args,
+                        {"mode": "diff" if linux_report is not None else "moss", "passed": False, "rc": rc, "error": f"Moss run failed (rc={rc})"},
+                        False,
+                        serial_log_text=serial_txt,
+                    )
                 sys.stderr.write(f"curie-redteam: Moss run failed (rc={rc})\n")
                 return 1
 
@@ -325,7 +346,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         passed = bool(envelope["passed"])
         if args.repro_bundle and (not passed or args.archive_always):
-            _write_repro_bundle(Path(args.repro_bundle), args, envelope, passed)
+            active_log = moss_log if moss_log.is_file() else linux_log
+            serial_txt = active_log.read_text(encoding="utf-8", errors="replace") if active_log.is_file() else ""
+            _write_repro_bundle(Path(args.repro_bundle), args, envelope, passed, serial_log_text=serial_txt)
 
         rendered = json.dumps(envelope, indent=2) + "\n"
         if args.out:
