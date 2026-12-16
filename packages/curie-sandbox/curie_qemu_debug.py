@@ -393,6 +393,11 @@ def build_parser() -> argparse.ArgumentParser:
             "probe rootfs, appends --automount=/zfs,zfs, and runs sentinel capture"
         ),
     )
+    ap.add_argument(
+        "--zfs-rw",
+        action="store_true",
+        help="With --moss-zfs-boot-test, write+fsync a file at /zfs and verify the mutated image via curie-zfs-oracle verify-image",
+    )
     ap.add_argument("--zfs-boot-moss-rootfs", default=os.environ.get("CURIE_ZFS_BOOT_MOSS_ROOTFS"))
     ap.add_argument(
         "--zfs-oracle-bin",
@@ -485,9 +490,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         kernel = Path(args.kernel)
 
     if args.moss_zfs_boot_test:
-        for tok in ("init=/sbin/init", "--automount=/dev,devfs", "--automount=/zfs,zfs"):
+        for tok in ("init=/sbin/init", "--automount=/dev,devfs", "--automount=/proc,procfs", "--automount=/zfs,zfs"):
             if tok not in boot_args:
                 boot_args = f"{boot_args} {tok}".strip()
+        if args.zfs_rw and "curie_zfs_rw=1" not in boot_args:
+            boot_args = f"{boot_args} curie_zfs_rw=1".strip()
         if rw_rootfs_path is None and args.zfs_boot_moss_rootfs:
             rw_rootfs_path = Path(args.zfs_boot_moss_rootfs)
             stage_ro_moss_rootfs = True
@@ -597,6 +604,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             }
             if zfs_oracle_cmd is not None:
                 payload["zfs_oracle_generate"] = zfs_oracle_cmd
+            if args.moss_zfs_boot_test and args.zfs_rw and zfs_path is not None:
+                payload["zfs_rw"] = True
+                payload["zfs_verify_image"] = [args.zfs_oracle_bin, "verify-image", str(zfs_path)]
             if zfs_path is not None:
                 payload["zfs_disk"] = str(zfs_path.resolve())
                 payload["zfs_bus"] = args.zfs_bus
@@ -641,6 +651,19 @@ def main(argv: Sequence[str] | None = None) -> int:
                         fh.write("\n" + report)
                     sys.stderr.write(report)
             sys.stderr.write(f"==> curie-qemu-debug exit={rc} elapsed={elapsed:.3f}s\n")
+            if rc == 0 and args.moss_zfs_boot_test and args.zfs_rw:
+                serial_text = log_path.read_text(encoding="utf-8", errors="replace")
+                if "MOSS_ZFS_RW_PASS" not in serial_text:
+                    sys.stderr.write("curie-qemu-debug: --zfs-rw set but MOSS_ZFS_RW_PASS not observed in guest log\n")
+                    return 1
+            if rc == 0 and args.moss_zfs_boot_test and args.zfs_rw and zfs_path is not None:
+                if shutil.which(args.zfs_oracle_bin) is None and not Path(args.zfs_oracle_bin).is_file():
+                    sys.stderr.write(f"curie-qemu-debug: curie-zfs-oracle binary not found: {args.zfs_oracle_bin}\n")
+                    return 125
+                v_rc = subprocess.call([args.zfs_oracle_bin, "verify-image", str(zfs_path)])
+                if v_rc != 0:
+                    sys.stderr.write(f"curie-qemu-debug: verify-image failed on mutated ZFS image (rc={v_rc})\n")
+                    return v_rc
             return rc
 
         sys.stderr.write(f"==> curie-qemu-debug listening on 127.0.0.1:{args.gdb_port}\n")
