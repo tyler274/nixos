@@ -165,6 +165,10 @@
       # (ElyLD/lld/mold) when glibc itself is linked without -z separate-code.
       elfutilsFixOverlay = import ./overlays/elfutils-fixes.nix;
 
+      # Keeps mingw PE/COFF cross-compilers in Wine on mingw ld.bfd while native
+      # Linux ELF Wine binaries/libs stay on ElyLD.
+      wineFixOverlay = import ./overlays/wine-fixes.nix;
+
       # Hides /etc/ld-nix.so.preload for Mozilla/Chromium/Electron launchers
       # so they keep libc malloc when environment.memoryAllocator is set.
       # mkAfter so this wraps the packages ccache/znver5 overlays produce.
@@ -216,6 +220,7 @@
                   nixFixOverlay
                   starlarkFixOverlay
                   elfutilsFixOverlay
+                  wineFixOverlay
                 ]
                 ++ [
                   inputs.elymalloc.overlays.default
