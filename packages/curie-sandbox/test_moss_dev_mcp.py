@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 import moss_dev_mcp as mcp
 
@@ -24,6 +25,7 @@ class MossDevMcpTests(unittest.TestCase):
             names,
             {
                 "run_abi_oracle",
+                "run_distro_matrix",
                 "run_perf_bench",
                 "run_qemu_debug_probe",
                 "verify_zfs_image",
@@ -450,6 +452,55 @@ class MossDevMcpTests(unittest.TestCase):
             )
             assert drb_bad is not None
             self.assertTrue(drb_bad["result"]["isError"])
+
+    def test_run_distro_matrix_validation_and_dispatch(self):
+        tools = {t["name"]: t for t in mcp.tool_definitions()}
+        self.assertIn("run_distro_matrix", tools)
+        schema = tools["run_distro_matrix"]["inputSchema"]
+        self.assertFalse(schema.get("additionalProperties", True))
+        self.assertEqual(
+            schema["properties"]["distro"]["enum"],
+            ["all", "debian", "fedora", "bazzite", "cachyos"],
+        )
+
+        # Reject unknown arguments, bad distro, and unsafe kernel paths
+        bad_calls = [
+            {"extra": 1},
+            {"distro": "arch"},
+            {"kernel": "/tmp/../etc/passwd", "dry_run": True},
+            {"kernel": "/var/lib/sbctl/keys/db.key", "dry_run": True},
+        ]
+        for idx, args in enumerate(bad_calls):
+            resp = mcp.handle_jsonrpc_request(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 100 + idx,
+                    "method": "tools/call",
+                    "params": {"name": "run_distro_matrix", "arguments": args},
+                }
+            )
+            assert resp is not None
+            self.assertTrue(resp["result"]["isError"], f"expected error for {args}")
+
+        with mock.patch("moss_dev_mcp._run_tool_cmd", return_value={"returncode": 0, "command": [], "json": {"dry_run": True}}) as mrun:
+            ok_resp = mcp.handle_jsonrpc_request(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 110,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "run_distro_matrix",
+                        "arguments": {"distro": "bazzite", "kernel": "/tmp/moss-test.elf", "dry_run": True},
+                    },
+                }
+            )
+            assert ok_resp is not None
+            self.assertFalse(ok_resp["result"]["isError"])
+            called_cmd = mrun.call_args[0][0]
+            self.assertIn("--distro-matrix", called_cmd)
+            self.assertIn("bazzite", called_cmd)
+            self.assertIn("--diff", called_cmd)
+            self.assertIn("--dry-run", called_cmd)
 
 
 if __name__ == "__main__":

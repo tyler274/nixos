@@ -9,20 +9,29 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/filter.h>
 #include <linux/futex.h>
+#include <linux/seccomp.h>
 #include <pthread.h>
 #include <sched.h>
 #include <signal.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/epoll.h>
+#include <sys/eventfd.h>
 #include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/mount.h>
+#include <sys/prctl.h>
+#include <sys/signalfd.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/timerfd.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -90,6 +99,290 @@ static int mkdir_p_simple(const char *path) {
     return mkdir(tmp, 0755) == 0 || errno == EEXIST ? 0 : -1;
 }
 
+/* ==================== Common Multi-Distro Runtime Checks ================== */
+
+static __thread uint64_t g_distro_tls_slot = 0;
+
+struct distro_tls_ctx {
+    uint64_t expected_id;
+    pthread_key_t key;
+    pthread_mutex_t *mu;
+    uint64_t *shared_sum;
+    int ok;
+};
+
+static void *distro_tls_worker(void *arg) {
+    struct distro_tls_ctx *ctx = (struct distro_tls_ctx *)arg;
+    g_distro_tls_slot = ctx->expected_id * 0x10001ULL;
+    if (pthread_setspecific(ctx->key, (void *)(uintptr_t)ctx->expected_id) != 0) {
+        ctx->ok = 0;
+        return NULL;
+    }
+    struct timespec nap = {0, 2 * 1000 * 1000};
+    nanosleep(&nap, NULL);
+    uint64_t got_tls = g_distro_tls_slot;
+    uintptr_t got_spec = (uintptr_t)pthread_getspecific(ctx->key);
+    pthread_mutex_lock(ctx->mu);
+    *ctx->shared_sum += ctx->expected_id;
+    pthread_mutex_unlock(ctx->mu);
+    ctx->ok = (got_tls == ctx->expected_id * 0x10001ULL && got_spec == ctx->expected_id);
+    return NULL;
+}
+
+static struct check_rec check_event_loop_epoll_fd(void) {
+    int ep = epoll_create1(EPOLL_CLOEXEC);
+    int efd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    int tfd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
+    if (ep < 0 || efd < 0 || tfd < 0) {
+        int e = errno;
+        if (ep >= 0) close(ep);
+        if (efd >= 0) close(efd);
+        if (tfd >= 0) close(tfd);
+        return make_check("event_loop_epoll_fd", 0, e, "epoll/eventfd/timerfd create failed");
+    }
+
+    sigset_t mask, oldmask;
+    sigemptyset(&mask);
+    sigaddset(&mask, SIGUSR2);
+    if (sigprocmask(SIG_BLOCK, &mask, &oldmask) != 0) {
+        int e = errno;
+        close(ep);
+        close(efd);
+        close(tfd);
+        return make_check("event_loop_epoll_fd", 0, e, "sigprocmask SIG_BLOCK failed");
+    }
+    int sfd = signalfd(-1, &mask, SFD_NONBLOCK | SFD_CLOEXEC);
+    if (sfd < 0) {
+        int e = errno;
+        sigprocmask(SIG_SETMASK, &oldmask, NULL);
+        close(ep);
+        close(efd);
+        close(tfd);
+        return make_check("event_loop_epoll_fd", 0, e, "signalfd create failed");
+    }
+
+    struct epoll_event ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.events = EPOLLIN;
+    ev.data.fd = efd;
+    int reg_ok = (epoll_ctl(ep, EPOLL_CTL_ADD, efd, &ev) == 0);
+    ev.data.fd = tfd;
+    reg_ok = reg_ok && (epoll_ctl(ep, EPOLL_CTL_ADD, tfd, &ev) == 0);
+    ev.data.fd = sfd;
+    reg_ok = reg_ok && (epoll_ctl(ep, EPOLL_CTL_ADD, sfd, &ev) == 0);
+
+    uint64_t val = 1;
+    struct itimerspec its;
+    memset(&its, 0, sizeof(its));
+    its.it_value.tv_nsec = 5 * 1000 * 1000;
+    int trig_ok = reg_ok &&
+                  (write(efd, &val, sizeof(val)) == (ssize_t)sizeof(val)) &&
+                  (timerfd_settime(tfd, 0, &its, NULL) == 0) &&
+                  (kill(getpid(), SIGUSR2) == 0);
+
+    int seen = 0;
+    int err = trig_ok ? 0 : errno;
+    if (trig_ok) {
+        struct epoll_event events[4];
+        for (int iter = 0; iter < 16 && seen != 7; iter++) {
+            int nready = epoll_wait(ep, events, 4, 250);
+            if (nready < 0) {
+                if (errno == EINTR) continue;
+                err = errno;
+                break;
+            }
+            if (nready == 0) break;
+            for (int i = 0; i < nready; i++) {
+                if (events[i].data.fd == efd) {
+                    uint64_t cnt = 0;
+                    if (read(efd, &cnt, sizeof(cnt)) == (ssize_t)sizeof(cnt) && cnt == 1) {
+                        seen |= 1;
+                    }
+                } else if (events[i].data.fd == tfd) {
+                    uint64_t exp = 0;
+                    if (read(tfd, &exp, sizeof(exp)) == (ssize_t)sizeof(exp) && exp >= 1) {
+                        seen |= 2;
+                    }
+                } else if (events[i].data.fd == sfd) {
+                    struct signalfd_siginfo si;
+                    if (read(sfd, &si, sizeof(si)) == (ssize_t)sizeof(si) && si.ssi_signo == SIGUSR2) {
+                        seen |= 4;
+                    }
+                }
+            }
+        }
+    }
+
+    close(sfd);
+    close(tfd);
+    close(efd);
+    close(ep);
+    sigprocmask(SIG_SETMASK, &oldmask, NULL);
+
+    int ok = (seen == 7);
+    return make_check(
+        "event_loop_epoll_fd",
+        ok,
+        ok ? 0 : (err ? err : ETIMEDOUT),
+        ok ? "epoll eventfd+timerfd+signalfd loop ok" : "epoll eventfd/timerfd/signalfd incomplete"
+    );
+}
+
+static struct check_rec check_pthreads_tls_mutex(void) {
+    pthread_key_t key;
+    if (pthread_key_create(&key, NULL) != 0) {
+        return make_check("pthreads_tls_mutex", 0, errno, "pthread_key_create failed");
+    }
+    pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+    uint64_t shared_sum = 0;
+    struct distro_tls_ctx c1 = {.expected_id = 11, .key = key, .mu = &mu, .shared_sum = &shared_sum, .ok = 0};
+    struct distro_tls_ctx c2 = {.expected_id = 29, .key = key, .mu = &mu, .shared_sum = &shared_sum, .ok = 0};
+    pthread_t t1, t2;
+    int r1 = pthread_create(&t1, NULL, distro_tls_worker, &c1);
+    int r2 = pthread_create(&t2, NULL, distro_tls_worker, &c2);
+    if (r1 == 0) pthread_join(t1, NULL);
+    if (r2 == 0) pthread_join(t2, NULL);
+    pthread_key_delete(key);
+    pthread_mutex_destroy(&mu);
+
+    int ok = (r1 == 0 && r2 == 0 && c1.ok && c2.ok && shared_sum == 40 && g_distro_tls_slot == 0);
+    return make_check(
+        "pthreads_tls_mutex",
+        ok,
+        ok ? 0 : EINVAL,
+        ok ? "pthreads + __thread TLS + pthread_key + mutex ok" : "pthreads/TLS check failed"
+    );
+}
+
+static struct check_rec check_memfd_scm_rights_ipc(void) {
+    int sv[2] = {-1, -1};
+    if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sv) != 0) {
+        return make_check("memfd_scm_rights_ipc", 0, errno, "socketpair(AF_UNIX) failed");
+    }
+    int mfd = (int)syscall(SYS_memfd_create, "curie-distro-ipc", MFD_CLOEXEC);
+    if (mfd < 0) {
+        int e = errno;
+        close(sv[0]);
+        close(sv[1]);
+        return make_check("memfd_scm_rights_ipc", 0, e, "memfd_create failed");
+    }
+    const char *payload = "DISTRO_IPC_OK";
+    if (write(mfd, payload, 13) != 13) {
+        int e = errno;
+        close(mfd);
+        close(sv[0]);
+        close(sv[1]);
+        return make_check("memfd_scm_rights_ipc", 0, e, "memfd write failed");
+    }
+
+    char sbuf[1] = {'X'};
+    struct iovec siov = {.iov_base = sbuf, .iov_len = 1};
+    char scmsg[CMSG_SPACE(sizeof(int))];
+    memset(scmsg, 0, sizeof(scmsg));
+    struct msghdr smsg;
+    memset(&smsg, 0, sizeof(smsg));
+    smsg.msg_iov = &siov;
+    smsg.msg_iovlen = 1;
+    smsg.msg_control = scmsg;
+    smsg.msg_controllen = sizeof(scmsg);
+    struct cmsghdr *cm = CMSG_FIRSTHDR(&smsg);
+    cm->cmsg_level = SOL_SOCKET;
+    cm->cmsg_type = SCM_RIGHTS;
+    cm->cmsg_len = CMSG_LEN(sizeof(int));
+    memcpy(CMSG_DATA(cm), &mfd, sizeof(int));
+
+    int ok = 0;
+    int err = 0;
+    if (sendmsg(sv[0], &smsg, 0) == 1) {
+        char rbuf[1] = {0};
+        struct iovec riov = {.iov_base = rbuf, .iov_len = 1};
+        char rcmsg[CMSG_SPACE(sizeof(int))];
+        memset(rcmsg, 0, sizeof(rcmsg));
+        struct msghdr rmsg;
+        memset(&rmsg, 0, sizeof(rmsg));
+        rmsg.msg_iov = &riov;
+        rmsg.msg_iovlen = 1;
+        rmsg.msg_control = rcmsg;
+        rmsg.msg_controllen = sizeof(rcmsg);
+        if (recvmsg(sv[1], &rmsg, 0) == 1) {
+            int rfd = -1;
+            struct cmsghdr *rcm = CMSG_FIRSTHDR(&rmsg);
+            if (rcm && rcm->cmsg_level == SOL_SOCKET && rcm->cmsg_type == SCM_RIGHTS &&
+                rcm->cmsg_len >= CMSG_LEN(sizeof(int))) {
+                memcpy(&rfd, CMSG_DATA(rcm), sizeof(int));
+            }
+            if (rfd >= 0) {
+                char verify[16] = {0};
+                if (pread(rfd, verify, 13, 0) == 13 && memcmp(verify, payload, 13) == 0) {
+                    ok = 1;
+                } else {
+                    err = errno;
+                }
+                close(rfd);
+            } else {
+                err = EBADF;
+            }
+        } else {
+            err = errno;
+        }
+    } else {
+        err = errno;
+    }
+
+    close(mfd);
+    close(sv[0]);
+    close(sv[1]);
+    return make_check(
+        "memfd_scm_rights_ipc",
+        ok,
+        err,
+        ok ? "memfd_create + SCM_RIGHTS IPC ok" : "memfd SCM_RIGHTS IPC failed"
+    );
+}
+
+static struct check_rec check_seccomp_nnp_spawn(void) {
+    pid_t pid = fork();
+    if (pid < 0) {
+        return make_check("seccomp_nnp_spawn", 0, errno, "fork failed");
+    }
+    if (pid == 0) {
+        if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) _exit(10);
+        struct sock_filter filter[] = {
+            BPF_STMT(BPF_LD | BPF_W | BPF_ABS, (uint32_t)offsetof(struct seccomp_data, nr)),
+            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_getuid, 0, 1),
+            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (EPERM & 0x0000ffffU)),
+            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+        };
+        struct sock_fprog prog = {
+            .len = (unsigned short)(sizeof(filter) / sizeof(filter[0])),
+            .filter = filter,
+        };
+        if (prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog) != 0) _exit(11);
+        errno = 0;
+        long rc = syscall(SYS_getuid);
+        if (rc != -1 || errno != EPERM) _exit(12);
+        _exit(0);
+    }
+    int st = 0;
+    if (waitpid(pid, &st, 0) != pid) {
+        return make_check("seccomp_nnp_spawn", 0, errno, "waitpid failed");
+    }
+    int ok = WIFEXITED(st) && WEXITSTATUS(st) == 0;
+    return make_check(
+        "seccomp_nnp_spawn",
+        ok,
+        ok ? 0 : (WIFEXITED(st) ? WEXITSTATUS(st) : EFAULT),
+        ok ? "PR_SET_NO_NEW_PRIVS + seccomp filter spawn ok" : "PR_SET_NO_NEW_PRIVS + seccomp filter failed"
+    );
+}
+
+static void append_common_runtime_checks(struct check_rec *out, size_t *n, size_t max_out) {
+    if (*n < max_out) out[(*n)++] = check_event_loop_epoll_fd();
+    if (*n < max_out) out[(*n)++] = check_pthreads_tls_mutex();
+    if (*n < max_out) out[(*n)++] = check_memfd_scm_rights_ipc();
+    if (*n < max_out) out[(*n)++] = check_seccomp_nnp_spawn();
+}
+
 /* ============================ 1. Debian/Ubuntu ============================ */
 
 static int run_debian_profile(struct check_rec *out, size_t max_out, size_t *n_out) {
@@ -141,6 +434,7 @@ static int run_debian_profile(struct check_rec *out, size_t max_out, size_t *n_o
         aa_present ? "apparmor profiles present" : "apparmor absent graceful fallback"
     );
 
+    append_common_runtime_checks(out, &n, max_out);
     *n_out = n <= max_out ? n : max_out;
     return 0;
 }
@@ -220,6 +514,7 @@ static int run_fedora_profile(struct check_rec *out, size_t max_out, size_t *n_o
         sel_present ? "selinuxfs present" : "selinuxfs absent permissive fallback"
     );
 
+    append_common_runtime_checks(out, &n, max_out);
     *n_out = n <= max_out ? n : max_out;
     return 0;
 }
@@ -351,6 +646,7 @@ static int run_bazzite_profile(struct check_rec *out, size_t max_out, size_t *n_
     }
     out[n++] = make_check("futex_waitv_gaming", fv_ok, fv_err, fv_ok ? "futex_waitv wake index 1 ok" : "futex_waitv failed");
 
+    append_common_runtime_checks(out, &n, max_out);
     *n_out = n <= max_out ? n : max_out;
     return 0;
 }
@@ -431,6 +727,7 @@ static int run_cachyos_profile(struct check_rec *out, size_t max_out, size_t *n_
 #endif
     out[n++] = make_check("avx512f_xsave_ctxswitch", avx_ok, 0, avx_msg);
 
+    append_common_runtime_checks(out, &n, max_out);
     *n_out = n <= max_out ? n : max_out;
     return 0;
 }
@@ -441,17 +738,17 @@ int main(int argc, char **argv) {
         return 2;
     }
     const char *profile = argv[1];
-    struct check_rec checks[8];
+    struct check_rec checks[16];
     size_t n_checks = 0;
 
     if (strcmp(profile, "debian") == 0) {
-        run_debian_profile(checks, 8, &n_checks);
+        run_debian_profile(checks, 16, &n_checks);
     } else if (strcmp(profile, "fedora") == 0) {
-        run_fedora_profile(checks, 8, &n_checks);
+        run_fedora_profile(checks, 16, &n_checks);
     } else if (strcmp(profile, "bazzite") == 0) {
-        run_bazzite_profile(checks, 8, &n_checks);
+        run_bazzite_profile(checks, 16, &n_checks);
     } else if (strcmp(profile, "cachyos") == 0) {
-        run_cachyos_profile(checks, 8, &n_checks);
+        run_cachyos_profile(checks, 16, &n_checks);
     } else {
         fprintf(stderr, "unknown profile: %s\n", profile);
         return 2;
