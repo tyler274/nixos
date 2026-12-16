@@ -63,6 +63,19 @@ class CurieDistroOracleTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 cdo.safe_extract_tarball(bad_tar, out_bad)
 
+            # Reject hardlinks pointing outside destination (relative traversal & absolute path).
+            for label, link_target in (("rel_hl.tar", "../secret.txt"), ("abs_hl.tar", "/etc/passwd")):
+                hl_tar = root / label
+                with tarfile.open(hl_tar, "w") as tf:
+                    ti = tarfile.TarInfo("leak.txt")
+                    ti.type = tarfile.LNKTYPE
+                    ti.linkname = link_target
+                    tf.addfile(ti)
+                out_hl = root / f"out_{label}"
+                out_hl.mkdir()
+                with self.assertRaises(ValueError):
+                    cdo.safe_extract_tarball(hl_tar, out_hl)
+
     def test_cli_dry_run_sample_linux_and_moss_kernel(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

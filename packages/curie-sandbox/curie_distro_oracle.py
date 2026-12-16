@@ -177,6 +177,15 @@ def safe_extract_tarball(tar_path: Path, dst_dir: Path) -> None:
             target = (dst_resolved / rel).resolve()
             if target != dst_resolved and dst_resolved not in target.parents:
                 raise ValueError(f"Path escapes destination in {tar_path}: {member.name!r}")
+            if member.islnk():
+                link_rel = member.linkname
+                while link_rel.startswith("./"):
+                    link_rel = link_rel[2:]
+                if link_rel.startswith("/") or ".." in Path(link_rel).parts:
+                    raise ValueError(f"Unsafe hardlink target in tarball {tar_path}: {member.linkname!r}")
+                link_target = (dst_resolved / link_rel).resolve()
+                if link_target != dst_resolved and dst_resolved not in link_target.parents:
+                    raise ValueError(f"Hardlink escapes destination in {tar_path}: {member.linkname!r}")
             safe_members.append(member)
         tf.extractall(path=dst_dir, members=safe_members, numeric_owner=False, filter="tar")
 
