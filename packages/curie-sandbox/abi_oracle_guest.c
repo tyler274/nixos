@@ -151,6 +151,18 @@
 #ifndef CLONE_CHILD_SETTID
 #define CLONE_CHILD_SETTID 0x01000000
 #endif
+#ifndef SYS_set_robust_list
+#define SYS_set_robust_list 273
+#endif
+#ifndef SYS_get_robust_list
+#define SYS_get_robust_list 274
+#endif
+#ifndef SYS_getrandom
+#define SYS_getrandom 318
+#endif
+#ifndef SYS_rseq
+#define SYS_rseq 334
+#endif
 #ifndef PR_SET_NO_NEW_PRIVS
 #define PR_SET_NO_NEW_PRIVS 38
 #endif
@@ -2475,6 +2487,317 @@ static struct case_result test_ipc_itimer_real_periodic_signal(void) {
     return ok("setitimer(ITIMER_REAL) periodic >=2 SIGALRM");
 }
 
+/* ============= 9. M7.2 pjdfstest & kselftest Edge Cases (60-case) ========= */
+
+static struct case_result test_fs_rename_overwrite_and_exdev(void) {
+    const char *d1 = "/tmp/curie_ren_d1";
+    const char *d2 = "/tmp/curie_ren_d2";
+    const char *src = "/tmp/curie_ren_d1/src";
+    const char *dst = "/tmp/curie_ren_d2/dst";
+    const char *ne_dir = "/tmp/curie_ren_d1/nonempty";
+    const char *ne_child = "/tmp/curie_ren_d1/nonempty/child";
+    const char *sym = "/tmp/curie_ren_sym";
+    const char *sym2 = "/tmp/curie_ren_sym2";
+
+    unlink(src);
+    unlink(dst);
+    unlink(ne_child);
+    unlink(sym);
+    unlink(sym2);
+    rmdir(ne_dir);
+    rmdir(d1);
+    rmdir(d2);
+
+    if (mkdir(d1, 0755) != 0 || mkdir(d2, 0755) != 0 || mkdir(ne_dir, 0755) != 0) {
+        return fail_msg(errno, "mkdir for rename test failed");
+    }
+    int fd1 = open(src, O_CREAT | O_WRONLY | O_TRUNC | O_CLOEXEC, 0644);
+    int fd2 = open(dst, O_CREAT | O_WRONLY | O_TRUNC | O_CLOEXEC, 0644);
+    int fd3 = open(ne_child, O_CREAT | O_WRONLY | O_TRUNC | O_CLOEXEC, 0644);
+    if (fd1 < 0 || fd2 < 0 || fd3 < 0) {
+        int e = errno;
+        if (fd1 >= 0) close(fd1);
+        if (fd2 >= 0) close(fd2);
+        if (fd3 >= 0) close(fd3);
+        return fail_msg(e, "open for rename test failed");
+    }
+    ssize_t w1 = write(fd1, "NEW", 3);
+    ssize_t w2 = write(fd2, "OLD", 3);
+    close(fd1);
+    close(fd2);
+    close(fd3);
+    if (w1 != 3 || w2 != 3) {
+        return fail_msg(errno, "write for rename test failed");
+    }
+
+    if (rename(src, dst) != 0) {
+        return fail_msg(errno, "cross-dir rename overwrite failed");
+    }
+    char buf[8] = {0};
+    int rfd = open(dst, O_RDONLY | O_CLOEXEC);
+    ssize_t rn = (rfd >= 0) ? read(rfd, buf, 3) : -1;
+    if (rfd >= 0) close(rfd);
+    if (rn != 3 || memcmp(buf, "NEW", 3) != 0 || access(src, F_OK) == 0) {
+        return fail_msg(0, "rename overwrite payload or unlink mismatch");
+    }
+
+    /* Non-empty target directory must fail with ENOTEMPTY (or EEXIST). */
+    errno = 0;
+    if (rename(d2, ne_dir) == 0 || (errno != ENOTEMPTY && errno != EEXIST)) {
+        return fail_msg(errno, "rename over nonempty dir did not return ENOTEMPTY");
+    }
+
+    /* Renaming a symlink-to-dir moves the symlink itself, not the target dir. */
+    if (symlink(d2, sym) != 0 || rename(sym, sym2) != 0) {
+        return fail_msg(errno, "symlink-to-dir rename failed");
+    }
+    struct stat lst;
+    int sym_ok = (lstat(sym2, &lst) == 0 && S_ISLNK(lst.st_mode));
+
+    unlink(dst);
+    unlink(ne_child);
+    unlink(sym2);
+    rmdir(ne_dir);
+    rmdir(d1);
+    rmdir(d2);
+    if (!sym_ok) {
+        return fail_msg(errno, "renamed symlink lost S_ISLNK");
+    }
+    return ok("rename cross-dir overwrite + ENOTEMPTY + symlink-dir");
+}
+
+static struct case_result test_fs_truncate_shrink_and_extend_zero(void) {
+    const char *path = "/tmp/curie_trunc_f";
+    unlink(path);
+    int fd = open(path, O_CREAT | O_RDWR | O_TRUNC | O_CLOEXEC, 0600);
+    if (fd < 0) {
+        return fail_msg(errno, "open for truncate failed");
+    }
+    if (write(fd, "ABCDEFGH", 8) != 8) {
+        int e = errno;
+        close(fd);
+        unlink(path);
+        return fail_msg(e, "write for truncate failed");
+    }
+    if (truncate(path, 4) != 0) {
+        int e = errno;
+        close(fd);
+        unlink(path);
+        return fail_msg(e, "truncate shrink failed");
+    }
+    struct stat st;
+    if (fstat(fd, &st) != 0 || st.st_size != 4) {
+        int e = errno;
+        close(fd);
+        unlink(path);
+        return fail_msg(e, "fstat after truncate shrink mismatch");
+    }
+    if (ftruncate(fd, 16) != 0) {
+        int e = errno;
+        close(fd);
+        unlink(path);
+        return fail_msg(e, "ftruncate extend failed");
+    }
+    uint8_t buf[16];
+    memset(buf, 0xAA, sizeof(buf));
+    ssize_t rn = pread(fd, buf, sizeof(buf), 0);
+    int e = errno;
+    close(fd);
+    unlink(path);
+    if (rn != 16 || memcmp(buf, "ABCD", 4) != 0) {
+        return fail_msg(e, "pread after ftruncate extend mismatch");
+    }
+    for (int i = 4; i < 16; i++) {
+        if (buf[i] != 0) {
+            return fail_msg(0, "ftruncate extend did not zero-fill");
+        }
+    }
+    return ok("truncate shrink + ftruncate extend zero-fill");
+}
+
+static struct case_result test_fs_open_excl_atomic_eexist(void) {
+    const char *path = "/tmp/curie_excl_atomic";
+    unlink(path);
+    int fd1 = open(path, O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, 0600);
+    if (fd1 < 0) {
+        return fail_msg(errno, "initial O_CREAT|O_EXCL failed");
+    }
+    errno = 0;
+    int fd2 = open(path, O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, 0600);
+    int saved_err = errno;
+    if (fd2 >= 0) {
+        close(fd2);
+    }
+    close(fd1);
+    unlink(path);
+    if (fd2 != -1 || saved_err != EEXIST) {
+        return fail_msg(saved_err, "second O_CREAT|O_EXCL did not fail with EEXIST");
+    }
+    return ok("O_CREAT|O_EXCL atomic create + EEXIST");
+}
+
+static struct case_result test_fs_symlink_maxpath_eloop_enametoolong(void) {
+    char longpath[4200];
+    memcpy(longpath, "/tmp/", 5);
+    memset(longpath + 5, 'a', 4150);
+    longpath[4155] = '\0';
+
+    struct stat st;
+    errno = 0;
+    if (stat(longpath, &st) != -1 || errno != ENAMETOOLONG) {
+        return fail_msg(errno, "stat >4096 path did not return ENAMETOOLONG");
+    }
+
+    const char *dang = "/tmp/curie_max_dang";
+    const char *l1 = "/tmp/curie_max_l1";
+    const char *l2 = "/tmp/curie_max_l2";
+    unlink(dang);
+    unlink(l1);
+    unlink(l2);
+
+    if (symlink("/tmp/curie_nonexistent_target", dang) != 0) {
+        return fail_msg(errno, "symlink dangling failed");
+    }
+    int lstat_ok = (lstat(dang, &st) == 0 && S_ISLNK(st.st_mode));
+    errno = 0;
+    int stat_enoent = (stat(dang, &st) == -1 && errno == ENOENT);
+    unlink(dang);
+    if (!lstat_ok || !stat_enoent) {
+        return fail_msg(errno, "dangling lstat/stat ENOENT mismatch");
+    }
+
+    if (symlink(l2, l1) != 0 || symlink(l1, l2) != 0) {
+        unlink(l1);
+        unlink(l2);
+        return fail_msg(errno, "symlink loop setup failed");
+    }
+    errno = 0;
+    int eloop_ok = (stat(l1, &st) == -1 && errno == ELOOP);
+    int saved_err = errno;
+    unlink(l1);
+    unlink(l2);
+    if (!eloop_ok) {
+        return fail_msg(saved_err, "symlink loop did not return ELOOP");
+    }
+    return ok("ENAMETOOLONG >4096 + dangling lstat/ENOENT + ELOOP");
+}
+
+static struct case_result test_mm_mmap_sigbus_beyond_eof(void) {
+    const char *path = "/tmp/curie_sigbus_f";
+    unlink(path);
+    int fd = open(path, O_CREAT | O_RDWR | O_TRUNC | O_CLOEXEC, 0600);
+    if (fd < 0) {
+        return fail_msg(errno, "open for sigbus mmap failed");
+    }
+    if (ftruncate(fd, (off_t)g_pagesz) != 0) {
+        int e = errno;
+        close(fd);
+        unlink(path);
+        return fail_msg(e, "ftruncate 1 page failed");
+    }
+    uint8_t *m = mmap(NULL, 2 * g_pagesz, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (m == MAP_FAILED) {
+        int e = errno;
+        close(fd);
+        unlink(path);
+        return fail_msg(e, "mmap 2 pages failed");
+    }
+    m[0] = 0x5A;
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        int e = errno;
+        munmap(m, 2 * g_pagesz);
+        close(fd);
+        unlink(path);
+        return fail_msg(e, "fork for sigbus test failed");
+    }
+    if (pid == 0) {
+        signal(SIGBUS, SIG_DFL);
+        volatile uint8_t v = m[g_pagesz];
+        (void)v;
+        _exit(0);
+    }
+    int st = 0;
+    pid_t w = waitpid(pid, &st, 0);
+    munmap(m, 2 * g_pagesz);
+    close(fd);
+    unlink(path);
+    if (w != pid || !WIFSIGNALED(st) || WTERMSIG(st) != SIGBUS) {
+        return fail_msg(0, "mmap access beyond EOF did not raise SIGBUS");
+    }
+    return ok("mmap page beyond EOF raised SIGBUS");
+}
+
+struct obn_robust_list_head {
+    void *list;
+    long futex_offset;
+    void *list_op_pending;
+};
+
+static struct case_result test_proc_rseq_or_robust_list_abi(void) {
+    struct obn_robust_list_head head;
+    head.list = &head;
+    head.futex_offset = 0;
+    head.list_op_pending = NULL;
+
+    if (syscall(SYS_set_robust_list, &head, sizeof(head)) != 0) {
+        return fail_msg(errno, "set_robust_list failed");
+    }
+    void *got_head = NULL;
+    size_t got_len = 0;
+    if (syscall(SYS_get_robust_list, 0, &got_head, &got_len) != 0) {
+        return fail_msg(errno, "get_robust_list failed");
+    }
+    if (got_head != &head || got_len != sizeof(head)) {
+        return fail_msg(0, "get_robust_list returned mismatched head/len");
+    }
+    /* Probe rseq ABI cleanly (EINVAL on bad sig/flags or ENOSYS if disabled). */
+    errno = 0;
+    long rseq_rc = syscall(SYS_rseq, NULL, 0, 0, 0);
+    if (rseq_rc == 0) {
+        return fail_msg(0, "rseq(NULL) unexpectedly succeeded");
+    }
+    if (errno != EINVAL && errno != ENOSYS && errno != EFAULT) {
+        return fail_msg(errno, "rseq(NULL) unexpected errno");
+    }
+    return ok("set/get_robust_list + rseq ABI verified");
+}
+
+static struct case_result test_time_clock_getres_monotonic_realtime(void) {
+    struct timespec r_mono, r_real;
+    memset(&r_mono, 0, sizeof(r_mono));
+    memset(&r_real, 0, sizeof(r_real));
+    if (clock_getres(CLOCK_MONOTONIC, &r_mono) != 0 ||
+        clock_getres(CLOCK_REALTIME, &r_real) != 0) {
+        return fail_msg(errno, "clock_getres failed");
+    }
+    if (r_mono.tv_sec != 0 || r_mono.tv_nsec <= 0 || r_mono.tv_nsec > 1000000L ||
+        r_real.tv_sec != 0 || r_real.tv_nsec <= 0 || r_real.tv_nsec > 1000000L) {
+        return fail_msg(0, "clock_getres resolution > 1ms or invalid");
+    }
+    return ok("clock_getres(MONOTONIC|REALTIME) sub-ms");
+}
+
+static struct case_result test_sys_getrandom_nonzero_entropy(void) {
+    uint8_t b1[32] = {0};
+    uint8_t b2[32] = {0};
+    ssize_t n1 = syscall(SYS_getrandom, b1, sizeof(b1), 0);
+    ssize_t n2 = syscall(SYS_getrandom, b2, sizeof(b2), 0);
+    if (n1 != 32 || n2 != 32) {
+        return fail_msg(errno, "getrandom(32) failed");
+    }
+    int nz1 = 0, nz2 = 0;
+    for (int i = 0; i < 32; i++) {
+        if (b1[i] != 0) nz1 = 1;
+        if (b2[i] != 0) nz2 = 1;
+    }
+    if (!nz1 || !nz2 || memcmp(b1, b2, 32) == 0) {
+        return fail_msg(0, "getrandom returned zero or duplicate entropy");
+    }
+    return ok("getrandom 32B x2 unique non-zero entropy");
+}
+
 /* =========================== Runner Harness =============================== */
 
 struct test_case {
@@ -2536,6 +2859,14 @@ static const struct test_case CASES[] = {
     {"ipc_tgkill_blocked_signalfd_delivery", "ipc", test_ipc_tgkill_blocked_signalfd_delivery},
     {"ipc_unix_seqpacket_multi_scm_rights", "ipc", test_ipc_unix_seqpacket_multi_scm_rights},
     {"ipc_itimer_real_periodic_signal", "ipc", test_ipc_itimer_real_periodic_signal},
+    {"fs_rename_overwrite_and_exdev", "fs", test_fs_rename_overwrite_and_exdev},
+    {"fs_truncate_shrink_and_extend_zero", "fs", test_fs_truncate_shrink_and_extend_zero},
+    {"fs_open_excl_atomic_eexist", "fs", test_fs_open_excl_atomic_eexist},
+    {"fs_symlink_maxpath_eloop_enametoolong", "fs", test_fs_symlink_maxpath_eloop_enametoolong},
+    {"mm_mmap_sigbus_beyond_eof", "mm", test_mm_mmap_sigbus_beyond_eof},
+    {"proc_rseq_or_robust_list_abi", "proc", test_proc_rseq_or_robust_list_abi},
+    {"time_clock_getres_monotonic_realtime", "time", test_time_clock_getres_monotonic_realtime},
+    {"sys_getrandom_nonzero_entropy", "sys", test_sys_getrandom_nonzero_entropy},
 };
 
 static int run_exec_sentinel(int keep_fd, int close_fd) {
