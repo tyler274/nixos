@@ -177,7 +177,11 @@ class MossDevMcpTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as td:
             trace_p = Path(td) / "headered.mosstrace"
-            trace_p.write_bytes(b"MOSSTRC1" + (b"\x02" * 80))
+            rec1 = bytearray(40)
+            rec1[18] = 1  # SchedSwitch
+            rec2 = bytearray(40)
+            rec2[18] = 6  # ZioStage
+            trace_p.write_bytes(b"MOSSTRC1" + bytes(rec1) + bytes(rec2) + b"\x00\x01")
             resp = mcp.handle_jsonrpc_request(
                 {
                     "jsonrpc": "2.0",
@@ -191,7 +195,9 @@ class MossDevMcpTests(unittest.TestCase):
             payload = json.loads(resp["result"]["content"][0]["text"])
             self.assertTrue(payload["has_magic"])
             self.assertEqual(payload["record_count"], 2)
-            self.assertEqual(payload["trailing_bytes"], 0)
+            self.assertEqual(payload["trailing_bytes"], 2)
+            self.assertEqual(payload["truncated_records"], 1)
+            self.assertEqual(payload["event_kinds"], {"SchedSwitch": 1, "ZioStage": 1})
 
     def test_pr45_sync_flags_and_inspect_perf_report(self):
         # Mutually exclusive desktop_runtime & capability_sandbox

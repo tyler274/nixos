@@ -582,6 +582,118 @@ static struct case_result test_futex_unaligned_uaddr_einval(void) {
     return ok("unaligned futex rejected with EINVAL");
 }
 
+#ifndef SYS_perf_event_open
+#define SYS_perf_event_open 298
+#endif
+
+static struct case_result test_userns_root_uid_map_and_cross_pid_denied(void) {
+    pid_t peer = fork();
+    if (peer < 0) {
+        return fail_msg(errno, "fork peer failed");
+    }
+    if (peer == 0) {
+        sleep(2);
+        _exit(0);
+    }
+    if (setgid(65534) != 0 || setuid(65534) != 0) {
+        kill(peer, SIGKILL);
+        waitpid(peer, NULL, 0);
+        return fail_msg(errno, "drop to uid 65534 failed");
+    }
+    int fd1 = open("/proc/self/uid_map", O_WRONLY | O_CLOEXEC);
+    if (fd1 >= 0) {
+        errno = 0;
+        ssize_t w1 = write(fd1, "0 65534 1\n", 10);
+        int e1 = errno;
+        close(fd1);
+        if (w1 >= 0 || (e1 != EPERM && e1 != EACCES && e1 != EINVAL)) {
+            kill(peer, SIGKILL);
+            waitpid(peer, NULL, 0);
+            return fail_msg(e1, "unprivileged /proc/self/uid_map write without CLONE_NEWUSER succeeded");
+        }
+    } else if (errno != EPERM && errno != EACCES && errno != ENOENT && errno != EINVAL) {
+        int e1 = errno;
+        kill(peer, SIGKILL);
+        waitpid(peer, NULL, 0);
+        return fail_msg(e1, "open /proc/self/uid_map unexpected error");
+    }
+
+    char path[64];
+    snprintf(path, sizeof(path), "/proc/%d/uid_map", (int)peer);
+    int fd2 = open(path, O_WRONLY | O_CLOEXEC);
+    if (fd2 >= 0) {
+        errno = 0;
+        ssize_t w2 = write(fd2, "0 65534 1\n", 10);
+        int e2 = errno;
+        close(fd2);
+        if (w2 >= 0 || (e2 != EPERM && e2 != EACCES && e2 != EINVAL)) {
+            kill(peer, SIGKILL);
+            waitpid(peer, NULL, 0);
+            return fail_msg(e2, "cross-PID /proc/<pid>/uid_map write succeeded");
+        }
+    } else if (errno != EPERM && errno != EACCES && errno != ENOENT && errno != EINVAL) {
+        int e2 = errno;
+        kill(peer, SIGKILL);
+        waitpid(peer, NULL, 0);
+        return fail_msg(e2, "open /proc/<pid>/uid_map unexpected error");
+    }
+    kill(peer, SIGKILL);
+    waitpid(peer, NULL, 0);
+    return ok("unprivileged root and cross-PID uid_map writes denied");
+}
+
+static struct case_result test_perf_event_syswide_and_cross_pid_denied(void) {
+    pid_t peer = fork();
+    if (peer < 0) {
+        return fail_msg(errno, "fork peer failed");
+    }
+    if (peer == 0) {
+        sleep(2);
+        _exit(0);
+    }
+    if (setgid(65534) != 0 || setuid(65534) != 0) {
+        kill(peer, SIGKILL);
+        waitpid(peer, NULL, 0);
+        return fail_msg(errno, "drop to uid 65534 failed");
+    }
+
+    uint8_t attr[136];
+    memset(attr, 0, sizeof(attr));
+    uint32_t type = 1; /* PERF_TYPE_SOFTWARE */
+    uint32_t size = (uint32_t)sizeof(attr);
+    memcpy(attr + 0, &type, 4);
+    memcpy(attr + 4, &size, 4);
+
+    errno = 0;
+    long fd_sys = syscall(SYS_perf_event_open, attr, -1, 0, -1, 0);
+    int e_sys = errno;
+    if (fd_sys >= 0) {
+        close((int)fd_sys);
+        kill(peer, SIGKILL);
+        waitpid(peer, NULL, 0);
+        return fail_msg(0, "unprivileged syswide perf_event_open(pid=-1) succeeded");
+    }
+    if (e_sys != EACCES && e_sys != EPERM && e_sys != ENOSYS) {
+        kill(peer, SIGKILL);
+        waitpid(peer, NULL, 0);
+        return fail_msg(e_sys, "syswide perf_event_open unexpected errno");
+    }
+
+    errno = 0;
+    long fd_peer = syscall(SYS_perf_event_open, attr, (int)peer, -1, -1, 0);
+    int e_peer = errno;
+    kill(peer, SIGKILL);
+    waitpid(peer, NULL, 0);
+    if (fd_peer >= 0) {
+        close((int)fd_peer);
+        return fail_msg(0, "unprivileged cross-PID perf_event_open succeeded");
+    }
+    if (e_peer != EACCES && e_peer != EPERM && e_peer != ENOSYS && e_peer != ESRCH) {
+        return fail_msg(e_peer, "cross-PID perf_event_open unexpected errno");
+    }
+    return ok("unprivileged syswide and cross-PID perf_event_open denied");
+}
+
 struct test_case {
     const char *name;
     const char *category;
@@ -601,6 +713,8 @@ static const struct test_case CASES[] = {
     {"memfd_seal_write_shrink_enforced", "mm", test_memfd_seal_write_shrink_enforced},
     {"shm_tmpfs_zero_fill_no_stale_data", "mm", test_shm_tmpfs_zero_fill_no_stale_data},
     {"futex_unaligned_uaddr_einval", "futex", test_futex_unaligned_uaddr_einval},
+    {"userns_root_uid_map_and_cross_pid_denied", "priv", test_userns_root_uid_map_and_cross_pid_denied},
+    {"perf_event_syswide_and_cross_pid_denied", "priv", test_perf_event_syswide_and_cross_pid_denied},
 };
 
 /* =========== M7.8b Multi-Threaded Syscall / IOCTL Race Torture ========== */

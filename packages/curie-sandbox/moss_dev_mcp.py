@@ -422,15 +422,34 @@ def dispatch_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         digest = hashlib.sha256(data).hexdigest()
         rec_size = 40
         has_magic = data.startswith(MOSSTRACE_MAGIC)
-        payload_bytes = sz - len(MOSSTRACE_MAGIC) if has_magic else sz
+        offset = len(MOSSTRACE_MAGIC) if has_magic else 0
+        payload_bytes = sz - offset
+        rec_count = payload_bytes // rec_size
+        trailing = payload_bytes % rec_size
+        kind_names = {
+            1: "SchedSwitch",
+            2: "DeadlineAdmit",
+            3: "PiBoost",
+            4: "FaultRecover",
+            5: "IrqEnterExit",
+            6: "ZioStage",
+            7: "BranchCheckpoint",
+        }
+        event_kinds: dict[str, int] = {}
+        for i in range(rec_count):
+            kind_byte = data[offset + i * rec_size + 18]
+            kname = kind_names.get(kind_byte, "Unknown")
+            event_kinds[kname] = event_kinds.get(kname, 0) + 1
         return {
             "trace_path": str(tp),
             "size_bytes": sz,
             "sha256": digest,
             "has_magic": has_magic,
             "record_size_bytes": rec_size,
-            "record_count": payload_bytes // rec_size,
-            "trailing_bytes": payload_bytes % rec_size,
+            "record_count": rec_count,
+            "trailing_bytes": trailing,
+            "truncated_records": 1 if trailing > 0 else 0,
+            "event_kinds": event_kinds,
         }
 
     if name == "inspect_perf_report":
