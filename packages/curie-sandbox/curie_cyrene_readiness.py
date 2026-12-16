@@ -6,6 +6,7 @@ Aggregates:
   2. `.#curie-abi-oracle --capability-sandbox` (4-case M8.1/M8.2 capability/KVM/Landlock)
   3. `.#curie-distro-oracle --distro-matrix all` (Debian, Fedora, Bazzite, CachyOS)
   4. `.#curie-rt-bench` (`pi`/`dl`, `--segv-recovery`, `--cpu-features`)
+  5. Optional `.#curie-redteam` conformance and race-torture suites
 into one structured JSON summary report for Linux oracle or `--kernel <moss.elf>`.
 """
 
@@ -18,6 +19,8 @@ from pathlib import Path
 import subprocess
 import sys
 from typing import Sequence
+
+from curie_redteam import compare_with_ratchet, linux_reference_error
 
 
 def build_suite_commands(args: argparse.Namespace) -> dict[str, list[str]]:
@@ -71,6 +74,41 @@ def build_suite_commands(args: argparse.Namespace) -> dict[str, list[str]]:
     return cmds
 
 
+def check_redteam_coverage(report: dict, *, is_moss: bool) -> str | None:
+    ratchet = Path(os.environ.get("CURIE_REDTEAM_RATCHET", Path(__file__).with_name("security-ratchet.json")))
+    baseline = json.loads(ratchet.read_text(encoding="utf-8"))
+    expected = set(baseline["cases"])
+    if len(expected) != 26:
+        return "Expected 26 cases in the security ratchet"
+    targets = ("linux", "moss") if is_moss else ("linux",)
+    for target in targets:
+        result = report.get(target)
+        if not isinstance(result, dict) or not isinstance(result.get("cases"), list):
+            return f"Missing {target} conformance cases"
+        if target == "linux":
+            error = linux_reference_error(result, expected)
+            if error:
+                return error
+            continue
+        cases = result["cases"]
+        names = {c["name"] for c in cases if isinstance(c, dict) and isinstance(c.get("name"), str)}
+        if not expected or names != expected or len(cases) != len(expected) or result.get("total") != len(expected):
+            return f"Expected {len(expected)} distinct {target} cases matching the security ratchet"
+        statuses = [c.get("status") for c in cases]
+        if any(status not in ("pass", "skip", "fail") for status in statuses):
+            return f"Invalid {target} conformance status"
+        if result.get("passed") != statuses.count("pass"):
+            return f"Inconsistent {target} conformance pass count"
+    if is_moss:
+        diff = report.get("diff")
+        comparison = compare_with_ratchet(report["moss"], baseline, report["linux"])
+        if not isinstance(diff, dict) or diff.get("summary") != comparison["summary"]:
+            return "Missing or inconsistent security ratchet comparison"
+        if diff.get("passed") is not True or not comparison["passed"]:
+            return "Security ratchet comparison failed"
+    return None
+
+
 def run_json_suite(name: str, cmd: Sequence[str], expect_json: bool = True) -> dict:
     proc = subprocess.run(list(cmd), capture_output=True, text=True)
     payload: dict | None = None
@@ -84,16 +122,23 @@ def run_json_suite(name: str, cmd: Sequence[str], expect_json: bool = True) -> d
                     payload = json.loads(proc.stdout[idx:])
                 except json.JSONDecodeError:
                     payload = None
-    if expect_json:
-        passed = (proc.returncode == 0) and (payload is not None) and bool(payload.get("passed", True))
-    else:
-        passed = proc.returncode == 0
+    if not isinstance(payload, dict):
+        payload = None
+    stderr = proc.stderr.splitlines()
+    passed = proc.returncode == 0
+    if name == "redteam" and payload is not None:
+        error = check_redteam_coverage(payload, is_moss="--diff" in cmd)
+        if error:
+            stderr.append(error)
+        passed = passed and error is None and payload.get("passed") is True
+    elif expect_json:
+        passed = passed and payload is not None and bool(payload.get("passed", True))
     return {
         "suite": name,
         "rc": proc.returncode,
         "passed": passed,
         "report": payload,
-        "stderr_tail": proc.stderr.splitlines()[-5:] if proc.stderr else [],
+        "stderr_tail": stderr[-5:],
     }
 
 
@@ -174,16 +219,27 @@ def summarize_results(results: dict[str, dict], is_moss: bool) -> dict:
     if "redteam" in results:
         rep = results["redteam"].get("report") or {}
         if is_moss:
-            summ = (rep.get("diff") or {}).get("summary") or {}
+            diff = rep.get("diff")
+            summ = diff.get("summary") if isinstance(diff, dict) else None
+            if not isinstance(summ, dict):
+                summ = {}
             score["redteam"] = {
                 "passed": summ.get("target_passed"),
                 "total": summ.get("target_total"),
                 "linux_passed": summ.get("linux_passed"),
                 "regressions": summ.get("regressions"),
+                "ratchet_required": summ.get("ratchet_required"),
+                "known_gaps": summ.get("known_gaps"),
             }
         else:
-            lin = rep.get("linux") or {}
-            score["redteam"] = {"passed": lin.get("passed"), "total": lin.get("total")}
+            lin = rep["linux"] if isinstance(rep.get("linux"), dict) else {}
+            cases = lin.get("cases")
+            score["redteam"] = {
+                "passed": lin.get("passed"),
+                "total": lin.get("total"),
+                "skipped": sum(c.get("status") == "skip" for c in cases if isinstance(c, dict))
+                if isinstance(cases, list) else None,
+            }
 
     if "race_torture" in results:
         rep = results["race_torture"].get("report") or {}
@@ -243,6 +299,11 @@ def render_markdown_summary(summary: dict) -> str:
                 detail = f"{sc['passed']}/{sc['total']}"
                 if sc.get("regressions") is not None:
                     detail += f" (regressions={sc['regressions']})"
+                if name == "redteam":
+                    if sc.get("known_gaps") is not None:
+                        detail += f", known gaps={sc['known_gaps']}, required={sc['ratchet_required']}"
+                    if sc.get("skipped") is not None:
+                        detail += f", skipped={sc['skipped']}"
             elif name == "perf_bench":
                 detail = f"passed={sc.get('passed')}, regressions={sc.get('regressions')}"
                 rep = res.get("report") or {}

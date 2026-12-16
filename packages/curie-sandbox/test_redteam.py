@@ -111,15 +111,24 @@ class RedteamTests(unittest.TestCase):
             self.assertFalse(res_fail["passed"])
             self.assertEqual(res_fail["summary"]["regressions"], 1)
 
+    def test_race_torture_keeps_its_own_skip_policy(self):
+        case = "race_mmap_mprotect_munmap_torture"
+        moss = {"passed": 1, "total": 1, "cases": [{"name": case, "status": "pass"}]}
+        linux = {"passed": 0, "total": 1, "cases": [{"name": case, "status": "skip"}]}
+        diff = crt.compare_with_ratchet(moss, {"cases": {case: "pass"}}, linux, race_torture=True)
+        self.assertTrue(diff["passed"])
+
     def test_repo_security_ratchet_valid(self):
         rat_path = Path(__file__).resolve().with_name("security-ratchet.json")
         data = json.loads(rat_path.read_text(encoding="utf-8"))
         self.assertEqual(data.get("schema_version"), 1)
-        self.assertEqual(data.get("passed"), 24)
+        self.assertEqual(data.get("passed"), 26)
         self.assertEqual(data.get("total"), 26)
         self.assertIn("cases", data)
         self.assertEqual(len(data["cases"]), 26)
-        self.assertEqual(sum(1 for v in data["cases"].values() if v == "pass"), 24)
+        self.assertEqual(set(data["cases"].values()), {"pass"})
+        self.assertEqual(data["linux_oracle"]["passed"], 25)
+        self.assertEqual(data["linux_oracle"]["total"], 26)
 
 
 if __name__ == "__main__":
