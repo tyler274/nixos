@@ -8,6 +8,7 @@
   curieQemuDebug,
   curieZfsOracle,
   curieRedteam,
+  curieCyreneReadiness,
 }:
 
 let
@@ -20,6 +21,7 @@ let
         curieQemuDebug
         curieZfsOracle
         curieRedteam
+        curieCyreneReadiness
         pkgs.python3
         pkgs.coreutils
       ]
@@ -30,6 +32,7 @@ let
     export CURIE_QEMU_DEBUG_BIN="''${CURIE_QEMU_DEBUG_BIN:-${curieQemuDebug}/bin/curie-qemu-debug}"
     export CURIE_ZFS_ORACLE_BIN="''${CURIE_ZFS_ORACLE_BIN:-${curieZfsOracle}/bin/curie-zfs-oracle}"
     export CURIE_REDTEAM_BIN="''${CURIE_REDTEAM_BIN:-${curieRedteam}/bin/curie-redteam}"
+    export CURIE_CYRENE_READINESS_BIN="''${CURIE_CYRENE_READINESS_BIN:-${curieCyreneReadiness}/bin/curie-cyrene-readiness}"
     exec ${pkgs.python3}/bin/python3 -B ${./moss_dev_mcp.py} "$@"
   '';
 in

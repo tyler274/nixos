@@ -8,11 +8,11 @@
   "linux_oracle": {
     "sysname": "Linux",
     "release": "6.18.67",
-    "passed": 19,
-    "total": 20
+    "passed": 20,
+    "total": 21
   },
-  "passed": 19,
-  "total": 20,
+  "passed": 20,
+  "total": 21,
   "cases": {
     "cloexec_execve_fd_leak_prevented": "pass",
     "concurrent_double_fetch_toctou_stress": "pass",
@@ -21,6 +21,7 @@
     "kmsg_syslog_kptr_leak_blocked": "pass",
     "kvm_invalid_memslot_and_kptr_uaccess": "pass",
     "memfd_seal_write_shrink_enforced": "pass",
+    "mount_ns_private_isolation": "pass",
     "nx_and_guard_page_fault_isolation": "pass",
     "perf_event_syswide_and_cross_pid_denied": "pass",
     "pr_set_dumpable_ptrace_vm_readv_isolation": "pass",
