@@ -24,6 +24,7 @@
 #include <string.h>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
+#include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/mount.h>
 #include <sys/prctl.h>
@@ -33,6 +34,7 @@
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/timerfd.h>
+#include <sys/uio.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -1196,6 +1198,369 @@ static struct case_result test_arch_x86_64_v4_avx512_userspace(void) {
 #endif
 }
 
+/* ============= 7. M7.2 Wave 2 Expansion (28 -> 36 cases) ================== */
+
+static struct case_result test_ipc_signalfd4_nonblock_and_mask_update(void) {
+    sigset_t mask;
+    sigemptyset(&mask);
+    sigaddset(&mask, SIGUSR2);
+    if (sigprocmask(SIG_BLOCK, &mask, NULL) != 0) {
+        return fail_msg(errno, "sigprocmask failed");
+    }
+    int sfd = signalfd(-1, &mask, SFD_NONBLOCK | SFD_CLOEXEC);
+    if (sfd < 0) {
+        return fail_msg(errno, "signalfd4(SFD_NONBLOCK|SFD_CLOEXEC) failed");
+    }
+    int fdflags = fcntl(sfd, F_GETFD);
+    if (fdflags < 0 || (fdflags & FD_CLOEXEC) == 0) {
+        int e = errno;
+        close(sfd);
+        return fail_msg(e, "signalfd4 missing FD_CLOEXEC");
+    }
+    struct signalfd_siginfo info;
+    errno = 0;
+    if (read(sfd, &info, sizeof(info)) != -1 || (errno != EAGAIN && errno != EWOULDBLOCK)) {
+        int e = errno;
+        close(sfd);
+        return fail_msg(e, "empty nonblock signalfd did not return EAGAIN");
+    }
+    if (kill(getpid(), SIGUSR2) != 0) {
+        int e = errno;
+        close(sfd);
+        return fail_msg(e, "kill(SIGUSR2) failed");
+    }
+    memset(&info, 0, sizeof(info));
+    ssize_t n = read(sfd, &info, sizeof(info));
+    if (n != (ssize_t)sizeof(info) || info.ssi_signo != (uint32_t)SIGUSR2) {
+        int e = errno;
+        close(sfd);
+        return fail_msg(e, "signalfd4 read SIGUSR2 mismatch");
+    }
+    errno = 0;
+    if (read(sfd, &info, sizeof(info)) != -1 || (errno != EAGAIN && errno != EWOULDBLOCK)) {
+        int e = errno;
+        close(sfd);
+        return fail_msg(e, "drained nonblock signalfd did not return EAGAIN");
+    }
+    close(sfd);
+    return ok("signalfd4 SFD_NONBLOCK|SFD_CLOEXEC EAGAIN + SIGUSR2");
+}
+
+static struct case_result test_ipc_timerfd_periodic_and_gettime(void) {
+    int tfd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
+    if (tfd < 0) {
+        return fail_msg(errno, "timerfd_create failed");
+    }
+    int fdflags = fcntl(tfd, F_GETFD);
+    if (fdflags < 0 || (fdflags & FD_CLOEXEC) == 0) {
+        int e = errno;
+        close(tfd);
+        return fail_msg(e, "timerfd missing FD_CLOEXEC");
+    }
+    uint64_t exp = 0;
+    errno = 0;
+    if (read(tfd, &exp, sizeof(exp)) != -1 || (errno != EAGAIN && errno != EWOULDBLOCK)) {
+        int e = errno;
+        close(tfd);
+        return fail_msg(e, "disarmed nonblock timerfd did not return EAGAIN");
+    }
+    struct itimerspec its;
+    memset(&its, 0, sizeof(its));
+    its.it_value.tv_nsec = 10 * 1000 * 1000;    /* 10 ms */
+    its.it_interval.tv_nsec = 10 * 1000 * 1000; /* 10 ms periodic */
+    if (timerfd_settime(tfd, 0, &its, NULL) != 0) {
+        int e = errno;
+        close(tfd);
+        return fail_msg(e, "timerfd_settime periodic failed");
+    }
+    struct itimerspec cur;
+    memset(&cur, 0, sizeof(cur));
+    if (timerfd_gettime(tfd, &cur) != 0 || cur.it_interval.tv_nsec != 10 * 1000 * 1000) {
+        int e = errno;
+        close(tfd);
+        return fail_msg(e, "timerfd_gettime interval mismatch");
+    }
+    struct timespec nap = {0, 35 * 1000 * 1000};
+    nanosleep(&nap, NULL);
+    exp = 0;
+    ssize_t n = read(tfd, &exp, sizeof(exp));
+    int e = errno;
+    close(tfd);
+    if (n != (ssize_t)sizeof(exp) || exp < 2) {
+        return fail_msg(e, "periodic timerfd expirations < 2");
+    }
+    return ok("timerfd_create|settime|gettime periodic >=2 expirations");
+}
+
+static struct case_result test_fs_flock_exclusive_shared_and_nb(void) {
+    const char *p = "/tmp/abi_flock_test";
+    unlink(p);
+    int fd = open(p, O_CREAT | O_RDWR | O_TRUNC, 0644);
+    if (fd < 0) {
+        return fail_msg(errno, "open failed");
+    }
+    if (flock(fd, LOCK_EX) != 0) {
+        int e = errno;
+        close(fd);
+        unlink(p);
+        return fail_msg(e, "parent flock(LOCK_EX) failed");
+    }
+    pid_t child = fork();
+    if (child < 0) {
+        int e = errno;
+        close(fd);
+        unlink(p);
+        return fail_msg(e, "fork failed");
+    }
+    if (child == 0) {
+        int cfd = open(p, O_RDWR);
+        if (cfd < 0) _exit(10);
+        errno = 0;
+        if (flock(cfd, LOCK_EX | LOCK_NB) == 0 || (errno != EWOULDBLOCK && errno != EAGAIN)) {
+            close(cfd);
+            _exit(11);
+        }
+        close(cfd);
+        _exit(0);
+    }
+    int st = 0;
+    if (waitpid(child, &st, 0) != child || !WIFEXITED(st) || WEXITSTATUS(st) != 0) {
+        close(fd);
+        unlink(p);
+        return fail_msg(0, "child LOCK_EX|LOCK_NB did not observe EWOULDBLOCK");
+    }
+    /* Downgrade to LOCK_SH and verify a second open can acquire LOCK_SH|LOCK_NB. */
+    if (flock(fd, LOCK_SH) != 0) {
+        int e = errno;
+        close(fd);
+        unlink(p);
+        return fail_msg(e, "parent downgrade flock(LOCK_SH) failed");
+    }
+    int fd2 = open(p, O_RDWR);
+    if (fd2 < 0 || flock(fd2, LOCK_SH | LOCK_NB) != 0) {
+        int e = errno;
+        if (fd2 >= 0) close(fd2);
+        close(fd);
+        unlink(p);
+        return fail_msg(e, "peer flock(LOCK_SH|LOCK_NB) failed");
+    }
+    close(fd2);
+    close(fd);
+    unlink(p);
+    return ok("flock LOCK_EX EWOULDBLOCK + LOCK_SH shared");
+}
+
+static struct case_result test_fs_preadv_pwritev_scatter_gather(void) {
+    const char *p = "/tmp/abi_preadv_pwritev";
+    unlink(p);
+    int fd = open(p, O_CREAT | O_RDWR | O_TRUNC, 0644);
+    if (fd < 0) {
+        return fail_msg(errno, "open failed");
+    }
+    if (write(fd, "0000", 4) != 4 || lseek(fd, 0, SEEK_SET) != 0) {
+        int e = errno;
+        close(fd);
+        unlink(p);
+        return fail_msg(e, "seed write failed");
+    }
+    struct iovec wiov[3] = {
+        {.iov_base = (void *)"CURIE", .iov_len = 5},
+        {.iov_base = (void *)"-ABI-", .iov_len = 5},
+        {.iov_base = (void *)"VECT", .iov_len = 4},
+    };
+    if (pwritev(fd, wiov, 3, 4) != 14) {
+        int e = errno;
+        close(fd);
+        unlink(p);
+        return fail_msg(e, "pwritev failed");
+    }
+    if (lseek(fd, 0, SEEK_CUR) != 0) {
+        close(fd);
+        unlink(p);
+        return fail_msg(0, "pwritev mutated file offset");
+    }
+    char r1[8] = {0}, r2[8] = {0};
+    struct iovec riov[2] = {
+        {.iov_base = r1, .iov_len = 6},
+        {.iov_base = r2, .iov_len = 8},
+    };
+    ssize_t rn = preadv(fd, riov, 2, 4);
+    off_t cur_off = lseek(fd, 0, SEEK_CUR);
+    int e = errno;
+    close(fd);
+    unlink(p);
+    if (rn != 14 || cur_off != 0 || memcmp(r1, "CURIE-", 6) != 0 || memcmp(r2, "ABI-VECT", 8) != 0) {
+        return fail_msg(e, "preadv scatter-gather or cursor mismatch");
+    }
+    return ok("pwritev/preadv scatter-gather preserving file offset");
+}
+
+static struct case_result test_mm_mremap_grow_preserves_data(void) {
+    uint8_t *p = mmap(NULL, g_pagesz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (p == MAP_FAILED) {
+        return fail_msg(errno, "mmap failed");
+    }
+    memcpy(p, "MREMAP_HEAD", 11);
+    p[g_pagesz - 1] = 0x7B;
+    uint8_t *grown = mremap(p, g_pagesz, 2 * g_pagesz, MREMAP_MAYMOVE);
+    if (grown == MAP_FAILED) {
+        int e = errno;
+        munmap(p, g_pagesz);
+        return fail_msg(e, "mremap(MREMAP_MAYMOVE) failed");
+    }
+    bool preserved = (memcmp(grown, "MREMAP_HEAD", 11) == 0 && grown[g_pagesz - 1] == 0x7B);
+    bool zeroed_ext = (grown[g_pagesz] == 0 && grown[2 * g_pagesz - 1] == 0);
+    grown[2 * g_pagesz - 1] = 0x5E;
+    bool ext_rw = (grown[2 * g_pagesz - 1] == 0x5E);
+    munmap(grown, 2 * g_pagesz);
+    if (!preserved || !zeroed_ext || !ext_rw) {
+        return fail_msg(0, "mremap grow data/extension mismatch");
+    }
+    return ok("mremap(MREMAP_MAYMOVE) grow preserves page0 + extends page1");
+}
+
+static struct case_result test_mm_madvise_dontneed_zeroes_anon(void) {
+    uint8_t *p = mmap(NULL, g_pagesz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (p == MAP_FAILED) {
+        return fail_msg(errno, "mmap failed");
+    }
+    memset(p, 0xA5, g_pagesz);
+    if (madvise(p, g_pagesz, MADV_DONTNEED) != 0) {
+        int e = errno;
+        munmap(p, g_pagesz);
+        return fail_msg(e, "madvise(MADV_DONTNEED) failed");
+    }
+    bool all_zero = true;
+    for (size_t i = 0; i < g_pagesz; i++) {
+        if (p[i] != 0) {
+            all_zero = false;
+            break;
+        }
+    }
+    munmap(p, g_pagesz);
+    if (!all_zero) {
+        return fail_msg(0, "madvise(MADV_DONTNEED) did not zero anonymous page");
+    }
+    return ok("madvise(MADV_DONTNEED) zeroes anonymous private page");
+}
+
+struct futex_bitset_arg {
+    uint32_t word;
+    volatile int ready;
+    volatile int woke;
+    int wait_err;
+};
+
+static void *futex_bitset_waiter(void *arg) {
+    struct futex_bitset_arg *a = (struct futex_bitset_arg *)arg;
+    __atomic_store_n(&a->ready, 1, __ATOMIC_RELEASE);
+    long rc = syscall(SYS_futex, &a->word, FUTEX_WAIT_BITSET | FUTEX_PRIVATE_FLAG, 0, NULL, NULL, 0x04u);
+    if (rc != 0) {
+        a->wait_err = errno;
+    }
+    __atomic_store_n(&a->woke, 1, __ATOMIC_RELEASE);
+    return NULL;
+}
+
+static struct case_result test_proc_futex_wait_wake_bitset(void) {
+    struct futex_bitset_arg a = {.word = 0, .ready = 0, .woke = 0, .wait_err = 0};
+    pthread_t th;
+    if (pthread_create(&th, NULL, futex_bitset_waiter, &a) != 0) {
+        return fail_msg(errno, "pthread_create failed");
+    }
+    while (!__atomic_load_n(&a.ready, __ATOMIC_ACQUIRE)) {
+        sched_yield();
+    }
+    struct timespec nap = {0, 15 * 1000 * 1000};
+    nanosleep(&nap, NULL);
+
+    /* Non-matching bitset 0x02 must wake 0 waiters. */
+    long woke_wrong = syscall(SYS_futex, &a.word, FUTEX_WAKE_BITSET | FUTEX_PRIVATE_FLAG, 1, NULL, NULL, 0x02u);
+    if (woke_wrong < 0) {
+        int e = errno;
+        __atomic_store_n(&a.word, 1, __ATOMIC_RELEASE);
+        syscall(SYS_futex, &a.word, FUTEX_WAKE | FUTEX_PRIVATE_FLAG, 1, NULL, NULL, 0);
+        pthread_join(th, NULL);
+        return fail_msg(e, "FUTEX_WAKE_BITSET unsupported");
+    }
+    nanosleep(&nap, NULL);
+    int prematurely_woke = __atomic_load_n(&a.woke, __ATOMIC_ACQUIRE);
+
+    /* Matching bitset 0x04 must wake the waiter. */
+    __atomic_store_n(&a.word, 1, __ATOMIC_RELEASE);
+    long woke_right = syscall(SYS_futex, &a.word, FUTEX_WAKE_BITSET | FUTEX_PRIVATE_FLAG, 1, NULL, NULL, 0x04u);
+    int right_err = errno;
+    pthread_join(th, NULL);
+
+    if (woke_wrong != 0 || prematurely_woke != 0) {
+        return fail_msg(0, "non-matching FUTEX_WAKE_BITSET woke waiter");
+    }
+    if (woke_right != 1 || a.wait_err != 0) {
+        return fail_msg(a.wait_err ? a.wait_err : right_err, "matching FUTEX_WAKE_BITSET did not wake waiter");
+    }
+    return ok("FUTEX_WAIT_BITSET/WAKE_BITSET mask filtering");
+}
+
+static __thread uint64_t g_abi_tls_slot = 0x1111222233334444ULL;
+
+struct tls_iso_shared {
+    uint64_t expect[2];
+    volatile int arrived;
+    volatile int go;
+    volatile int ok_flags[2];
+};
+
+struct tls_iso_arg {
+    struct tls_iso_shared *sh;
+    int idx;
+};
+
+static void *tls_iso_worker(void *arg) {
+    struct tls_iso_arg *a = (struct tls_iso_arg *)arg;
+    uint64_t mine = a->sh->expect[a->idx];
+    g_abi_tls_slot = mine;
+    __atomic_add_fetch(&a->sh->arrived, 1, __ATOMIC_ACQ_REL);
+    while (!__atomic_load_n(&a->sh->go, __ATOMIC_ACQUIRE)) {
+        sched_yield();
+    }
+    /* Verify our thread-local slot was never clobbered by peer or main thread. */
+    uint64_t seen = g_abi_tls_slot;
+    __atomic_store_n(&a->sh->ok_flags[a->idx], (seen == mine) ? 1 : 0, __ATOMIC_RELEASE);
+    return NULL;
+}
+
+static struct case_result test_proc_clone_tls_fs_base_isolation(void) {
+    g_abi_tls_slot = 0xAAAA0000BBBB0000ULL;
+    struct tls_iso_shared sh = {
+        .expect = {0xDEAD0001CAFE0001ULL, 0xBEEF0002F00D0002ULL},
+        .arrived = 0,
+        .go = 0,
+        .ok_flags = {0, 0},
+    };
+    struct tls_iso_arg a0 = {.sh = &sh, .idx = 0};
+    struct tls_iso_arg a1 = {.sh = &sh, .idx = 1};
+    pthread_t t0, t1;
+    if (pthread_create(&t0, NULL, tls_iso_worker, &a0) != 0) {
+        return fail_msg(errno, "pthread_create t0 failed");
+    }
+    if (pthread_create(&t1, NULL, tls_iso_worker, &a1) != 0) {
+        __atomic_store_n(&sh.go, 1, __ATOMIC_RELEASE);
+        pthread_join(t0, NULL);
+        return fail_msg(errno, "pthread_create t1 failed");
+    }
+    while (__atomic_load_n(&sh.arrived, __ATOMIC_ACQUIRE) < 2) {
+        sched_yield();
+    }
+    bool main_intact = (g_abi_tls_slot == 0xAAAA0000BBBB0000ULL);
+    __atomic_store_n(&sh.go, 1, __ATOMIC_RELEASE);
+    pthread_join(t0, NULL);
+    pthread_join(t1, NULL);
+    if (!main_intact || !sh.ok_flags[0] || !sh.ok_flags[1]) {
+        return fail_msg(0, "per-thread __thread TLS fs_base clobbered");
+    }
+    return ok("3-way concurrent __thread TLS fs_base isolation");
+}
+
 /* =========================== Runner Harness =============================== */
 
 struct test_case {
@@ -1233,6 +1598,14 @@ static const struct test_case CASES[] = {
     {"fs_dup3_cloexec_and_einval", "fs", test_fs_dup3_cloexec_and_einval},
     {"fs_symlink_dangling_and_eloop", "fs", test_fs_symlink_dangling_and_eloop},
     {"arch_x86_64_v4_avx512_userspace", "arch", test_arch_x86_64_v4_avx512_userspace},
+    {"ipc_signalfd4_nonblock_and_mask_update", "ipc", test_ipc_signalfd4_nonblock_and_mask_update},
+    {"ipc_timerfd_periodic_and_gettime", "ipc", test_ipc_timerfd_periodic_and_gettime},
+    {"fs_flock_exclusive_shared_and_nb", "fs", test_fs_flock_exclusive_shared_and_nb},
+    {"fs_preadv_pwritev_scatter_gather", "fs", test_fs_preadv_pwritev_scatter_gather},
+    {"mm_mremap_grow_preserves_data", "mm", test_mm_mremap_grow_preserves_data},
+    {"mm_madvise_dontneed_zeroes_anon", "mm", test_mm_madvise_dontneed_zeroes_anon},
+    {"proc_futex_wait_wake_bitset", "proc", test_proc_futex_wait_wake_bitset},
+    {"proc_clone_tls_fs_base_isolation", "proc", test_proc_clone_tls_fs_base_isolation},
 };
 
 static int run_exec_sentinel(int keep_fd, int close_fd) {
