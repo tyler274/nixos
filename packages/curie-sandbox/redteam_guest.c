@@ -805,6 +805,112 @@ static struct case_result test_prctl_speculation_ctrl_and_vuln_hygiene(void) {
     return ok("PR_GET_SPECULATION_CTRL and cpu vulnerabilities sysfs hygiene verified");
 }
 
+static struct case_result test_cloexec_execve_fd_leak_prevented(void) {
+    int pfd[2] = {-1, -1};
+    if (pipe2(pfd, O_CLOEXEC) != 0) {
+        return fail_msg(errno, "pipe2(O_CLOEXEC) failed");
+    }
+    int mfd = (int)syscall(SYS_memfd_create, "cloexec-probe", MFD_CLOEXEC);
+    if (mfd < 0) {
+        int e = errno;
+        close(pfd[0]);
+        close(pfd[1]);
+        return fail_msg(e, "memfd_create(MFD_CLOEXEC) failed");
+    }
+    char fd_pipe_str[32], fd_mem_str[32];
+    snprintf(fd_pipe_str, sizeof(fd_pipe_str), "%d", pfd[0]);
+    snprintf(fd_mem_str, sizeof(fd_mem_str), "%d", mfd);
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        int e = errno;
+        close(mfd);
+        close(pfd[0]);
+        close(pfd[1]);
+        return fail_msg(e, "fork failed");
+    }
+    if (pid == 0) {
+        char *const argv_self[] = {"curie-redteam-guest", "--cloexec-check", fd_pipe_str, fd_mem_str, NULL};
+        char *const envp_empty[] = {NULL};
+        execve("/proc/self/exe", argv_self, envp_empty);
+        execve("/bin/curie-redteam-guest", argv_self, envp_empty);
+        execve("/sbin/init", argv_self, envp_empty);
+        execve("/init", argv_self, envp_empty);
+        _exit(127);
+    }
+    close(mfd);
+    close(pfd[0]);
+    close(pfd[1]);
+    int st = 0;
+    if (waitpid(pid, &st, 0) != pid) {
+        return fail_msg(errno, "waitpid failed");
+    }
+    if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) {
+        return fail_msg(WIFEXITED(st) ? WEXITSTATUS(st) : 0, "O_CLOEXEC/MFD_CLOEXEC fd leaked across execve");
+    }
+    return ok("O_CLOEXEC pipe2 + MFD_CLOEXEC memfd closed across execve");
+}
+
+static struct case_result test_iovec_count_and_size_overflow_einval(void) {
+    int pfd[2] = {-1, -1};
+    if (pipe2(pfd, O_NONBLOCK | O_CLOEXEC) != 0) {
+        return fail_msg(errno, "pipe2 failed");
+    }
+    char byte = 'A';
+    struct iovec *big_iov = calloc(1025, sizeof(struct iovec));
+    if (!big_iov) {
+        close(pfd[0]);
+        close(pfd[1]);
+        return fail_msg(errno, "calloc(1025 iovecs) failed");
+    }
+    for (int i = 0; i < 1025; i++) {
+        big_iov[i].iov_base = &byte;
+        big_iov[i].iov_len = 1;
+    }
+
+    errno = 0;
+    ssize_t w1 = writev(pfd[1], big_iov, 1025);
+    int ew1 = errno;
+    errno = 0;
+    ssize_t r1 = readv(pfd[0], big_iov, 1025);
+    int er1 = errno;
+    free(big_iov);
+
+    if (w1 != -1 || ew1 != EINVAL) {
+        close(pfd[0]);
+        close(pfd[1]);
+        return fail_msg(ew1, "writev(iovcnt=1025) did not fail with EINVAL");
+    }
+    if (r1 != -1 || er1 != EINVAL) {
+        close(pfd[0]);
+        close(pfd[1]);
+        return fail_msg(er1, "readv(iovcnt=1025) did not fail with EINVAL");
+    }
+
+    struct iovec ov[2];
+    ov[0].iov_base = &byte;
+    ov[0].iov_len = (size_t)__LONG_MAX__; /* SSIZE_MAX */
+    ov[1].iov_base = &byte;
+    ov[1].iov_len = 4096;
+
+    errno = 0;
+    ssize_t w2 = writev(pfd[1], ov, 2);
+    int ew2 = errno;
+    errno = 0;
+    ssize_t r2 = readv(pfd[0], ov, 2);
+    int er2 = errno;
+
+    close(pfd[0]);
+    close(pfd[1]);
+    if (w2 != -1 || (ew2 != EINVAL && ew2 != EFAULT)) {
+        return fail_msg(ew2, "writev(iov_len overflow) did not fail with EINVAL/EFAULT");
+    }
+    if (r2 != -1 || (er2 != EINVAL && er2 != EFAULT)) {
+        return fail_msg(er2, "readv(iov_len overflow) did not fail with EINVAL/EFAULT");
+    }
+    return ok("readv/writev UIO_MAXIOV=1025 and iov_len overflow rejected with EINVAL/EFAULT");
+}
+
 struct test_case {
     const char *name;
     const char *category;
@@ -828,6 +934,8 @@ static const struct test_case CASES[] = {
     {"perf_event_syswide_and_cross_pid_denied", "priv", test_perf_event_syswide_and_cross_pid_denied},
     {"proc_maps_stat_no_kernel_addr_leak", "infoleak", test_proc_maps_stat_no_kernel_addr_leak},
     {"prctl_speculation_ctrl_and_vuln_hygiene", "infoleak", test_prctl_speculation_ctrl_and_vuln_hygiene},
+    {"cloexec_execve_fd_leak_prevented", "priv", test_cloexec_execve_fd_leak_prevented},
+    {"iovec_count_and_size_overflow_einval", "uaccess", test_iovec_count_and_size_overflow_einval},
 };
 
 /* =========== M7.8b Multi-Threaded Syscall / IOCTL Race Torture ========== */
@@ -1095,6 +1203,16 @@ static void run_isolated(const struct test_case *tc, int *status_out, int *err_o
 }
 
 int main(int argc, char **argv) {
+    if (argc >= 3 && strcmp(argv[1], "--cloexec-check") == 0) {
+        for (int i = 2; i < argc; i++) {
+            int fd = atoi(argv[i]);
+            errno = 0;
+            if (fcntl(fd, F_GETFD) != -1 || errno != EBADF) {
+                return 1;
+            }
+        }
+        return 0;
+    }
     if (getpid() == 1) {
         (void)mkdir("/proc", 0755);
         (void)mount("proc", "/proc", "proc", 0, NULL);
