@@ -35,24 +35,25 @@ def build_suite_commands(args: argparse.Namespace) -> dict[str, list[str]]:
         cmds["rt_pi_dl"] = [args.rt_bench_bin, *rt_kernel_args, "--require-pi", "--require-deadline", "--quiet"]
         cmds["rt_segv_recovery"] = [args.rt_bench_bin, *rt_kernel_args, "--segv-recovery", "--quiet"]
         cmds["rt_cpu_features"] = [args.rt_bench_bin, *rt_kernel_args, "--cpu-features", "--quiet"]
-    if args.include_zfs_boot:
+    m10_gate = bool(getattr(args, "cyrene_m10_gate", False))
+    if m10_gate or args.include_zfs_boot:
         if not args.kernel:
-            raise ValueError("--include-zfs-boot requires --kernel <moss.elf>")
+            raise ValueError("--include-zfs-boot / --cyrene-m10-gate requires --kernel <moss.elf>")
         k_resolved = str(Path(args.kernel).resolve())
         cmds["zfs_boot_virtio"] = [args.qemu_debug_bin, "--moss-zfs-boot-test", "--zfs-bus", "virtio", "--kernel", k_resolved, "--quiet"]
         cmds["zfs_boot_nvme"] = [args.qemu_debug_bin, "--moss-zfs-boot-test", "--zfs-bus", "nvme", "--kernel", k_resolved, "--quiet"]
-    if args.include_zfs_rw:
+    if m10_gate or args.include_zfs_rw:
         if not args.kernel:
-            raise ValueError("--include-zfs-rw requires --kernel <moss.elf>")
+            raise ValueError("--include-zfs-rw / --cyrene-m10-gate requires --kernel <moss.elf>")
         k_resolved = str(Path(args.kernel).resolve())
         cmds["zfs_boot_rw"] = [args.qemu_debug_bin, "--moss-zfs-boot-test", "--zfs-rw", "--kernel", k_resolved, "--quiet"]
-    if args.include_gpu_input:
+    if m10_gate or args.include_gpu_input:
         cmds["gpu_input"] = [args.qemu_debug_bin, "--moss-drm-uinput-test", *rt_kernel_args, "--quiet"]
-    if args.include_nested_vmm:
+    if m10_gate or args.include_nested_vmm:
         cmds["nested_vmm"] = [args.qemu_debug_bin, "--nested-vmm-test", *rt_kernel_args, "--quiet"]
-    if args.include_perf_bench:
+    if m10_gate or args.include_perf_bench:
         cmds["perf_bench"] = [args.perf_bench_bin, *kernel_args, "--quiet"]
-    if args.include_desktop_runtime:
+    if m10_gate or args.include_desktop_runtime:
         cmds["desktop_runtime"] = [args.abi_oracle_bin, "--desktop-runtime-test", *kernel_args, "--quiet"]
     return cmds
 
@@ -187,6 +188,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--include-nested-vmm", action="store_true", help="Include QEMU --nested-vmm-test (M8.5 nested KVM oracle)")
     ap.add_argument("--include-perf-bench", action="store_true", help="Include .#curie-perf-bench differential benchmark")
     ap.add_argument("--include-desktop-runtime", action="store_true", help="Include .#curie-abi-oracle --desktop-runtime-test (Wayland/Container/ntsync/DRM/uinput)")
+    ap.add_argument("--cyrene-m10-gate", action="store_true", help="Enable full M10 end-to-end Cyrene readiness gate (ZFS boot+RW, GPU/input, perf-bench, nested-vmm, desktop-runtime)")
     ap.add_argument("--out", default=None, help="Optional path to write full JSON dashboard report")
     ap.add_argument("--quiet", action="store_true", help="Accepted for CLI parity")
     ap.add_argument("--dry-run", action="store_true", help="Print command plan JSON and exit 0")

@@ -29,6 +29,7 @@ class MossDevMcpTests(unittest.TestCase):
                 "verify_zfs_image",
                 "inspect_repro_bundle",
                 "inspect_mosstrace",
+                "inspect_perf_report",
             },
         )
 
@@ -186,6 +187,73 @@ class MossDevMcpTests(unittest.TestCase):
             self.assertTrue(payload["has_magic"])
             self.assertEqual(payload["record_count"], 2)
             self.assertEqual(payload["trailing_bytes"], 0)
+
+    def test_pr45_sync_flags_and_inspect_perf_report(self):
+        # Mutually exclusive desktop_runtime & capability_sandbox
+        mx_resp = mcp.handle_jsonrpc_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 14,
+                "method": "tools/call",
+                "params": {
+                    "name": "run_abi_oracle",
+                    "arguments": {"capability_sandbox": True, "desktop_runtime": True, "dry_run": True},
+                },
+            }
+        )
+        assert mx_resp is not None
+        self.assertTrue(mx_resp["result"]["isError"])
+        self.assertIn("mutually exclusive", mx_resp["result"]["content"][0]["text"])
+
+        # Fail-closed artifact_dir traversal in run_perf_bench
+        bad_dir = mcp.handle_jsonrpc_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 15,
+                "method": "tools/call",
+                "params": {
+                    "name": "run_perf_bench",
+                    "arguments": {"archive_always": True, "artifact_dir": "../escape", "dry_run": True},
+                },
+            }
+        )
+        assert bad_dir is not None
+        self.assertTrue(bad_dir["result"]["isError"])
+
+        with tempfile.TemporaryDirectory() as td:
+            rep_p = Path(td) / "perf-report.json"
+            rep_p.write_text(
+                json.dumps({"passed": False, "linux": {"getpid_ns": 100}, "moss": {"getpid_ns": 500}, "ratchet": {"passed": False, "regressions": ["getpid_ns"]}}),
+                encoding="utf-8",
+            )
+            ok_resp = mcp.handle_jsonrpc_request(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 16,
+                    "method": "tools/call",
+                    "params": {"name": "inspect_perf_report", "arguments": {"report_path": str(rep_p)}},
+                }
+            )
+            assert ok_resp is not None
+            self.assertFalse(ok_resp["result"]["isError"])
+            parsed = json.loads(ok_resp["result"]["content"][0]["text"])
+            self.assertFalse(parsed["passed"])
+            self.assertTrue(parsed["has_linux"])
+            self.assertTrue(parsed["has_moss"])
+            self.assertEqual(parsed["regressions"], ["getpid_ns"])
+
+            bad_json = Path(td) / "bad.json"
+            bad_json.write_text("[]", encoding="utf-8")
+            bad_resp = mcp.handle_jsonrpc_request(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 17,
+                    "method": "tools/call",
+                    "params": {"name": "inspect_perf_report", "arguments": {"report_path": str(bad_json)}},
+                }
+            )
+            assert bad_resp is not None
+            self.assertTrue(bad_resp["result"]["isError"])
 
 
 if __name__ == "__main__":

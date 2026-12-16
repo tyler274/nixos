@@ -103,6 +103,20 @@ class CurieCyreneReadinessTests(unittest.TestCase):
         self.assertEqual(set(plan["commands"].keys()), {"desktop_runtime"})
         self.assertIn("--desktop-runtime-test", plan["commands"]["desktop_runtime"])
 
+    def test_cyrene_m10_gate_preset_requires_kernel_and_enables_all(self):
+        with self.assertRaises(SystemExit):
+            ccr.main(["--cyrene-m10-gate", "--dry-run"])
+
+        with tempfile.TemporaryDirectory() as td:
+            moss = Path(td) / "moss.elf"
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = ccr.main(["--cyrene-m10-gate", "--kernel", str(moss), "--dry-run"])
+            self.assertEqual(rc, 0)
+            plan = json.loads(buf.getvalue())
+            for key in ("abi_oracle", "capability_sandbox", "distro_matrix", "rt_pi_dl", "zfs_boot_virtio", "zfs_boot_nvme", "zfs_boot_rw", "gpu_input", "nested_vmm", "perf_bench", "desktop_runtime"):
+                self.assertIn(key, plan["commands"])
+
 
 if __name__ == "__main__":
     unittest.main()

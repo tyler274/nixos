@@ -111,6 +111,7 @@ def tool_definitions() -> list[dict[str, Any]]:
                 "properties": {
                     "kernel": {"type": "string", "description": "Optional Moss kernel ELF path"},
                     "capability_sandbox": {"type": "boolean", "default": False},
+                    "desktop_runtime": {"type": "boolean", "default": False},
                     "dry_run": {"type": "boolean", "default": False},
                 },
                 "additionalProperties": False,
@@ -124,6 +125,8 @@ def tool_definitions() -> list[dict[str, Any]]:
                 "properties": {
                     "kernel": {"type": "string", "description": "Optional Moss kernel ELF path"},
                     "tolerance": {"type": "number", "minimum": 1.0, "default": 3.0},
+                    "archive_always": {"type": "boolean", "default": False},
+                    "artifact_dir": {"type": "string", "description": "Optional artifact bundle output directory"},
                     "dry_run": {"type": "boolean", "default": False},
                 },
                 "additionalProperties": False,
@@ -196,6 +199,18 @@ def tool_definitions() -> list[dict[str, Any]]:
                 "additionalProperties": False,
             },
         },
+        {
+            "name": "inspect_perf_report",
+            "description": "Inspect a validated perf-report.json produced by curie-perf-bench --archive-always.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "report_path": {"type": "string"},
+                },
+                "required": ["report_path"],
+                "additionalProperties": False,
+            },
+        },
     ]
 
 
@@ -220,12 +235,17 @@ def dispatch_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     bins = _bin_map()
 
     if name == "run_abi_oracle":
-        _check_allowed_keys(arguments, {"kernel", "capability_sandbox", "dry_run"})
+        _check_allowed_keys(arguments, {"kernel", "capability_sandbox", "desktop_runtime", "dry_run"})
         dry_run = _require_bool(arguments, "dry_run", False)
         cap_sandbox = _require_bool(arguments, "capability_sandbox", False)
+        desktop_rt = _require_bool(arguments, "desktop_runtime", False)
+        if cap_sandbox and desktop_rt:
+            raise ValidationError("capability_sandbox and desktop_runtime are mutually exclusive")
         cmd = [bins["abi_oracle"], "--quiet"]
         if cap_sandbox:
             cmd.append("--capability-sandbox")
+        elif desktop_rt:
+            cmd.append("--desktop-runtime-test")
         if "kernel" in arguments and arguments["kernel"] is not None:
             k = validate_safe_path(arguments["kernel"], must_exist=not dry_run)
             cmd.extend(["--diff", "--kernel", str(k)])
@@ -236,8 +256,9 @@ def dispatch_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         return _run_tool_cmd(cmd)
 
     if name == "run_perf_bench":
-        _check_allowed_keys(arguments, {"kernel", "tolerance", "dry_run"})
+        _check_allowed_keys(arguments, {"kernel", "tolerance", "archive_always", "artifact_dir", "dry_run"})
         dry_run = _require_bool(arguments, "dry_run", False)
+        archive_always = _require_bool(arguments, "archive_always", False)
         if "tolerance" in arguments:
             raw_tol = arguments["tolerance"]
             if isinstance(raw_tol, bool) or not isinstance(raw_tol, (int, float)):
@@ -253,6 +274,11 @@ def dispatch_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
             cmd.extend(["--diff", "--kernel", str(k)])
         else:
             cmd.append("--linux-oracle")
+        if archive_always:
+            cmd.append("--archive-always")
+        if "artifact_dir" in arguments and arguments["artifact_dir"] is not None:
+            adir = validate_safe_path(arguments["artifact_dir"], must_exist=False)
+            cmd.extend(["--artifact-dir", str(adir)])
         if dry_run:
             cmd.append("--dry-run")
         return _run_tool_cmd(cmd)
@@ -338,6 +364,30 @@ def dispatch_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
             "record_size_bytes": rec_size,
             "record_count": payload_bytes // rec_size,
             "trailing_bytes": payload_bytes % rec_size,
+        }
+
+    if name == "inspect_perf_report":
+        _check_allowed_keys(arguments, {"report_path"})
+        rp = validate_safe_path(arguments.get("report_path"), must_exist=True)
+        if rp.stat().st_size > MAX_ARTIFACT_BYTES:
+            raise ValidationError(f"Perf report exceeds {MAX_ARTIFACT_BYTES} bytes: {rp.name}")
+        try:
+            data = json.loads(rp.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as err:
+            raise ValidationError(f"Invalid JSON in perf report: {err}") from err
+        if not isinstance(data, dict):
+            raise ValidationError("perf-report.json must be a JSON object")
+        ratchet = data.get("ratchet")
+        if ratchet is not None and not isinstance(ratchet, dict):
+            raise ValidationError("perf-report.json ratchet field must be an object")
+        return {
+            "report_path": str(rp),
+            "passed": bool(data.get("passed", True)),
+            "has_linux": "linux" in data,
+            "has_moss": "moss" in data,
+            "ratchet_passed": ratchet.get("passed") if isinstance(ratchet, dict) else None,
+            "regressions": (ratchet.get("regressions") or []) if isinstance(ratchet, dict) else [],
+            "report": data,
         }
 
     raise ValidationError(f"Unknown tool: {name!r}")
