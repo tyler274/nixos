@@ -290,6 +290,123 @@ let
         mkfs.ext4 -F -q -d rootfs "$out" 16M
       '';
 
+  kvmVmmGuestBin = pkgs.pkgsStatic.stdenv.mkDerivation {
+    pname = "curie-kvm-vmm-probe-guest-bin";
+    version = "0.1.0";
+    dontUnpack = true;
+    buildPhase = ''
+      $CC -O2 -Wall -Wextra -Werror -static ${./kvm_vmm_probe_guest.c} -o curie-kvm-vmm-probe-guest
+    '';
+    installPhase = ''
+      mkdir -p $out/bin
+      cp curie-kvm-vmm-probe-guest $out/bin/curie-kvm-vmm-probe-guest
+    '';
+  };
+
+  kvmVmmInitScript = pkgs.writeScript "curie-kvm-vmm-init" ''
+    #!/bin/busybox sh
+    /bin/busybox --install -s /bin
+    export PATH="/bin:/sbin"
+    mkdir -p /proc /sys /dev /tmp
+    mount -t proc proc /proc
+    mount -t sysfs sysfs /sys
+    mount -t devtmpfs devtmpfs /dev
+    mount -t tmpfs -o size=32m tmpfs /tmp
+
+    while IFS= read -r mod; do
+      [ -z "$mod" ] && continue
+      insmod "/lib/modules/$mod.ko" 2>/dev/null || true
+    done < /lib/modules/load-order.txt
+
+    /bin/curie-kvm-vmm-probe-guest
+    rc="$?"
+    echo "${sentinel}$rc"
+    sync
+    poweroff -f
+  '';
+
+  kvmVmmInitrd =
+    runCommand "curie-kvm-vmm-oracle-initrd"
+      {
+        nativeBuildInputs = [
+          pkgs.cpio
+          pkgs.gzip
+          pkgs.xz
+          pkgs.zstd
+          python3
+        ];
+      }
+      ''
+        mkdir -p root/bin root/sbin root/proc root/sys root/dev root/tmp root/lib/modules
+        cp ${pkgs.pkgsStatic.busybox}/bin/busybox root/bin/busybox
+        cp ${kvmVmmGuestBin}/bin/curie-kvm-vmm-probe-guest root/bin/curie-kvm-vmm-probe-guest
+        chmod 755 root/bin/curie-kvm-vmm-probe-guest
+        cp ${kvmVmmInitScript} root/init
+        chmod 755 root/init
+
+        python3 - "${kernel.modules}/lib/modules/${kernel.modDirVersion}" "root/lib/modules" <<'PY'
+        from pathlib import Path
+        import shutil
+        import subprocess
+        import sys
+
+        mod_dir = Path(sys.argv[1])
+        out_dir = Path(sys.argv[2])
+        dep_map: dict[str, list[str]] = {}
+        name_to_rel: dict[str, str] = {}
+
+        for line in (mod_dir / "modules.dep").read_text(encoding="utf-8").splitlines():
+            if ":" not in line:
+                continue
+            target, deps = line.split(":", 1)
+            target = target.strip()
+            dep_map[target] = [d.strip() for d in deps.split() if d.strip()]
+            stem = Path(target).name.split(".ko", 1)[0].replace("-", "_")
+            name_to_rel[stem] = target
+
+        roots = ["kvm", "kvm_amd", "kvm_intel"]
+        visited: set[str] = set()
+        order: list[str] = []
+
+        def dfs(rel: str) -> None:
+            if rel in visited:
+                return
+            visited.add(rel)
+            for dep in dep_map.get(rel, []):
+                dfs(dep)
+            order.append(rel)
+
+        for r in roots:
+            if r in name_to_rel:
+                dfs(name_to_rel[r])
+
+        names: list[str] = []
+        for rel in order:
+            src = mod_dir / rel
+            stem = src.name.split(".ko", 1)[0]
+            dst = out_dir / f"{stem}.ko"
+            if src.name.endswith(".ko.xz"):
+                with dst.open("wb") as fh:
+                    subprocess.run(["xz", "-dc", str(src)], stdout=fh, check=True)
+            elif src.name.endswith(".ko.zst"):
+                with dst.open("wb") as fh:
+                    subprocess.run(["zstd", "-dc", str(src)], stdout=fh, check=True)
+            else:
+                shutil.copyfile(src, dst)
+            names.append(stem)
+
+        (out_dir / "load-order.txt").write_text("\n".join(names) + "\n", encoding="utf-8")
+        PY
+
+        (cd root && find . | sort | cpio -o -H newc --quiet -R 0:0) | gzip -9 > "$out"
+      '';
+
+  kvmVmmGuest = runCommand "curie-kvm-vmm-oracle-guest" { } ''
+    mkdir -p $out
+    ln -s ${vmlinux} $out/vmlinux
+    ln -s ${kvmVmmInitrd} $out/initrd
+  '';
+
   qemuDebug = writeShellScriptBin "curie-qemu-debug" ''
     export PATH="${
       lib.makeBinPath (
@@ -304,6 +421,7 @@ let
     export CURIE_GPU_INPUT_GUEST="''${CURIE_GPU_INPUT_GUEST:-${gpuInputGuest}}"
     export CURIE_GPU_INPUT_MOSS_ROOTFS="''${CURIE_GPU_INPUT_MOSS_ROOTFS:-${gpuInputMossRootfs}}"
     export CURIE_ZFS_BOOT_MOSS_ROOTFS="''${CURIE_ZFS_BOOT_MOSS_ROOTFS:-${zfsBootMossRootfs}}"
+    export CURIE_KVM_VMM_GUEST="''${CURIE_KVM_VMM_GUEST:-${kvmVmmGuest}}"
     exec ${python3}/bin/python3 -B ${pyLib}/curie_qemu_debug.py --gdb-script ${pyLib}/gdb_moss.py "$@"
   '';
 
@@ -328,6 +446,8 @@ in
     gpuInputGuestBin
     gpuInputMossRootfs
     zfsBootMossRootfs
+    kvmVmmGuest
+    kvmVmmGuestBin
     symbolizeCli
     zfsSandbox
     ;

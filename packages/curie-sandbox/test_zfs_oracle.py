@@ -170,6 +170,30 @@ class ZfsOracleTests(unittest.TestCase):
             vi_plan = json.loads(buf4.getvalue())
             self.assertTrue(vi_plan["request"]["readonly"])
 
+            buf5 = io.StringIO()
+            with redirect_stdout(buf5):
+                rc5 = czo.main(
+                    [
+                        "--guest-dir",
+                        str(guest),
+                        "--dry-run",
+                        "verify-image",
+                        str(Path(td) / "d0.img"),
+                        "--extra-disk",
+                        str(Path(td) / "d1.img"),
+                        "--extra-disk",
+                        str(Path(td) / "d2.img"),
+                        "--raw-key-file",
+                        str(Path(td) / "raw.key"),
+                    ]
+                )
+            self.assertEqual(rc5, 0)
+            multi_plan = json.loads(buf5.getvalue())
+            self.assertEqual(multi_plan["request"]["disk_count"], 3)
+            self.assertTrue(multi_plan["request"]["has_raw_key"])
+            self.assertEqual(len(multi_plan["pool_imgs"]), 3)
+            self.assertGreaterEqual(multi_plan["exchange_mb"], 256)
+
 
 if __name__ == "__main__":
     unittest.main()

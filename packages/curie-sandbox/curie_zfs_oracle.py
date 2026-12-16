@@ -288,10 +288,22 @@ def build_parser() -> argparse.ArgumentParser:
         ("verify-image", "Read-only import + zdb -bbcc verification of a Moss-written pool image inside real OpenZFS"),
     ):
         p_ver = sub.add_parser(sub_name, help=sub_help)
-        p_ver.add_argument("pool_img", help="Path to pool .img file to verify")
+        p_ver.add_argument("pool_img", nargs="+", help="Path(s) to pool .img file(s) to verify")
+        p_ver.add_argument(
+            "--extra-disk",
+            action="append",
+            default=[],
+            help="Additional pool vdev .img file (repeatable for raidz1/mirror pools)",
+        )
         p_ver.add_argument("--out", default=None, help="Optional output path for verify-report.json")
         p_ver.add_argument("--pool-name", default=None, help="Expected pool name (auto-detected if omitted)")
-        p_ver.add_argument("--key", default=None, help="Optional raw encryption key file to load before mount/scrub")
+        p_ver.add_argument(
+            "--key",
+            "--raw-key-file",
+            dest="key",
+            default=None,
+            help="Optional raw encryption key file to load before mount/scrub",
+        )
         p_ver.add_argument("--passphrase", default=None, help="Optional encryption passphrase to load")
     return ap
 
@@ -382,18 +394,24 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
 
     if args.command in ("verify", "verify-image"):
-        pool_src = Path(args.pool_img).resolve()
-        if not args.dry_run and not pool_src.is_file():
-            sys.stderr.write(f"curie-zfs-oracle: missing pool image: {pool_src}\n")
-            return 2
+        pool_srcs = [Path(p).resolve() for p in args.pool_img] + [Path(p).resolve() for p in args.extra_disk]
+        if not args.dry_run:
+            for pool_src in pool_srcs:
+                if not pool_src.is_file():
+                    sys.stderr.write(f"curie-zfs-oracle: missing pool image: {pool_src}\n")
+                    return 2
         request = {
             "mode": "verify",
             "readonly": args.command == "verify-image",
             "pool_name": args.pool_name,
+            "disk_count": len(pool_srcs),
             "has_raw_key": bool(args.key),
             "passphrase": args.passphrase,
         }
-        pool_mb = max(64, int((pool_src.stat().st_size if pool_src.is_file() else 64 * 1024 * 1024) / (1024 * 1024)) + 1)
+        pool_mb = sum(
+            max(64, int((p.stat().st_size if p.is_file() else 64 * 1024 * 1024) / (1024 * 1024)) + 1)
+            for p in pool_srcs
+        )
         exchange_mb = max(128, pool_mb + 64)
 
         if args.dry_run:
@@ -402,7 +420,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     {
                         "dry_run": True,
                         "request": {k: ("<redacted>" if k == "passphrase" and v else v) for k, v in request.items()},
-                        "pool_img": str(pool_src),
+                        "pool_img": str(pool_srcs[0]),
+                        "pool_imgs": [str(p) for p in pool_srcs],
                         "exchange_mb": exchange_mb,
                     },
                     indent=2,
@@ -415,7 +434,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             stage = work / "stage"
             stage.mkdir()
             (stage / "request.json").write_text(json.dumps(request, indent=2), encoding="utf-8")
-            shutil.copyfile(pool_src, stage / "pool.img")
+            shutil.copyfile(pool_srcs[0], stage / "pool.img")
+            for idx, extra_src in enumerate(pool_srcs[1:], start=1):
+                shutil.copyfile(extra_src, stage / f"pool-{idx}.img")
             if args.key:
                 shutil.copyfile(Path(args.key), stage / "verify.key")
 
