@@ -317,13 +317,46 @@ int main(int argc, char **argv) {
     memset(&uts, 0, sizeof(uts));
     uname(&uts);
 
+    /* 8. Lightweight telemetry surface probe (/proc/moss_trace MOSSTRC1, /proc/moss_wire, perf_event_open) */
+    const char *moss_trace_magic = "null";
+    int mt_fd = open("/proc/moss_trace", O_RDONLY | O_CLOEXEC);
+    if (mt_fd >= 0) {
+        char hdr[8] = {0};
+        ssize_t rn = read(mt_fd, hdr, sizeof(hdr));
+        close(mt_fd);
+        moss_trace_magic = (rn == 8 && memcmp(hdr, "MOSSTRC1", 8) == 0) ? "true" : "false";
+    }
+    const char *moss_wire_present = "null";
+    int mw_fd = open("/proc/moss_wire", O_RDONLY | O_CLOEXEC);
+    if (mw_fd >= 0) {
+        char wbuf[16] = {0};
+        ssize_t wn = read(mw_fd, wbuf, sizeof(wbuf));
+        close(mw_fd);
+        moss_wire_present = (wn > 0) ? "true" : "false";
+    }
+    uint8_t pe_attr[136];
+    memset(pe_attr, 0, sizeof(pe_attr));
+    uint32_t pe_type = 1U; /* PERF_TYPE_SOFTWARE */
+    uint32_t pe_size = (uint32_t)sizeof(pe_attr);
+    memcpy(pe_attr + 0, &pe_type, 4);
+    memcpy(pe_attr + 4, &pe_size, 4);
+#ifndef SYS_perf_event_open
+#define SYS_perf_event_open 298
+#endif
+    long pe_fd = syscall(SYS_perf_event_open, pe_attr, 0, -1, -1, 0);
+    int pe_ok = (pe_fd >= 0);
+    if (pe_fd >= 0) {
+        close((int)pe_fd);
+    }
+
     printf(
         "CURIE_PERF_BENCH_JSON={\"sysname\":\"%s\",\"release\":\"%s\","
         "\"boot_to_pid1_ms\":%.3f,\"getpid_ns\":%.2f,\"pipe_ctx_switch_us\":%.2f,"
         "\"fork_exec_us\":%.2f,\"mmap_pagefault_us\":%.2f,"
         "\"tmpfs_io_mb_s\":%.2f,\"fsync_us\":%.2f,"
         "\"cyclictest\":{\"p50_us\":%llu,\"p99_us\":%llu,\"p999_us\":%llu},"
-        "\"segv_checkpoint\":{\"moss_supported\":%s,\"latency_ns\":%.2f}}\n",
+        "\"segv_checkpoint\":{\"moss_supported\":%s,\"latency_ns\":%.2f},"
+        "\"telemetry\":{\"moss_trace_magic\":%s,\"moss_wire_present\":%s,\"perf_event_open_ok\":%s}}\n",
         uts.sysname,
         uts.release,
         boot_to_pid1_ms,
@@ -337,7 +370,10 @@ int main(int argc, char **argv) {
         (unsigned long long)cyc_p99,
         (unsigned long long)cyc_p999,
         moss_fp ? "true" : "false",
-        segv_ns
+        segv_ns,
+        moss_trace_magic,
+        moss_wire_present,
+        pe_ok ? "true" : "false"
     );
     printf("CURIE_FC_EXIT=0\n");
     fflush(stdout);

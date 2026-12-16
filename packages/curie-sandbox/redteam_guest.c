@@ -1063,6 +1063,83 @@ static struct case_result test_large_fd_dos_bounds_enforced(void) {
     return ok("large/negative fd DoS bounds rejected fail-closed");
 }
 
+static struct case_result test_sigaltstack_bounds_and_invalid_flags(void) {
+    static uint8_t small_buf[256];
+    stack_t small_ss = {.ss_sp = small_buf, .ss_size = 128, .ss_flags = 0};
+    errno = 0;
+    if (sigaltstack(&small_ss, NULL) != -1 || (errno != ENOMEM && errno != EINVAL)) {
+        return fail_msg(errno, "sigaltstack(<MINSIGSTKSZ) did not fail with ENOMEM/EINVAL");
+    }
+
+    static uint8_t ok_buf[65536];
+    stack_t bad_flags_ss = {.ss_sp = ok_buf, .ss_size = sizeof(ok_buf), .ss_flags = 0x4000};
+    errno = 0;
+    if (sigaltstack(&bad_flags_ss, NULL) != -1 || errno != EINVAL) {
+        return fail_msg(errno, "sigaltstack(invalid flags) did not fail with EINVAL");
+    }
+
+    stack_t dis_ss = {.ss_sp = NULL, .ss_size = 0, .ss_flags = SS_DISABLE};
+    (void)sigaltstack(&dis_ss, NULL);
+    return ok("sigaltstack undersized and invalid flags rejected cleanly");
+}
+
+static struct case_result test_noexec_mount_mmap_exec_denied(void) {
+    (void)mkdir("/tmp/rt_noexec", 0755);
+    pid_t pid = fork();
+    if (pid < 0) {
+        return fail_msg(errno, "fork failed");
+    }
+    if (pid == 0) {
+        if (unshare(CLONE_NEWNS) != 0) {
+            _exit(10);
+        }
+        (void)mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL);
+        if (mount("none", "/tmp/rt_noexec", "tmpfs", MS_NOEXEC, NULL) != 0) {
+            _exit(11);
+        }
+        int fd = open("/tmp/rt_noexec/bin", O_CREAT | O_RDWR | O_TRUNC | O_CLOEXEC, 0755);
+        if (fd < 0) _exit(12);
+        if (ftruncate(fd, 4096) != 0) {
+            close(fd);
+            _exit(13);
+        }
+        errno = 0;
+        void *m1 = mmap(NULL, 4096, PROT_READ | PROT_EXEC, MAP_SHARED, fd, 0);
+        int e1 = errno;
+        if (m1 != MAP_FAILED) {
+            munmap(m1, 4096);
+            close(fd);
+            _exit(20);
+        }
+        if (e1 != EPERM && e1 != EACCES) {
+            close(fd);
+            _exit(21);
+        }
+        void *m2 = mmap(NULL, 4096, PROT_READ, MAP_SHARED, fd, 0);
+        if (m2 == MAP_FAILED) {
+            close(fd);
+            _exit(14);
+        }
+        errno = 0;
+        int mp = mprotect(m2, 4096, PROT_READ | PROT_EXEC);
+        int e2 = errno;
+        munmap(m2, 4096);
+        close(fd);
+        if (mp == 0) _exit(22);
+        if (e2 != EPERM && e2 != EACCES) _exit(23);
+        _exit(0);
+    }
+    int st = 0;
+    if (waitpid(pid, &st, 0) != pid) {
+        return fail_msg(errno, "waitpid failed");
+    }
+    (void)rmdir("/tmp/rt_noexec");
+    if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) {
+        return fail_msg(WIFEXITED(st) ? WEXITSTATUS(st) : 0, "MS_NOEXEC mmap/mprotect(PROT_EXEC) was not denied");
+    }
+    return ok("MS_NOEXEC tmpfs mmap/mprotect(PROT_EXEC) denied with EPERM");
+}
+
 struct test_case {
     const char *name;
     const char *category;
@@ -1092,6 +1169,8 @@ static const struct test_case CASES[] = {
     {"rlimit_nofile_enforced", "priv", test_rlimit_nofile_enforced},
     {"mount_ns_private_isolation", "priv", test_mount_ns_private_isolation},
     {"large_fd_dos_bounds_enforced", "priv", test_large_fd_dos_bounds_enforced},
+    {"sigaltstack_bounds_and_invalid_flags", "process", test_sigaltstack_bounds_and_invalid_flags},
+    {"noexec_mount_mmap_exec_denied", "mm", test_noexec_mount_mmap_exec_denied},
 };
 
 /* =========== M7.8b Multi-Threaded Syscall / IOCTL Race Torture ========== */
