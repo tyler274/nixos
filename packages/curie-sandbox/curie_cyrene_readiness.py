@@ -20,6 +20,8 @@ import subprocess
 import sys
 from typing import Sequence
 
+from curie_redteam import compare_with_ratchet
+
 
 def build_suite_commands(args: argparse.Namespace) -> dict[str, list[str]]:
     cmds: dict[str, list[str]] = {}
@@ -76,8 +78,8 @@ def check_redteam_coverage(report: dict, *, is_moss: bool) -> str | None:
     # Check the inventory, not a new pass threshold: Linux can skip cases and
     # the differential runner already enforces the committed Moss ratchet.
     ratchet = Path(os.environ.get("CURIE_REDTEAM_RATCHET", Path(__file__).with_name("security-ratchet.json")))
-    baseline = json.loads(ratchet.read_text(encoding="utf-8"))["cases"]
-    expected = set(baseline)
+    baseline = json.loads(ratchet.read_text(encoding="utf-8"))
+    expected = set(baseline["cases"])
     targets = ("linux", "moss") if is_moss else ("linux",)
     for target in targets:
         result = report.get(target)
@@ -92,12 +94,15 @@ def check_redteam_coverage(report: dict, *, is_moss: bool) -> str | None:
             return f"Invalid {target} conformance status"
         if result.get("passed") != statuses.count("pass"):
             return f"Inconsistent {target} conformance pass count"
+        if target == "linux" and "fail" in statuses:
+            return "Linux conformance failed"
     if is_moss:
         diff = report.get("diff")
-        summary = diff.get("summary") if isinstance(diff, dict) else None
-        required = sum(status == "pass" for status in baseline.values())
-        if not isinstance(summary, dict) or summary.get("ratchet_required") != required:
+        comparison = compare_with_ratchet(report["moss"], baseline, report["linux"])
+        if not isinstance(diff, dict) or diff.get("summary") != comparison["summary"]:
             return "Missing or inconsistent security ratchet comparison"
+        if diff.get("passed") is not True or not comparison["passed"]:
+            return "Security ratchet comparison failed"
     return None
 
 

@@ -128,6 +128,9 @@ class CurieCyreneReadinessTests(unittest.TestCase):
         self.assertFalse(run({"linux": linux})["overall_passed"])
         self.assertFalse(run({**report, "linux": {**linux, "passed": 26}})["overall_passed"])
 
+        failed = {**linux, "cases": [{**linux["cases"][0], "status": "fail"}, *linux["cases"][1:]]}
+        self.assertFalse(run({**report, "linux": failed})["overall_passed"])
+
         diff = crt.compare_with_ratchet(moss, ratchet, linux)
         report.update(moss=moss, diff=diff, passed=diff["passed"])
         summary = run(report, is_moss=True)
@@ -136,6 +139,11 @@ class CurieCyreneReadinessTests(unittest.TestCase):
         self.assertIn(f"known gaps={ratchet['total'] - required}, required={required}", ccr.render_markdown_summary(summary))
         self.assertFalse(run({**report, "diff": {}}, is_moss=True)["overall_passed"])
         self.assertFalse(run({**report, "moss": {}}, is_moss=True)["overall_passed"])
+        for field in ("target_passed", "target_total", "linux_passed", "regressions", "known_gaps"):
+            with self.subTest(field=field):
+                stale = {**diff, "summary": {**diff["summary"], field: diff["summary"][field] + 1}}
+                self.assertFalse(run({**report, "diff": stale}, is_moss=True)["overall_passed"])
+        self.assertFalse(run({**report, "diff": {**diff, "passed": False}}, is_moss=True)["overall_passed"])
 
     def test_include_desktop_runtime_dry_run(self):
         buf = io.StringIO()
