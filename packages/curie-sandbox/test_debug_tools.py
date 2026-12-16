@@ -274,6 +274,99 @@ class QemuDebugTests(unittest.TestCase):
             rc_missing = cqd.main(["--kernel", str(kernel), "--zfs-disk", str(missing)])
             self.assertEqual(rc_missing, 2)
 
+    def test_gpu_input_oracle_dry_run_and_json_parser(self):
+        sample = (
+            "[    0.500] virtio_gpu loaded\r\n"
+            'CURIE_GPU_INPUT_ORACLE_JSON={"passed":true,'
+            '"drm":{"passed":true,"errno":0,"driver":"virtio_gpu","connectors":1,"crtcs":1,"dumb_handle":1,"detail":"ok"},'
+            '"uinput":{"passed":true,"errno":0,"event_dev":"/dev/input/event0","events_read":4,"detail":"ok"}}\r\n'
+            "CURIE_FC_EXIT=0\r\n"
+        )
+        parsed = cqd.parse_gpu_input_oracle_json(sample)
+        self.assertIsNotNone(parsed)
+        assert parsed is not None
+        self.assertTrue(parsed["passed"])
+        self.assertEqual(parsed["drm"]["driver"], "virtio_gpu")
+        self.assertEqual(parsed["uinput"]["event_dev"], "/dev/input/event0")
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            guest = root / "guest"
+            guest.mkdir()
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = cqd.main(
+                    [
+                        "--gpu-input-oracle",
+                        "--linux-oracle",
+                        "--gpu-input-guest",
+                        str(guest),
+                        "--dry-run",
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            plan = json.loads(buf.getvalue())
+            self.assertEqual(plan["mode"], "gpu-input-oracle-linux")
+            self.assertTrue(any("virtio-gpu-pci" in t for t in plan["command"]))
+            self.assertNotIn("-S", plan["command"])
+
+            moss = root / "moss.elf"
+            moss_img = root / "moss.ext4"
+            buf2 = io.StringIO()
+            with redirect_stdout(buf2):
+                rc = cqd.main(
+                    [
+                        "--moss-drm-uinput-test",
+                        "--kernel",
+                        str(moss),
+                        "--gpu-input-moss-rootfs",
+                        str(moss_img),
+                        "--dry-run",
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            plan2 = json.loads(buf2.getvalue())
+            self.assertEqual(plan2["mode"], "gpu-input-oracle-moss")
+            self.assertTrue(any("--drm-uinput-smoke" in t for t in plan2["command"]))
+            self.assertTrue(any("virtio-gpu-pci" in t for t in plan2["command"]))
+
+            # Verify read-only 0444 --gpu-input-moss-rootfs is copied to a writable ephemeral file at runtime.
+            moss.write_bytes(b"\x7fELF")
+            moss_img.write_bytes(b"EXT4")
+            moss_img.chmod(0o444)
+            fake_kvm = root / "kvm"
+            fake_kvm.write_bytes(b"")
+            fake_qemu = root / "qemu-check-rw"
+            fake_qemu.write_text(
+                "#!/usr/bin/env python3\n"
+                "import os, sys\n"
+                "for a in sys.argv[1:]:\n"
+                "    if a.startswith('id=vblk0,file='):\n"
+                "        p = a.split('file=', 1)[1].split(',', 1)[0]\n"
+                "        assert os.access(p, os.W_OK), f'not writable: {p}'\n"
+                "print('CURIE_FC_EXIT=0')\n",
+                encoding="utf-8",
+            )
+            fake_qemu.chmod(fake_qemu.stat().st_mode | stat.S_IXUSR)
+            try:
+                rc_rw = cqd.main(
+                    [
+                        "--moss-drm-uinput-test",
+                        "--kernel",
+                        str(moss),
+                        "--gpu-input-moss-rootfs",
+                        str(moss_img),
+                        "--qemu-bin",
+                        str(fake_qemu),
+                        "--kvm-device",
+                        str(fake_kvm),
+                        "--quiet",
+                    ]
+                )
+                self.assertEqual(rc_rw, 0)
+            finally:
+                moss_img.chmod(0o644)
+
 
 class GdbMossHelperTests(unittest.TestCase):
     def test_canonical_and_pf_error_decoding(self):

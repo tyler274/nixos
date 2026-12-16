@@ -126,6 +126,143 @@ let
     exec ${python3}/bin/python3 -B ${pyLib}/curie_firecracker.py "$@"
   '';
 
+  gpuInputGuestBin = pkgs.pkgsStatic.stdenv.mkDerivation {
+    pname = "curie-gpu-input-oracle-guest-bin";
+    version = "0.1.0";
+    dontUnpack = true;
+    buildPhase = ''
+      $CC -O2 -Wall -Wextra -Werror -static ${./gpu_input_oracle_guest.c} -o curie-gpu-input-oracle-guest
+    '';
+    installPhase = ''
+      mkdir -p $out/bin
+      cp curie-gpu-input-oracle-guest $out/bin/curie-gpu-input-oracle-guest
+    '';
+  };
+
+  gpuInputInitScript = pkgs.writeScript "curie-gpu-input-init" ''
+    #!/bin/busybox sh
+    /bin/busybox --install -s /bin
+    export PATH="/bin:/sbin"
+    mkdir -p /proc /sys /dev /tmp
+    mount -t proc proc /proc
+    mount -t sysfs sysfs /sys
+    mount -t devtmpfs devtmpfs /dev
+    mount -t tmpfs -o size=32m tmpfs /tmp
+
+    while IFS= read -r mod; do
+      [ -z "$mod" ] && continue
+      insmod "/lib/modules/$mod.ko" || true
+    done < /lib/modules/load-order.txt
+
+    i=0
+    while [ ! -e /dev/dri/card0 ] && [ "$i" -lt 60 ]; do
+      sleep 0.05
+      i=$((i + 1))
+    done
+
+    /bin/curie-gpu-input-oracle-guest
+    rc="$?"
+    echo "${sentinel}$rc"
+    sync
+    poweroff -f
+  '';
+
+  gpuInputInitrd =
+    runCommand "curie-gpu-input-oracle-initrd"
+      {
+        nativeBuildInputs = [
+          pkgs.cpio
+          pkgs.gzip
+          pkgs.xz
+          pkgs.zstd
+          python3
+        ];
+      }
+      ''
+        mkdir -p root/bin root/sbin root/proc root/sys root/dev root/tmp root/lib/modules
+        cp ${pkgs.pkgsStatic.busybox}/bin/busybox root/bin/busybox
+        cp ${gpuInputGuestBin}/bin/curie-gpu-input-oracle-guest root/bin/curie-gpu-input-oracle-guest
+        chmod 755 root/bin/curie-gpu-input-oracle-guest
+        cp ${gpuInputInitScript} root/init
+        chmod 755 root/init
+
+        python3 - "${kernel.modules}/lib/modules/${kernel.modDirVersion}" "root/lib/modules" <<'PY'
+        from pathlib import Path
+        import shutil
+        import subprocess
+        import sys
+
+        mod_dir = Path(sys.argv[1])
+        out_dir = Path(sys.argv[2])
+        dep_map: dict[str, list[str]] = {}
+        name_to_rel: dict[str, str] = {}
+
+        for line in (mod_dir / "modules.dep").read_text(encoding="utf-8").splitlines():
+            if ":" not in line:
+                continue
+            target, deps = line.split(":", 1)
+            target = target.strip()
+            dep_map[target] = [d.strip() for d in deps.split() if d.strip()]
+            stem = Path(target).name.split(".ko", 1)[0].replace("-", "_")
+            name_to_rel[stem] = target
+
+        roots = ["virtio_pci", "virtio_gpu", "uinput", "evdev"]
+        visited: set[str] = set()
+        order: list[str] = []
+
+        def dfs(rel: str) -> None:
+            if rel in visited:
+                return
+            visited.add(rel)
+            for dep in dep_map.get(rel, []):
+                dfs(dep)
+            order.append(rel)
+
+        for r in roots:
+            if r in name_to_rel:
+                dfs(name_to_rel[r])
+
+        names: list[str] = []
+        for rel in order:
+            src = mod_dir / rel
+            stem = src.name.split(".ko", 1)[0]
+            dst = out_dir / f"{stem}.ko"
+            if src.name.endswith(".ko.xz"):
+                with dst.open("wb") as fh:
+                    subprocess.run(["xz", "-dc", str(src)], stdout=fh, check=True)
+            elif src.name.endswith(".ko.zst"):
+                with dst.open("wb") as fh:
+                    subprocess.run(["zstd", "-dc", str(src)], stdout=fh, check=True)
+            else:
+                shutil.copyfile(src, dst)
+            names.append(stem)
+
+        (out_dir / "load-order.txt").write_text("\n".join(names) + "\n", encoding="utf-8")
+        PY
+
+        (cd root && find . | sort | cpio -o -H newc --quiet -R 0:0) | gzip -9 > "$out"
+      '';
+
+  gpuInputGuest = runCommand "curie-gpu-input-oracle-guest" { } ''
+    mkdir -p $out
+    ln -s ${vmlinux} $out/vmlinux
+    ln -s ${gpuInputInitrd} $out/initrd
+  '';
+
+  gpuInputMossRootfs =
+    runCommand "curie-gpu-input-moss-rootfs.ext4"
+      {
+        nativeBuildInputs = [ pkgs.e2fsprogs ];
+      }
+      ''
+        mkdir -p rootfs/bin rootfs/sbin rootfs/dev rootfs/tmp rootfs/proc rootfs/sys rootfs/etc
+        chmod 1777 rootfs/tmp
+        cp ${gpuInputGuestBin}/bin/curie-gpu-input-oracle-guest rootfs/sbin/init
+        chmod 0755 rootfs/sbin/init
+        ln -s /sbin/init rootfs/bin/init
+        mkfs.ext4 -F -q -d rootfs "$out" 16M
+      '';
+
   qemuDebug = writeShellScriptBin "curie-qemu-debug" ''
     export PATH="${
       lib.makeBinPath (
@@ -137,6 +274,8 @@ let
         ++ symbolizerBins
       )
     }:$PATH"
+    export CURIE_GPU_INPUT_GUEST="''${CURIE_GPU_INPUT_GUEST:-${gpuInputGuest}}"
+    export CURIE_GPU_INPUT_MOSS_ROOTFS="''${CURIE_GPU_INPUT_MOSS_ROOTFS:-${gpuInputMossRootfs}}"
     exec ${python3}/bin/python3 -B ${pyLib}/curie_qemu_debug.py --gdb-script ${pyLib}/gdb_moss.py "$@"
   '';
 
@@ -157,6 +296,9 @@ in
     rootfs
     runner
     qemuDebug
+    gpuInputGuest
+    gpuInputGuestBin
+    gpuInputMossRootfs
     symbolizeCli
     zfsSandbox
     ;
