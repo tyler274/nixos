@@ -287,6 +287,18 @@
         curieRtBench = curieRtBench.curie-rt-bench;
         curieQemuDebug = curieQemuDebugWrapped;
       };
+      curieDiffFuzz = import ./packages/curie-sandbox/diff-fuzz.nix {
+        lib = nixpkgs.lib;
+        pkgs = pinnedPkgs;
+        curieFirecracker = curieSandbox.curie-firecracker;
+      };
+      curieChaosMonkey = import ./packages/curie-sandbox/chaos-monkey.nix {
+        lib = nixpkgs.lib;
+        pkgs = pinnedPkgs;
+        curieFirecracker = curieSandbox.curie-firecracker;
+        curieZfsOracle = curieZfsOracle.curie-zfs-oracle;
+        curieQemuDebug = curieQemuDebugWrapped;
+      };
       cyreneSproutVerification = import ./tests/cyrene-sprout-eval.nix {
         pkgs = pinnedPkgs;
         inherit nixpkgs inputs system;
@@ -349,6 +361,18 @@
         inherit (curieCyreneReadiness)
           curie-cyrene-readiness
           ;
+        inherit (curieDiffFuzz)
+          curie-diff-fuzz
+          curie-diff-fuzz-guest
+          curie-diff-fuzz-guest-bin
+          curie-diff-fuzz-moss-rootfs
+          ;
+        inherit (curieChaosMonkey)
+          curie-chaos-monkey
+          curie-chaos-monkey-guest
+          curie-chaos-monkey-guest-bin
+          curie-chaos-monkey-moss-rootfs
+          ;
         cyrene-sprout-ovmf-test = cyreneSproutVerification.ovmfTest;
         sprout-nixos-tool-elyld = cyreneSproutVerification.sproutNixosToolElyld;
       };
@@ -410,6 +434,14 @@
         curie-cyrene-readiness = {
           type = "app";
           program = "${curieCyreneReadiness.curie-cyrene-readiness}/bin/curie-cyrene-readiness";
+        };
+        curie-diff-fuzz = {
+          type = "app";
+          program = "${curieDiffFuzz.curie-diff-fuzz}/bin/curie-diff-fuzz";
+        };
+        curie-chaos-monkey = {
+          type = "app";
+          program = "${curieChaosMonkey.curie-chaos-monkey}/bin/curie-chaos-monkey";
         };
         cyrene-sprout-ovmf-test = {
           type = "app";
