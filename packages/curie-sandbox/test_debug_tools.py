@@ -5,6 +5,7 @@ import io
 import json
 from pathlib import Path
 import stat
+import sys
 import tempfile
 import unittest
 
@@ -338,7 +339,7 @@ class QemuDebugTests(unittest.TestCase):
             fake_kvm.write_bytes(b"")
             fake_qemu = root / "qemu-check-rw"
             fake_qemu.write_text(
-                "#!/usr/bin/env python3\n"
+                f"#!{sys.executable}\n"
                 "import os, sys\n"
                 "for a in sys.argv[1:]:\n"
                 "    if a.startswith('id=vblk0,file='):\n"
