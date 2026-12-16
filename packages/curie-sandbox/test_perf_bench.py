@@ -120,6 +120,42 @@ class PerfBenchTests(unittest.TestCase):
             self.assertEqual(manifest["tool"], "curie-perf-bench")
             self.assertTrue(manifest["passed"])
 
+    def test_diff_reports_cli_and_regression(self):
+        base_rep = {
+            "passed": True,
+            "linux": {
+                "boot_to_pid1_ms": 100.0,
+                "getpid_ns": 200.0,
+                "pipe_ctx_switch_us": 10.0,
+                "fork_exec_us": 500.0,
+                "mmap_pagefault_us": 2.0,
+                "tmpfs_io_mb_s": 1000.0,
+                "fsync_us": 5.0,
+                "cyclictest": {"p99_us": 100},
+                "segv_checkpoint": {"moss_supported": True, "latency_ns": 1000.0},
+            },
+        }
+        cand_ok = json.loads(json.dumps(base_rep))
+        cand_ok["linux"]["getpid_ns"] = 250.0
+        res_ok = cpb.diff_perf_reports(base_rep, cand_ok, tolerance=3.0)
+        self.assertTrue(res_ok["passed"])
+        self.assertEqual(res_ok["deltas"]["getpid_ns"]["delta"], 50.0)
+
+        with tempfile.TemporaryDirectory() as td:
+            bp = Path(td) / "base.json"
+            cp = Path(td) / "cand.json"
+            bp.write_text(json.dumps(base_rep), encoding="utf-8")
+            cand_bad = json.loads(json.dumps(base_rep))
+            cand_bad["linux"]["getpid_ns"] = 2000.0
+            cp.write_text(json.dumps(cand_bad), encoding="utf-8")
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = cpb.main(["--diff-reports", str(bp), str(cp)])
+            self.assertEqual(rc, 1)
+            out = json.loads(buf.getvalue())
+            self.assertFalse(out["passed"])
+            self.assertTrue(out["deltas"]["getpid_ns"]["regressed"])
+
 
 if __name__ == "__main__":
     unittest.main()

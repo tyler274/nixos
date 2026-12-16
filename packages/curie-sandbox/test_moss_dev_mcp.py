@@ -33,6 +33,7 @@ class MossDevMcpTests(unittest.TestCase):
                 "run_redteam_suite",
                 "triage_security_repro",
                 "audit_unsafe_tcb",
+                "diff_perf_reports",
             },
         )
 
@@ -336,6 +337,60 @@ class MossDevMcpTests(unittest.TestCase):
             ap = json.loads(aud["result"]["content"][0]["text"])
             self.assertTrue(ap["passed"])
             self.assertEqual(ap["stdout_tail"], ["TCB_OK"])
+
+            bp = Path(td) / "base.json"
+            cp = Path(td) / "cand.json"
+            base_m = {
+                "boot_to_pid1_ms": 100.0,
+                "getpid_ns": 200.0,
+                "pipe_ctx_switch_us": 10.0,
+                "fork_exec_us": 500.0,
+                "mmap_pagefault_us": 2.0,
+                "tmpfs_io_mb_s": 1000.0,
+                "fsync_us": 5.0,
+                "cyclictest": {"p99_us": 100},
+                "segv_checkpoint": {"moss_supported": True, "latency_ns": 1000.0},
+            }
+            bp.write_text(json.dumps({"linux": base_m}), encoding="utf-8")
+            cp.write_text(json.dumps({"linux": base_m}), encoding="utf-8")
+            import os, sys
+
+            fake_pb = Path(td) / "curie-perf-bench"
+            pb_script = Path(__file__).resolve().with_name("curie_perf_bench.py")
+            fake_pb.write_text(f"#!/bin/sh\nexec {sys.executable} -B {pb_script} \"$@\"\n", encoding="utf-8")
+            fake_pb.chmod(0o755)
+            old_bin = os.environ.get("CURIE_PERF_BENCH_BIN")
+            os.environ["CURIE_PERF_BENCH_BIN"] = str(fake_pb)
+            try:
+                dresp = mcp.handle_jsonrpc_request(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 22,
+                        "method": "tools/call",
+                        "params": {"name": "diff_perf_reports", "arguments": {"baseline_path": str(bp), "candidate_path": str(cp)}},
+                    }
+                )
+            finally:
+                if old_bin is None:
+                    os.environ.pop("CURIE_PERF_BENCH_BIN", None)
+                else:
+                    os.environ["CURIE_PERF_BENCH_BIN"] = old_bin
+            assert dresp is not None
+            self.assertFalse(dresp["result"]["isError"])
+            dp = json.loads(dresp["result"]["content"][0]["text"])
+            self.assertEqual(dp["returncode"], 0)
+            self.assertTrue(dp["json"]["passed"])
+
+            bad_d = mcp.handle_jsonrpc_request(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 23,
+                    "method": "tools/call",
+                    "params": {"name": "diff_perf_reports", "arguments": {"baseline_path": "../escape", "candidate_path": str(cp)}},
+                }
+            )
+            assert bad_d is not None
+            self.assertTrue(bad_d["result"]["isError"])
 
 
 if __name__ == "__main__":
