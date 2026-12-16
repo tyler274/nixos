@@ -29,6 +29,7 @@
 #include <sys/eventfd.h>
 #include <sys/file.h>
 #include <sys/inotify.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/mount.h>
 #include <sys/prctl.h>
@@ -163,6 +164,30 @@
 #ifndef SYS_rseq
 #define SYS_rseq 334
 #endif
+#ifndef SYS_close_range
+#define SYS_close_range 436
+#endif
+#ifndef SYS_landlock_create_ruleset
+#define SYS_landlock_create_ruleset 444
+#endif
+#ifndef SYS_landlock_add_rule
+#define SYS_landlock_add_rule 445
+#endif
+#ifndef SYS_landlock_restrict_self
+#define SYS_landlock_restrict_self 446
+#endif
+#ifndef SECCOMP_RET_KILL_PROCESS
+#define SECCOMP_RET_KILL_PROCESS 0x80000000U
+#endif
+#ifndef KVM_GET_API_VERSION
+#define KVM_GET_API_VERSION 0xAE00
+#endif
+#ifndef KVM_CREATE_VM
+#define KVM_CREATE_VM 0xAE01
+#endif
+#ifndef KVM_CHECK_EXTENSION
+#define KVM_CHECK_EXTENSION 0xAE03
+#endif
 #ifndef PR_SET_NO_NEW_PRIVS
 #define PR_SET_NO_NEW_PRIVS 38
 #endif
@@ -212,6 +237,15 @@ static struct case_result fail_msg(int err, const char *msg) {
     r.passed = 0;
     r.err = err;
     snprintf(r.detail, sizeof(r.detail), "%s", msg ? msg : "failed");
+    return r;
+}
+
+static struct case_result skip_msg(int err, const char *msg) {
+    struct case_result r;
+    memset(&r, 0, sizeof(r));
+    r.passed = 2; /* skip */
+    r.err = err;
+    snprintf(r.detail, sizeof(r.detail), "%s", msg ? msg : "skipped");
     return r;
 }
 
@@ -2869,6 +2903,246 @@ static const struct test_case CASES[] = {
     {"sys_getrandom_nonzero_entropy", "sys", test_sys_getrandom_nonzero_entropy},
 };
 
+/* =========== 10. M8.1/M8.2 Capability / KVM / Landlock Sandbox ============ */
+
+static struct case_result test_cap_seccomp_strict_allowlist_containment(void) {
+    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) {
+        return fail_msg(errno, "prctl(PR_SET_NO_NEW_PRIVS) failed");
+    }
+    struct sock_filter filter[] = {
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, 0),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_getegid, 11, 0),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_getpid, 11, 0),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_read, 10, 0),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_write, 9, 0),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_close, 8, 0),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_fork, 7, 0),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_clone, 6, 0),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_wait4, 5, 0),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_rt_sigreturn, 4, 0),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_exit, 3, 0),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_exit_group, 2, 0),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (uint32_t)EPERM),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+    };
+    struct sock_fprog prog = {
+        .len = (unsigned short)(sizeof(filter) / sizeof(filter[0])),
+        .filter = filter,
+    };
+    if (syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, 0, &prog) != 0) {
+        return fail_msg(errno, "seccomp strict allowlist install failed");
+    }
+    if (getpid() <= 0) {
+        return fail_msg(errno, "allowed getpid failed under seccomp");
+    }
+    errno = 0;
+    if (syscall(SYS_getuid) != -1 || errno != EPERM) {
+        return fail_msg(errno, "unpermitted SYS_getuid did not return EPERM");
+    }
+    pid_t pid = fork();
+    if (pid < 0) {
+        return fail_msg(errno, "fork under seccomp allowlist failed");
+    }
+    if (pid == 0) {
+        syscall(SYS_getegid);
+        _exit(0);
+    }
+    int st = 0;
+    if (waitpid(pid, &st, 0) != pid || !WIFSIGNALED(st) || WTERMSIG(st) != SIGSYS) {
+        return fail_msg(0, "SECCOMP_RET_KILL_PROCESS did not terminate child with SIGSYS");
+    }
+    return ok("seccomp allowlist EPERM + SECCOMP_RET_KILL_PROCESS");
+}
+
+struct curie_landlock_ruleset_attr {
+    uint64_t handled_access_fs;
+};
+
+struct curie_landlock_path_beneath_attr {
+    uint64_t allowed_access;
+    int32_t parent_fd;
+} __attribute__((packed));
+
+static struct case_result test_cap_landlock_monotonic_drop(void) {
+    const char *dir_ok = "/tmp/curie_ll_ok";
+    const char *file_ok = "/tmp/curie_ll_ok/a.txt";
+    const char *dir_deny = "/tmp/curie_ll_deny";
+    const char *file_deny = "/tmp/curie_ll_deny/b.txt";
+    (void)mkdir(dir_ok, 0755);
+    (void)mkdir(dir_deny, 0755);
+    int fd1 = open(file_ok, O_CREAT | O_WRONLY | O_TRUNC | O_CLOEXEC, 0644);
+    int fd2 = open(file_deny, O_CREAT | O_WRONLY | O_TRUNC | O_CLOEXEC, 0644);
+    if (fd1 >= 0) close(fd1);
+    if (fd2 >= 0) close(fd2);
+
+    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) {
+        return fail_msg(errno, "prctl(PR_SET_NO_NEW_PRIVS) failed");
+    }
+    struct curie_landlock_ruleset_attr attr = {
+        .handled_access_fs = (1ULL << 2) | (1ULL << 1) | (1ULL << 3), /* READ_FILE | WRITE_FILE | READ_DIR */
+    };
+    int rs = (int)syscall(SYS_landlock_create_ruleset, &attr, sizeof(attr), 0);
+    if (rs < 0) {
+        if (errno == ENOSYS || errno == EOPNOTSUPP) {
+            return skip_msg(errno, "Landlock LSM disabled/unsupported in kernel");
+        }
+        return fail_msg(errno, "landlock_create_ruleset failed");
+    }
+    int dir_fd = open(dir_ok, O_PATH | O_CLOEXEC);
+    if (dir_fd < 0) {
+        int e = errno;
+        close(rs);
+        return fail_msg(e, "open O_PATH allowed dir failed");
+    }
+    struct curie_landlock_path_beneath_attr pb = {
+        .allowed_access = (1ULL << 2) | (1ULL << 3), /* READ_FILE | READ_DIR */
+        .parent_fd = dir_fd,
+    };
+    if (syscall(SYS_landlock_add_rule, rs, 1 /* LANDLOCK_RULE_PATH_BENEATH */, &pb, 0) != 0) {
+        int e = errno;
+        close(dir_fd);
+        close(rs);
+        return fail_msg(e, "landlock_add_rule failed");
+    }
+    close(dir_fd);
+    if (syscall(SYS_landlock_restrict_self, rs, 0) != 0) {
+        int e = errno;
+        close(rs);
+        return fail_msg(e, "landlock_restrict_self failed");
+    }
+    close(rs);
+
+    int r_ok = open(file_ok, O_RDONLY | O_CLOEXEC);
+    if (r_ok < 0) {
+        return fail_msg(errno, "Landlock allowed file open failed");
+    }
+    close(r_ok);
+
+    errno = 0;
+    int r_deny = open(file_deny, O_RDONLY | O_CLOEXEC);
+    int deny_err = errno;
+    if (r_deny >= 0) close(r_deny);
+    if (r_deny != -1 || deny_err != EACCES) {
+        return fail_msg(deny_err, "Landlock unpermitted sibling open did not fail with EACCES");
+    }
+
+    /* Monotonic drop: a second ruleset with empty rules blocks even file_ok. */
+    int rs2 = (int)syscall(SYS_landlock_create_ruleset, &attr, sizeof(attr), 0);
+    if (rs2 < 0 || syscall(SYS_landlock_restrict_self, rs2, 0) != 0) {
+        int e = errno;
+        if (rs2 >= 0) close(rs2);
+        return fail_msg(e, "second monotonic landlock_restrict_self failed");
+    }
+    close(rs2);
+    errno = 0;
+    int r_ok2 = open(file_ok, O_RDONLY | O_CLOEXEC);
+    int drop_err = errno;
+    if (r_ok2 >= 0) close(r_ok2);
+    if (r_ok2 != -1 || drop_err != EACCES) {
+        return fail_msg(drop_err, "Landlock monotonic drop did not revoke file_ok");
+    }
+    return ok("Landlock ruleset + EACCES containment + monotonic drop");
+}
+
+static struct case_result test_vmm_dev_kvm_readiness(void) {
+    int fd = open("/dev/kvm", O_RDWR | O_CLOEXEC);
+    if (fd < 0) {
+        if (errno == ENOENT || errno == ENODEV || errno == EPERM || errno == EACCES) {
+            return skip_msg(errno, "/dev/kvm absent in nested L1 microVM");
+        }
+        return fail_msg(errno, "open /dev/kvm failed");
+    }
+    int api = ioctl(fd, KVM_GET_API_VERSION, 0);
+    if (api != 12) {
+        int e = errno;
+        close(fd);
+        return fail_msg(e, "KVM_GET_API_VERSION != 12");
+    }
+    int user_mem = ioctl(fd, KVM_CHECK_EXTENSION, 0 /* KVM_CAP_USER_MEMORY */);
+    int vmfd = ioctl(fd, KVM_CREATE_VM, 0);
+    if (vmfd < 0 || user_mem <= 0) {
+        int e = errno;
+        if (vmfd >= 0) close(vmfd);
+        close(fd);
+        return fail_msg(e, "KVM_CREATE_VM or KVM_CAP_USER_MEMORY failed");
+    }
+    close(vmfd);
+    close(fd);
+    return ok("/dev/kvm API=12 + CREATE_VM + USER_MEMORY ready");
+}
+
+static struct case_result test_cap_fd_close_range_cloexec_hygiene(void) {
+    int keep_p[2] = {-1, -1};
+    int clo_p[2] = {-1, -1};
+    if (pipe(keep_p) != 0 || pipe2(clo_p, O_CLOEXEC) != 0) {
+        return fail_msg(errno, "pipe setup for close_range failed");
+    }
+    if (write(keep_p[1], "KEEP", 4) != 4) {
+        close(keep_p[0]);
+        close(keep_p[1]);
+        close(clo_p[0]);
+        close(clo_p[1]);
+        return fail_msg(errno, "write keep pipe failed");
+    }
+    close(keep_p[1]);
+    int high_fd = dup2(clo_p[0], 20);
+    if (high_fd != 20) {
+        int e = errno;
+        close(keep_p[0]);
+        close(clo_p[0]);
+        close(clo_p[1]);
+        return fail_msg(e, "dup2 high_fd=20 failed");
+    }
+    if (syscall(SYS_close_range, 15U, ~0U, 0U) != 0) {
+        int e = errno;
+        close(high_fd);
+        close(keep_p[0]);
+        close(clo_p[0]);
+        close(clo_p[1]);
+        return fail_msg(e, "close_range(15, ~0) failed");
+    }
+    errno = 0;
+    if (fcntl(20, F_GETFD) != -1 || errno != EBADF) {
+        close(keep_p[0]);
+        close(clo_p[0]);
+        close(clo_p[1]);
+        return fail_msg(errno, "close_range did not close high_fd=20");
+    }
+    pid_t pid = fork();
+    if (pid < 0) {
+        int e = errno;
+        close(keep_p[0]);
+        close(clo_p[0]);
+        close(clo_p[1]);
+        return fail_msg(e, "fork for exec hygiene failed");
+    }
+    if (pid == 0) {
+        char kbuf[16], cbuf[16];
+        snprintf(kbuf, sizeof(kbuf), "%d", keep_p[0]);
+        snprintf(cbuf, sizeof(cbuf), "%d", clo_p[0]);
+        char *argv_exec[] = {g_self_path, "--exec-sentinel", kbuf, cbuf, NULL};
+        execv(g_self_path, argv_exec);
+        _exit(127);
+    }
+    int st = 0;
+    pid_t w = waitpid(pid, &st, 0);
+    close(keep_p[0]);
+    close(clo_p[0]);
+    close(clo_p[1]);
+    if (w != pid || !WIFEXITED(st) || WEXITSTATUS(st) != 77) {
+        return fail_msg(0, "exec sentinel failed O_CLOEXEC/close_range check");
+    }
+    return ok("close_range(15, ~0) + O_CLOEXEC exec hygiene");
+}
+
+static const struct test_case CAP_CASES[] = {
+    {"cap_seccomp_strict_allowlist_containment", "cap", test_cap_seccomp_strict_allowlist_containment},
+    {"cap_landlock_monotonic_drop", "cap", test_cap_landlock_monotonic_drop},
+    {"vmm_dev_kvm_readiness", "vmm", test_vmm_dev_kvm_readiness},
+    {"cap_fd_close_range_cloexec_hygiene", "cap", test_cap_fd_close_range_cloexec_hygiene},
+};
+
 static int run_exec_sentinel(int keep_fd, int close_fd) {
     char buf[8] = {0};
     if (read(keep_fd, buf, 4) != 4 || memcmp(buf, "KEEP", 4) != 0) {
@@ -2993,7 +3267,25 @@ int main(int argc, char **argv) {
         snprintf(uts.machine, sizeof(uts.machine), "unknown");
     }
 
-    size_t total = sizeof(CASES) / sizeof(CASES[0]);
+    bool cap_mode = false;
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--capability-sandbox") == 0) {
+            cap_mode = true;
+            break;
+        }
+    }
+    if (!cap_mode) {
+        FILE *cmdfp = fopen("/proc/cmdline", "r");
+        if (cmdfp) {
+            char cmdbuf[1024];
+            if (fgets(cmdbuf, sizeof(cmdbuf), cmdfp) && strstr(cmdbuf, "curie_cap_sandbox=1") != NULL) {
+                cap_mode = true;
+            }
+            fclose(cmdfp);
+        }
+    }
+    const struct test_case *selected_cases = cap_mode ? CAP_CASES : CASES;
+    size_t total = cap_mode ? (sizeof(CAP_CASES) / sizeof(CAP_CASES[0])) : (sizeof(CASES) / sizeof(CASES[0]));
     size_t passed_cnt = 0;
 
     /* Run all isolated test cases first so kernel dmesg lines (e.g. from the
@@ -3006,24 +3298,25 @@ int main(int argc, char **argv) {
     } results[sizeof(CASES) / sizeof(CASES[0])];
 
     for (size_t i = 0; i < total; i++) {
-        fprintf(stderr, "ABI_RUN %zu/%zu %s\n", i + 1, total, CASES[i].name);
+        fprintf(stderr, "ABI_RUN %zu/%zu %s\n", i + 1, total, selected_cases[i].name);
         fflush(stderr);
         run_isolated_case(
-            &CASES[i],
+            &selected_cases[i],
             &results[i].passed,
             &results[i].err,
             &results[i].sig,
             results[i].detail,
             sizeof(results[i].detail)
         );
-        if (results[i].passed) {
+        if (results[i].passed == 1) {
             passed_cnt++;
         }
+        const char *st_str = (results[i].passed == 1) ? "pass" : ((results[i].passed == 2) ? "skip" : "fail");
         fprintf(
             stderr,
             "ABI_END %zu/%zu %s -> %s (errno=%d sig=%d detail=%s)\n",
-            i + 1, total, CASES[i].name,
-            results[i].passed ? "pass" : "fail",
+            i + 1, total, selected_cases[i].name,
+            st_str,
             results[i].err, results[i].sig, results[i].detail
         );
         fflush(stderr);
@@ -3034,12 +3327,13 @@ int main(int argc, char **argv) {
         uts.sysname, uts.release, uts.machine
     );
     for (size_t i = 0; i < total; i++) {
+        const char *st_str = (results[i].passed == 1) ? "pass" : ((results[i].passed == 2) ? "skip" : "fail");
         printf(
             "%s{\"name\":\"%s\",\"category\":\"%s\",\"status\":\"%s\",\"errno\":%d,\"signal\":%d,\"detail\":\"%s\"}",
             (i == 0) ? "" : ",",
-            CASES[i].name,
-            CASES[i].category,
-            results[i].passed ? "pass" : "fail",
+            selected_cases[i].name,
+            selected_cases[i].category,
+            st_str,
             results[i].err,
             results[i].sig,
             results[i].detail
