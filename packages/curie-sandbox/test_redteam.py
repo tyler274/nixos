@@ -76,6 +76,41 @@ class RedteamTests(unittest.TestCase):
             self.assertTrue((bdir / "serial.log").is_file())
             self.assertTrue((bdir / "replay.sh").is_file())
 
+            buf_rt = io.StringIO()
+            with redirect_stdout(buf_rt):
+                rc_rt = crt.main(
+                    [
+                        "--race-torture",
+                        "--diff",
+                        "--guest-dir",
+                        str(guest),
+                        "--moss-rootfs",
+                        str(rootfs),
+                        "--kernel",
+                        str(moss),
+                        "--dry-run",
+                    ]
+                )
+            self.assertEqual(rc_rt, 0)
+            plan_rt = json.loads(buf_rt.getvalue())
+            self.assertIn("curie_race_torture=1", plan_rt["linux_command"])
+            self.assertIn("curie_race_torture=1", plan_rt["moss_command"])
+
+            # Verify failing Moss --race-torture case fails closed (no silent false-pass)
+            fail_moss = {
+                "sysname": "Moss",
+                "release": "6.12.0",
+                "machine": "x86_64",
+                "passed": 0,
+                "total": 1,
+                "cases": [{"name": "race_mmap_mprotect_munmap_torture", "category": "mm", "status": "fail", "errno": 0, "signal": 14, "detail": "child killed by signal 14"}],
+            }
+            lin_ok = {"sysname": "Linux", "release": "6.18.67", "machine": "x86_64", "passed": 1, "total": 1, "cases": [{"name": "race_mmap_mprotect_munmap_torture", "category": "mm", "status": "pass", "errno": 0, "signal": 0, "detail": "ok"}]}
+            rt_ratchet = {"cases": {c["name"]: "pass" for c in fail_moss["cases"]}}
+            res_fail = crt.compare_with_ratchet(fail_moss, rt_ratchet, linux_report=lin_ok)
+            self.assertFalse(res_fail["passed"])
+            self.assertEqual(res_fail["summary"]["regressions"], 1)
+
     def test_repo_security_ratchet_valid(self):
         rat_path = Path(__file__).resolve().with_name("security-ratchet.json")
         data = json.loads(rat_path.read_text(encoding="utf-8"))
