@@ -190,7 +190,10 @@ def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="curie-diff-fuzz", description="Differential Syscall Fuzzer (Linux vs Moss)")
     ap.add_argument("--seed", type=int, default=1, help="Deterministic PRNG seed (default: 1)")
     ap.add_argument("--ops", type=int, default=32, help="Number of randomized syscalls per run (1..128, default: 32)")
+    ap.add_argument("--only-indices", default=None, help="Optional comma-separated op indices to execute")
     ap.add_argument("--shrink", action="store_true", help="Auto-delta-shrink failing op indices on divergence")
+    ap.add_argument("--repro-bundle", default=None, help="Directory to export reproducible failure bundle (manifest.json, report.json, replay.sh)")
+    ap.add_argument("--archive-always", action="store_true", help="Export --repro-bundle even when the run passes")
     ap.add_argument("--linux-oracle", action="store_true", help="Run against pinned Linux 6.18.67 guest")
     ap.add_argument("--kernel", default=None, help="Path to Moss kernel ELF")
     ap.add_argument("--diff", action="store_true", help="Run both Linux oracle and Moss and diff traces")
@@ -209,7 +212,47 @@ def build_parser() -> argparse.ArgumentParser:
     return ap
 
 
-def _run_zfs_mode(args: argparse.Namespace, ap: argparse.ArgumentParser) -> int:
+def _write_repro_bundle(
+    bundle_dir: Path,
+    args: argparse.Namespace,
+    report: dict,
+    passed: bool,
+) -> None:
+    import shlex
+
+    bundle_dir.mkdir(parents=True, exist_ok=True)
+    replay_cmd: list[str] = ["curie-diff-fuzz", "--seed", str(args.seed), "--ops", str(args.ops)]
+    if args.zfs:
+        replay_cmd.append("--zfs")
+    if args.diff:
+        replay_cmd.append("--diff")
+    if args.kernel:
+        replay_cmd.extend(["--kernel", str(Path(args.kernel).resolve())])
+    shrunk = report.get("shrunk_indices")
+    if isinstance(shrunk, list) and shrunk:
+        replay_cmd.extend(["--only-indices", ",".join(str(i) for i in shrunk)])
+    elif args.only_indices:
+        replay_cmd.extend(["--only-indices", args.only_indices])
+
+    manifest = {
+        "schema_version": 1,
+        "tool": "curie-diff-fuzz",
+        "mode": "zfs" if args.zfs else ("diff" if args.diff else "single"),
+        "seed": args.seed,
+        "ops": args.ops,
+        "passed": passed,
+        "kernel": str(Path(args.kernel).resolve()) if args.kernel else None,
+        "shrunk_indices": shrunk,
+        "replay_command": replay_cmd,
+    }
+    (bundle_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    (bundle_dir / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    replay_sh = bundle_dir / "replay.sh"
+    replay_sh.write_text("#!/usr/bin/env sh\nset -eu\nexec " + " ".join(shlex.quote(c) for c in replay_cmd) + " \"$@\"\n", encoding="utf-8")
+    os.chmod(replay_sh, 0o755)
+
+
+def _run_zfs_mode(args: argparse.Namespace, ap: argparse.ArgumentParser, only_indices: Sequence[int] | None = None) -> int:
     if not args.zfs_guest_dir:
         ap.error("--zfs-guest-dir (or CURIE_DIFF_FUZZ_ZFS_GUEST) is required with --zfs")
     if not args.zfs_oracle_rootfs:
@@ -221,6 +264,8 @@ def _run_zfs_mode(args: argparse.Namespace, ap: argparse.ArgumentParser) -> int:
 
     zfs_guest = Path(args.zfs_guest_dir)
     boot_toks = f"console=ttyS0 reboot=k panic=1 curie_fuzz_zfs=1 curie_fuzz_seed={args.seed} curie_fuzz_ops={args.ops}"
+    if only_indices is not None:
+        boot_toks += " curie_fuzz_only=" + ",".join(str(i) for i in only_indices)
     if args.dry_run:
         plan: dict[str, object] = {
             "dry_run": True,
@@ -356,6 +401,8 @@ def _run_zfs_mode(args: argparse.Namespace, ap: argparse.ArgumentParser) -> int:
             Path(args.out).write_text(out_text + "\n", encoding="utf-8")
         else:
             print(out_text)
+        if args.repro_bundle and (not diff_res["passed"] or args.archive_always):
+            _write_repro_bundle(Path(args.repro_bundle), args, diff_res, bool(diff_res["passed"]))
         return 0 if diff_res["passed"] else 1
 
 
@@ -364,8 +411,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = ap.parse_args(argv)
     if args.ops < 1 or args.ops > 128:
         ap.error("--ops must be between 1 and 128")
+    only_indices: list[int] | None = None
+    if args.only_indices is not None:
+        try:
+            only_indices = [int(tok) for tok in args.only_indices.split(",") if tok.strip()]
+        except ValueError as err:
+            ap.error(f"invalid --only-indices: {err}")
+        if not only_indices or any(idx < 0 or idx >= args.ops for idx in only_indices):
+            ap.error(f"--only-indices values must be in 0..{args.ops - 1}")
     if args.zfs:
-        return _run_zfs_mode(args, ap)
+        return _run_zfs_mode(args, ap, only_indices)
     if args.diff:
         if not args.kernel:
             ap.error("--kernel is required with --diff")
@@ -404,8 +459,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             l_log = work / "linux.log"
             m_log = work / "moss.log"
             rw_img = stage_moss_rootfs()
-            l_rc, l_rep = _run_fc(build_linux_fc_cmd(args, l_log), l_log)
-            m_rc, m_rep = _run_fc(build_moss_fc_cmd(args, m_log, rw_rootfs=rw_img), m_log)
+            l_rc, l_rep = _run_fc(build_linux_fc_cmd(args, l_log, only_indices), l_log)
+            m_rc, m_rep = _run_fc(build_moss_fc_cmd(args, m_log, only_indices, rw_rootfs=rw_img), m_log)
             if l_rc == 125 or m_rc == 125:
                 return 125
             result = diff_fuzz_reports(l_rc, l_rep, m_rc, m_rep)
@@ -435,13 +490,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                 Path(args.out).write_text(out_text + "\n", encoding="utf-8")
             else:
                 print(out_text)
+            if args.repro_bundle and (not result["matched"] or args.archive_always):
+                _write_repro_bundle(Path(args.repro_bundle), args, result, bool(result["matched"]))
             return 0 if result["matched"] else 1
 
         log_p = work / "single.log"
         if args.linux_oracle:
-            cmd = build_linux_fc_cmd(args, log_p)
+            cmd = build_linux_fc_cmd(args, log_p, only_indices)
         else:
-            cmd = build_moss_fc_cmd(args, log_p, rw_rootfs=stage_moss_rootfs())
+            cmd = build_moss_fc_cmd(args, log_p, only_indices, rw_rootfs=stage_moss_rootfs())
         rc, rep = _run_fc(cmd, log_p)
         if rc == 125:
             return 125

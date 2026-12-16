@@ -514,6 +514,24 @@ class GdbMossHelperTests(unittest.TestCase):
             self.assertIn("host,+svm", plan["command"])
             self.assertIn("-enable-kvm", plan["command"])
 
+            buf_n = io.StringIO()
+            with redirect_stdout(buf_n):
+                rc_n = cqd.main(
+                    [
+                        "--nested-vmm-test",
+                        "--kvm-vmm-guest",
+                        str(guest_dir),
+                        "--dry-run",
+                    ]
+                )
+            self.assertEqual(rc_n, 0)
+            nplan = json.loads(buf_n.getvalue())
+            self.assertEqual(nplan["mode"], "nested-vmm-test")
+            self.assertIn("host,+svm", nplan["command"])
+            append_idx = nplan["command"].index("-append") + 1
+            self.assertIn("curie_kvm_nested=1", nplan["command"][append_idx])
+            self.assertIn("kvm_amd.nested=1", nplan["command"][append_idx])
+
 
 if __name__ == "__main__":
     unittest.main()

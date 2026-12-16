@@ -74,6 +74,42 @@ def inject_raidz1_disk_loss(disk_paths: Sequence[Path], seed: int) -> Path:
     return victim
 
 
+def _write_repro_bundle(
+    bundle_dir: Path,
+    args: argparse.Namespace,
+    report: dict,
+    passed: bool,
+) -> None:
+    import shlex
+
+    bundle_dir.mkdir(parents=True, exist_ok=True)
+    replay_cmd: list[str] = ["curie-chaos-monkey", "--mode", args.mode, "--seed", str(args.seed)]
+    if args.mode == "storage":
+        replay_cmd.extend(["--target", args.target, "--fault", args.fault])
+    else:
+        replay_cmd.extend(["--rounds", str(args.rounds)])
+    if args.kernel:
+        replay_cmd.extend(["--kernel", str(Path(args.kernel).resolve())])
+
+    manifest = {
+        "schema_version": 1,
+        "tool": "curie-chaos-monkey",
+        "mode": args.mode,
+        "seed": args.seed,
+        "target": args.target if args.mode == "storage" else None,
+        "fault": args.fault if args.mode == "storage" else None,
+        "rounds": args.rounds if args.mode == "rt-faults" else None,
+        "passed": passed,
+        "kernel": str(Path(args.kernel).resolve()) if args.kernel else None,
+        "replay_command": replay_cmd,
+    }
+    (bundle_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    (bundle_dir / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    replay_sh = bundle_dir / "replay.sh"
+    replay_sh.write_text("#!/usr/bin/env sh\nset -eu\nexec " + " ".join(shlex.quote(c) for c in replay_cmd) + " \"$@\"\n", encoding="utf-8")
+    os.chmod(replay_sh, 0o755)
+
+
 def _run_storage_mode(args: argparse.Namespace) -> int:
     if args.dry_run:
         plan = {
@@ -206,6 +242,8 @@ def _run_storage_mode(args: argparse.Namespace) -> int:
             Path(args.out).write_text(out_text + "\n", encoding="utf-8")
         else:
             print(out_text)
+        if args.repro_bundle and (not overall_ok or args.archive_always):
+            _write_repro_bundle(Path(args.repro_bundle), args, payload, overall_ok)
         return 0 if overall_ok else 1
 
 
@@ -274,7 +312,10 @@ def _run_rt_faults_mode(args: argparse.Namespace) -> int:
             Path(args.out).write_text(out_text + "\n", encoding="utf-8")
         else:
             print(out_text)
-        return 0 if (rc == 0 and rep.get("status") == "pass") else 1
+        passed = rc == 0 and rep.get("status") == "pass"
+        if args.repro_bundle and (not passed or args.archive_always):
+            _write_repro_bundle(Path(args.repro_bundle), args, rep, passed)
+        return 0 if passed else 1
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -293,6 +334,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--timeout", type=float, default=30.0)
     ap.add_argument("--quiet", action="store_true")
     ap.add_argument("--out", default=None)
+    ap.add_argument("--repro-bundle", default=None, help="Directory to export reproducible failure bundle (manifest.json, report.json, replay.sh)")
+    ap.add_argument("--archive-always", action="store_true", help="Export --repro-bundle even when the run passes")
     ap.add_argument("--dry-run", action="store_true")
     return ap
 

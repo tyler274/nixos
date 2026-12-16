@@ -313,9 +313,16 @@ let
     mount -t devtmpfs devtmpfs /dev
     mount -t tmpfs -o size=32m tmpfs /tmp
 
+    nested_args=""
+    if grep -q 'curie_kvm_nested=1' /proc/cmdline 2>/dev/null; then
+      nested_args="nested=1"
+    fi
     while IFS= read -r mod; do
       [ -z "$mod" ] && continue
-      insmod "/lib/modules/$mod.ko" 2>/dev/null || true
+      case "$mod" in
+        kvm-amd|kvm_amd|kvm-intel|kvm_intel) insmod "/lib/modules/$mod.ko" $nested_args 2>/dev/null || true ;;
+        *) insmod "/lib/modules/$mod.ko" 2>/dev/null || true ;;
+      esac
     done < /lib/modules/load-order.txt
 
     /bin/curie-kvm-vmm-probe-guest
@@ -407,6 +414,20 @@ let
     ln -s ${kvmVmmInitrd} $out/initrd
   '';
 
+  kvmVmmMossRootfs =
+    runCommand "curie-kvm-vmm-moss-rootfs.ext4"
+      {
+        nativeBuildInputs = [ pkgs.e2fsprogs ];
+      }
+      ''
+        mkdir -p rootfs/bin rootfs/sbin rootfs/dev rootfs/tmp rootfs/proc rootfs/sys rootfs/etc
+        chmod 1777 rootfs/tmp
+        cp ${kvmVmmGuestBin}/bin/curie-kvm-vmm-probe-guest rootfs/sbin/init
+        chmod 0755 rootfs/sbin/init
+        ln -s /sbin/init rootfs/bin/init
+        mkfs.ext4 -F -q -d rootfs "$out" 16M
+      '';
+
   qemuDebug = writeShellScriptBin "curie-qemu-debug" ''
     export PATH="${
       lib.makeBinPath (
@@ -422,6 +443,7 @@ let
     export CURIE_GPU_INPUT_MOSS_ROOTFS="''${CURIE_GPU_INPUT_MOSS_ROOTFS:-${gpuInputMossRootfs}}"
     export CURIE_ZFS_BOOT_MOSS_ROOTFS="''${CURIE_ZFS_BOOT_MOSS_ROOTFS:-${zfsBootMossRootfs}}"
     export CURIE_KVM_VMM_GUEST="''${CURIE_KVM_VMM_GUEST:-${kvmVmmGuest}}"
+    export CURIE_KVM_VMM_MOSS_ROOTFS="''${CURIE_KVM_VMM_MOSS_ROOTFS:-${kvmVmmMossRootfs}}"
     exec ${python3}/bin/python3 -B ${pyLib}/curie_qemu_debug.py --gdb-script ${pyLib}/gdb_moss.py "$@"
   '';
 
@@ -448,6 +470,7 @@ in
     zfsBootMossRootfs
     kvmVmmGuest
     kvmVmmGuestBin
+    kvmVmmMossRootfs
     symbolizeCli
     zfsSandbox
     ;
