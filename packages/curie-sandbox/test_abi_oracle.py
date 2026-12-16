@@ -119,6 +119,41 @@ class CurieAbiOracleTests(unittest.TestCase):
             self.assertIn(str(moss.resolve()), plan["moss_command"])
             self.assertIn("--no-rootfs", plan["linux_command"])
 
+    def test_capability_sandbox_dry_run(self):
+        with tempfile.TemporaryDirectory() as td:
+            guest = Path(td) / "guest"
+            guest.mkdir()
+            moss = Path(td) / "moss.elf"
+            rootfs = Path(td) / "moss.ext4"
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = abi.main(
+                    [
+                        "--capability-sandbox",
+                        "--diff",
+                        "--guest-dir",
+                        str(guest),
+                        "--moss-rootfs",
+                        str(rootfs),
+                        "--kernel",
+                        str(moss),
+                        "--dry-run",
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            plan = json.loads(buf.getvalue())
+            self.assertIn("curie_cap_sandbox=1", plan["linux_command"])
+            self.assertIn("console=ttyS0 init=/sbin/init curie_cap_sandbox=1", plan["moss_command"])
+
+    def test_compare_with_ratchet_rejects_case_set_mismatch(self):
+        linux = abi.parse_abi_oracle_json(SAMPLE_LINUX)
+        assert linux is not None
+        mismatched = json.loads(json.dumps(SAMPLE_MOSS))
+        mismatched["cases"] = mismatched["cases"][:2]
+        res = abi.compare_with_ratchet(mismatched, {"cases": {}}, linux_report=linux)
+        self.assertFalse(res["passed"])
+        self.assertEqual(len(res["suite_mismatch"]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

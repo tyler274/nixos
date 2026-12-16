@@ -50,7 +50,7 @@ def compare_with_ratchet(
     linux_failures: list[str] = []
     if linux_cases is not None:
         for name, c in sorted(linux_cases.items()):
-            if c.get("status") != "pass":
+            if c.get("status") not in ("pass", "skip"):
                 linux_failures.append(f"{name}: {c.get('detail', 'failed')} (errno={c.get('errno')}, sig={c.get('signal')})")
 
     regressions: list[str] = []
@@ -76,7 +76,15 @@ def compare_with_ratchet(
                 detail = actual_obj.get("detail", actual) if actual_obj else "missing"
                 known_gaps.append(f"{name}: {actual} ({detail})")
 
-    passed = (len(linux_failures) == 0) and (len(regressions) == 0)
+    suite_mismatch: list[str] = []
+    if linux_cases is not None and set(target_cases.keys()) != set(linux_cases.keys()):
+        missing_in_target = sorted(set(linux_cases.keys()) - set(target_cases.keys()))
+        extra_in_target = sorted(set(target_cases.keys()) - set(linux_cases.keys()))
+        suite_mismatch.append(
+            f"case set mismatch (missing_in_target={len(missing_in_target)}, extra_in_target={len(extra_in_target)})"
+        )
+
+    passed = (len(linux_failures) == 0) and (len(regressions) == 0) and (len(suite_mismatch) == 0)
     return {
         "passed": passed,
         "summary": {
@@ -90,6 +98,7 @@ def compare_with_ratchet(
             "known_gaps": len(known_gaps),
         },
         "linux_failures": linux_failures,
+        "suite_mismatch": suite_mismatch,
         "regressions": regressions,
         "improvements": improvements,
         "known_gaps": known_gaps,
@@ -144,6 +153,8 @@ def build_linux_fc_cmd(args: argparse.Namespace, log_path: Path) -> list[str]:
     ]
     if args.quiet:
         cmd.append("--quiet")
+    if getattr(args, "capability_sandbox", False):
+        cmd.extend(["--extra-boot-args", "curie_cap_sandbox=1"])
     return cmd
 
 
@@ -159,7 +170,9 @@ def build_moss_fc_cmd(args: argparse.Namespace, rw_rootfs: Path, log_path: Path)
         "--rw-rootfs",
         str(rw_rootfs.resolve()),
         "--boot-args",
-        "console=ttyS0 init=/sbin/init",
+        "console=ttyS0 init=/sbin/init curie_cap_sandbox=1"
+        if getattr(args, "capability_sandbox", False)
+        else "console=ttyS0 init=/sbin/init",
         "--vcpus",
         str(args.vcpus),
         "--mem-mib",
@@ -171,6 +184,8 @@ def build_moss_fc_cmd(args: argparse.Namespace, rw_rootfs: Path, log_path: Path)
     ]
     if args.quiet:
         cmd.append("--quiet")
+    if getattr(args, "capability_sandbox", False):
+        cmd.extend(["--extra-boot-args", "curie_cap_sandbox=1"])
     return cmd
 
 
@@ -188,6 +203,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--diff",
         action="store_true",
         help="Run BOTH --linux-oracle and --kernel and enforce monotonic oracle-ratchet.json",
+    )
+    ap.add_argument(
+        "--capability-sandbox",
+        action="store_true",
+        help="Run M8.1/M8.2 capability/KVM/Landlock sandbox conformance suite instead of the 60-case ABI battery",
     )
     ap.add_argument("--guest-dir", default=os.environ.get("CURIE_ABI_ORACLE_GUEST"))
     ap.add_argument("--moss-rootfs", default=os.environ.get("CURIE_ABI_ORACLE_MOSS_ROOTFS"))
@@ -264,17 +284,17 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         if moss_report is not None:
             ratchet_data: dict = {"cases": {}}
-            if args.ratchet and Path(args.ratchet).is_file():
+            if not args.capability_sandbox and args.ratchet and Path(args.ratchet).is_file():
                 ratchet_data = json.loads(Path(args.ratchet).read_text(encoding="utf-8"))
             diff = compare_with_ratchet(moss_report, ratchet_data, linux_report=linux_report)
             envelope = {
-                "mode": "diff" if linux_report is not None else "moss",
+                "mode": "capability-sandbox-diff" if args.capability_sandbox else ("diff" if linux_report is not None else "moss"),
                 "passed": diff["passed"],
                 "diff": diff,
                 "linux": linux_report,
                 "moss": moss_report,
             }
-            if args.update_ratchet and diff["passed"]:
+            if args.update_ratchet and not args.capability_sandbox and diff["passed"]:
                 out_r = Path(args.update_ratchet)
                 out_r.parent.mkdir(parents=True, exist_ok=True)
                 out_r.write_text(
@@ -287,10 +307,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             linux_failures = [
                 f"{n}: {c.get('detail', 'failed')}"
                 for n, c in sorted(linux_cases.items())
-                if c.get("status") != "pass"
+                if c.get("status") not in ("pass", "skip")
             ]
             envelope = {
-                "mode": "linux-oracle",
+                "mode": "capability-sandbox" if args.capability_sandbox else "linux-oracle",
                 "passed": len(linux_failures) == 0,
                 "linux_failures": linux_failures,
                 "linux": linux_report,

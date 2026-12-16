@@ -45,7 +45,11 @@ let
     mount -t tmpfs -o size=64m tmpfs /tmp
     chmod 1777 /tmp
 
-    /bin/curie-abi-oracle-guest
+    if grep -q 'curie_cap_sandbox=1' /proc/cmdline; then
+      /bin/curie-abi-oracle-guest --capability-sandbox
+    else
+      /bin/curie-abi-oracle-guest
+    fi
     rc="$?"
     echo "${sentinel}$rc"
     sync
