@@ -339,6 +339,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Attach an OpenZFS pool image or block device as a secondary VirtIO/NVMe block device (ZFS-M3b)",
     )
     ap.add_argument(
+        "--zfs-disk-inplace",
+        action="store_true",
+        help="Use --zfs-disk directly without copying to a temp file (persists mutations)",
+    )
+    ap.add_argument("--smoke", action="store_true", help="Run QEMU in non-interactive sentinel smoke mode")
+    ap.add_argument(
         "--zfs-bus",
         choices=("virtio", "nvme"),
         default="virtio",
@@ -524,7 +530,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         boot_args = f"{boot_args} {args.extra_boot_args}".strip()
 
     smoke_mode = (
-        args.moss_pcie_test
+        args.smoke
+        or args.moss_pcie_test
         or args.moss_nvme_gpu_test
         or args.gpu_input_oracle
         or args.moss_zfs_boot_test
@@ -563,7 +570,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             if not args.dry_run and not zfs_path.exists():
                 sys.stderr.write(f"curie-qemu-debug: --zfs-disk path does not exist: {zfs_path}\n")
                 return 2
-            if not args.dry_run and zfs_path.is_file():
+            if not args.dry_run and zfs_path.is_file() and not args.zfs_disk_inplace:
                 if temp_dir is None:
                     temp_dir = tempfile.TemporaryDirectory(prefix="curie-qemu-debug.")
                 staged_zfs = Path(temp_dir.name) / "zfs0.img"

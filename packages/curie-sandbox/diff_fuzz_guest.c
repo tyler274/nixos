@@ -49,7 +49,9 @@ enum fuzz_op_kind {
     OP_EPOLL = 15,
     OP_FLOCK = 16,
     OP_SIGNAL_RAISE = 17,
-    OP_COUNT = 18,
+    OP_FSYNC = 18,
+    OP_MKDIR_UNLINK = 19,
+    OP_COUNT = 20,
 };
 
 struct op_record {
@@ -87,7 +89,7 @@ static uint64_t fnv1a_update(uint64_t h, const void *data, size_t len) {
     return h;
 }
 
-static void parse_cmdline_params(uint64_t *seed, int *ops, uint8_t *only_mask, int *has_only) {
+static void parse_cmdline_params(uint64_t *seed, int *ops, uint8_t *only_mask, int *has_only, int *zfs_mode) {
     mkdir("/proc", 0555);
     mount("proc", "/proc", "proc", 0, NULL);
     FILE *fp = fopen("/proc/cmdline", "r");
@@ -96,6 +98,9 @@ static void parse_cmdline_params(uint64_t *seed, int *ops, uint8_t *only_mask, i
     }
     char buf[2048];
     if (fgets(buf, sizeof(buf), fp)) {
+        if (strstr(buf, "curie_fuzz_zfs=1") != NULL) {
+            *zfs_mode = 1;
+        }
         char *p = strstr(buf, "curie_fuzz_seed=");
         if (p) {
             *seed = strtoull(p + strlen("curie_fuzz_seed="), NULL, 10);
@@ -137,7 +142,7 @@ static uint64_t hash_workspace(const char *ws_dir) {
     char path[128];
     uint8_t rbuf[512];
     for (int i = 0; i < NUM_FILES; i++) {
-        snprintf(path, sizeof(path), "%s/f%d", ws_dir, i);
+        snprintf(path, sizeof(path), "%s/fuzz_f%d", ws_dir, i);
         struct stat st;
         if (stat(path, &st) == 0 && S_ISREG(st.st_mode)) {
             h = fnv1a_update(h, path, strlen(path));
@@ -161,9 +166,10 @@ int main(int argc, char **argv) {
     int ops = 32;
     uint8_t only_mask[MAX_OPS];
     int has_only = 0;
+    int zfs_mode = 0;
     memset(only_mask, 1, sizeof(only_mask));
 
-    parse_cmdline_params(&seed, &ops, only_mask, &has_only);
+    parse_cmdline_params(&seed, &ops, only_mask, &has_only, &zfs_mode);
 
     for (int i = 1; i + 1 < argc; i++) {
         if (strcmp(argv[i], "--seed") == 0) {
@@ -180,8 +186,10 @@ int main(int argc, char **argv) {
 
     mkdir("/tmp", 01777);
     mount("tmpfs", "/tmp", "tmpfs", 0, "size=32m");
-    const char *ws_dir = "/tmp/fuzz_ws";
-    mkdir(ws_dir, 0755);
+    const char *ws_dir = zfs_mode ? "/zfs" : "/tmp/fuzz_ws";
+    if (!zfs_mode) {
+        mkdir(ws_dir, 0755);
+    }
 
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
@@ -204,11 +212,18 @@ int main(int argc, char **argv) {
     uint64_t rng = seed ^ 0x517cc1b727220a95ULL;
     char path_a[128], path_b[128];
 
+    static const int zfs_ops[] = {
+        OP_OPEN_CREATE, OP_WRITE, OP_READ, OP_LSEEK, OP_FTRUNCATE,
+        OP_RENAMEAT, OP_UNLINKAT, OP_CLOSE_FD, OP_FSYNC, OP_MKDIR_UNLINK,
+    };
+
     for (int idx = 0; idx < ops; idx++) {
         uint64_t r0 = xorshift64(&rng);
         uint64_t r1 = xorshift64(&rng);
         uint64_t r2 = xorshift64(&rng);
-        int kind = (int)(r0 % OP_COUNT);
+        int kind = zfs_mode
+                       ? zfs_ops[r0 % (sizeof(zfs_ops) / sizeof(zfs_ops[0]))]
+                       : (int)(r0 % OP_COUNT);
         if (has_only && !only_mask[idx]) {
             continue;
         }
@@ -216,8 +231,8 @@ int main(int argc, char **argv) {
         int slot = (int)(r1 % NUM_FD_SLOTS);
         int f_a = (int)((r1 >> 8) % NUM_FILES);
         int f_b = (int)((r1 >> 16) % NUM_FILES);
-        snprintf(path_a, sizeof(path_a), "%s/f%d", ws_dir, f_a);
-        snprintf(path_b, sizeof(path_b), "%s/f%d", ws_dir, f_b);
+        snprintf(path_a, sizeof(path_a), "%s/fuzz_f%d", ws_dir, f_a);
+        snprintf(path_b, sizeof(path_b), "%s/fuzz_f%d", ws_dir, f_b);
 
         long ret = 0;
         int err = 0;
@@ -450,6 +465,21 @@ int main(int argc, char **argv) {
             err = (ret < 0) ? errno : 0;
             break;
         }
+        case OP_FSYNC: {
+            int fd = fd_slots[slot];
+            int res = (fd >= 0) ? fsync(fd) : (errno = EBADF, -1);
+            ret = res;
+            err = (res < 0) ? errno : 0;
+            break;
+        }
+        case OP_MKDIR_UNLINK: {
+            char dpath[128];
+            snprintf(dpath, sizeof(dpath), "%s/fuzz_d%d", ws_dir, f_a % 3);
+            int res = (r2 & 1) ? mkdir(dpath, 0755) : rmdir(dpath);
+            ret = res;
+            err = (res < 0) ? errno : 0;
+            break;
+        }
         default:
             break;
         }
@@ -462,7 +492,10 @@ int main(int argc, char **argv) {
     }
 
     for (int i = 0; i < NUM_FD_SLOTS; i++) {
-        if (fd_slots[i] >= 0) close(fd_slots[i]);
+        if (fd_slots[i] >= 0) {
+            fsync(fd_slots[i]);
+            close(fd_slots[i]);
+        }
     }
     for (int i = 0; i < NUM_MAP_SLOTS; i++) {
         if (map_slots[i] != MAP_FAILED) munmap(map_slots[i], 4096);

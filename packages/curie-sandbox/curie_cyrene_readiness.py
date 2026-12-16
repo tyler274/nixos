@@ -41,8 +41,15 @@ def build_suite_commands(args: argparse.Namespace) -> dict[str, list[str]]:
         k_resolved = str(Path(args.kernel).resolve())
         cmds["zfs_boot_virtio"] = [args.qemu_debug_bin, "--moss-zfs-boot-test", "--zfs-bus", "virtio", "--kernel", k_resolved, "--quiet"]
         cmds["zfs_boot_nvme"] = [args.qemu_debug_bin, "--moss-zfs-boot-test", "--zfs-bus", "nvme", "--kernel", k_resolved, "--quiet"]
+    if args.include_zfs_rw:
+        if not args.kernel:
+            raise ValueError("--include-zfs-rw requires --kernel <moss.elf>")
+        k_resolved = str(Path(args.kernel).resolve())
+        cmds["zfs_boot_rw"] = [args.qemu_debug_bin, "--moss-zfs-boot-test", "--zfs-rw", "--kernel", k_resolved, "--quiet"]
     if args.include_gpu_input:
         cmds["gpu_input"] = [args.qemu_debug_bin, "--moss-drm-uinput-test", *rt_kernel_args, "--quiet"]
+    if args.include_perf_bench:
+        cmds["perf_bench"] = [args.perf_bench_bin, *kernel_args, "--quiet"]
     return cmds
 
 
@@ -121,9 +128,16 @@ def summarize_results(results: dict[str, dict], is_moss: bool) -> dict:
     if rt_keys:
         score["rt_bench"] = {k: results[k]["passed"] for k in rt_keys}
 
-    hw_keys = [k for k in ("zfs_boot_virtio", "zfs_boot_nvme", "gpu_input") if k in results]
+    hw_keys = [k for k in ("zfs_boot_virtio", "zfs_boot_nvme", "zfs_boot_rw", "gpu_input") if k in results]
     if hw_keys:
         score["hardware"] = {k: results[k]["passed"] for k in hw_keys}
+
+    if "perf_bench" in results:
+        pb_rep = results["perf_bench"].get("report") or {}
+        score["perf_bench"] = {
+            "passed": results["perf_bench"]["passed"],
+            "ratchet_passed": (pb_rep.get("ratchet") or {}).get("passed"),
+        }
 
     suites_passed = sum(1 for r in results.values() if r["passed"])
     score["suites_passed"] = suites_passed
@@ -144,12 +158,15 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--distro-oracle-bin", default=os.environ.get("CURIE_DISTRO_ORACLE_BIN", "curie-distro-oracle"))
     ap.add_argument("--rt-bench-bin", default=os.environ.get("CURIE_RT_BENCH_BIN", "curie-rt-bench"))
     ap.add_argument("--qemu-debug-bin", default=os.environ.get("CURIE_QEMU_DEBUG_BIN", "curie-qemu-debug"))
-    ap.add_argument("--skip-abi", action="store_true", help="Skip 60-case ABI oracle")
+    ap.add_argument("--perf-bench-bin", default=os.environ.get("CURIE_PERF_BENCH_BIN", "curie-perf-bench"))
+    ap.add_argument("--skip-abi", action="store_true", help="Skip 68-case ABI oracle")
     ap.add_argument("--skip-cap", action="store_true", help="Skip 4-case capability sandbox oracle")
     ap.add_argument("--skip-distro", action="store_true", help="Skip 4-distro profile matrix")
     ap.add_argument("--skip-rt", action="store_true", help="Skip RT bench / SEGV / CPU features")
     ap.add_argument("--include-zfs-boot", action="store_true", help="Include QEMU --moss-zfs-boot-test (virtio + nvme, requires --kernel)")
+    ap.add_argument("--include-zfs-rw", action="store_true", help="Include QEMU --moss-zfs-boot-test --zfs-rw (requires --kernel)")
     ap.add_argument("--include-gpu-input", action="store_true", help="Include QEMU --moss-drm-uinput-test (virtio-gpu + uinput)")
+    ap.add_argument("--include-perf-bench", action="store_true", help="Include .#curie-perf-bench differential benchmark")
     ap.add_argument("--out", default=None, help="Optional path to write full JSON dashboard report")
     ap.add_argument("--quiet", action="store_true", help="Accepted for CLI parity")
     ap.add_argument("--dry-run", action="store_true", help="Print command plan JSON and exit 0")
@@ -178,7 +195,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     results = {
-        name: run_json_suite(name, cmd, expect_json=(name not in ("zfs_boot_virtio", "zfs_boot_nvme", "gpu_input")))
+        name: run_json_suite(name, cmd, expect_json=(name not in ("zfs_boot_virtio", "zfs_boot_nvme", "zfs_boot_rw", "gpu_input")))
         for name, cmd in cmds.items()
     }
     summary = summarize_results(results, is_moss=bool(args.kernel))

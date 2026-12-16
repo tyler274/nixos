@@ -194,8 +194,13 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--linux-oracle", action="store_true", help="Run against pinned Linux 6.18.67 guest")
     ap.add_argument("--kernel", default=None, help="Path to Moss kernel ELF")
     ap.add_argument("--diff", action="store_true", help="Run both Linux oracle and Moss and diff traces")
+    ap.add_argument("--zfs", action="store_true", help="Run differential RW ZFS VFS fuzzing (/zfs on OpenZFS 2.4.5 vs Moss-ZFS) + verify-image")
     ap.add_argument("--guest-dir", default=os.environ.get("CURIE_DIFF_FUZZ_GUEST"))
     ap.add_argument("--moss-rootfs", default=os.environ.get("CURIE_DIFF_FUZZ_MOSS_ROOTFS"))
+    ap.add_argument("--zfs-guest-dir", default=os.environ.get("CURIE_DIFF_FUZZ_ZFS_GUEST"))
+    ap.add_argument("--zfs-oracle-rootfs", default=os.environ.get("CURIE_DIFF_FUZZ_ZFS_ROOTFS"))
+    ap.add_argument("--zfs-oracle-bin", default=os.environ.get("CURIE_ZFS_ORACLE_BIN", "curie-zfs-oracle"))
+    ap.add_argument("--qemu-debug-bin", default=os.environ.get("CURIE_QEMU_DEBUG_BIN", "curie-qemu-debug"))
     ap.add_argument("--firecracker-runner", default=os.environ.get("CURIE_FC_RUNNER", "curie-firecracker"))
     ap.add_argument("--timeout", type=float, default=30.0)
     ap.add_argument("--quiet", action="store_true")
@@ -204,11 +209,163 @@ def build_parser() -> argparse.ArgumentParser:
     return ap
 
 
+def _run_zfs_mode(args: argparse.Namespace, ap: argparse.ArgumentParser) -> int:
+    if not args.zfs_guest_dir:
+        ap.error("--zfs-guest-dir (or CURIE_DIFF_FUZZ_ZFS_GUEST) is required with --zfs")
+    if not args.zfs_oracle_rootfs:
+        ap.error("--zfs-oracle-rootfs (or CURIE_DIFF_FUZZ_ZFS_ROOTFS) is required with --zfs")
+    if (args.diff or not args.linux_oracle) and not args.kernel:
+        ap.error("--kernel is required with --zfs --diff")
+    if (args.diff or args.kernel) and not args.moss_rootfs:
+        ap.error("--moss-rootfs (or CURIE_DIFF_FUZZ_MOSS_ROOTFS) is required with --zfs --kernel")
+
+    zfs_guest = Path(args.zfs_guest_dir)
+    boot_toks = f"console=ttyS0 reboot=k panic=1 curie_fuzz_zfs=1 curie_fuzz_seed={args.seed} curie_fuzz_ops={args.ops}"
+    if args.dry_run:
+        plan: dict[str, object] = {
+            "dry_run": True,
+            "mode": "zfs",
+            "seed": args.seed,
+            "ops": args.ops,
+            "linux_zfs_cmd": [
+                args.qemu_debug_bin,
+                "--smoke",
+                "--kernel",
+                str(zfs_guest / "vmlinux"),
+                "--initrd",
+                str(zfs_guest / "initrd"),
+                "--ro-drive",
+                str(args.zfs_oracle_rootfs),
+                "--zfs-disk",
+                "/tmp/linux_zfs.img",
+                "--zfs-disk-inplace",
+                "--boot-args",
+                boot_toks,
+            ],
+        }
+        if args.kernel:
+            plan["moss_zfs_cmd"] = [
+                args.qemu_debug_bin,
+                "--smoke",
+                "--kernel",
+                str(Path(args.kernel).resolve()),
+                "--rw-rootfs",
+                str(args.moss_rootfs),
+                "--zfs-disk",
+                "/tmp/moss_zfs.img",
+                "--zfs-disk-inplace",
+                "--boot-args",
+                f"{boot_toks} init=/sbin/init --automount=/dev,devfs --automount=/proc,procfs --automount=/zfs,zfs",
+            ]
+            plan["verify_image_cmd"] = [args.zfs_oracle_bin, "verify-image", "/tmp/moss_zfs.img"]
+        print(json.dumps(plan, indent=2))
+        return 0
+
+    with tempfile.TemporaryDirectory(prefix="curie-diff-fuzz-zfs.") as td:
+        work = Path(td)
+        sub_out = subprocess.DEVNULL if args.quiet else None
+        gen_dir = work / "gen"
+        subprocess.run([args.zfs_oracle_bin, "generate", "--suite", "m1", "--out", str(gen_dir)], check=True, stdout=sub_out, stderr=sub_out)
+        plain_img = gen_dir / "plain.img"
+        linux_img = work / "linux_zfs.img"
+        moss_img = work / "moss_zfs.img"
+        shutil.copyfile(plain_img, linux_img)
+        shutil.copyfile(plain_img, moss_img)
+
+        l_log = work / "linux-zfs.log"
+        l_cmd = [
+            args.qemu_debug_bin,
+            "--smoke",
+            "--kernel",
+            str((zfs_guest / "vmlinux").resolve()),
+            "--initrd",
+            str((zfs_guest / "initrd").resolve()),
+            "--ro-drive",
+            str(Path(args.zfs_oracle_rootfs).resolve()),
+            "--zfs-disk",
+            str(linux_img),
+            "--zfs-disk-inplace",
+            "--boot-args",
+            boot_toks,
+            "--timeout",
+            str(args.timeout),
+            "--log",
+            str(l_log),
+        ]
+        if args.quiet:
+            l_cmd.append("--quiet")
+        l_rc, l_rep = _run_fc(l_cmd, l_log)
+        if l_rc == 125:
+            return 125
+
+        if not args.kernel:
+            out_text = json.dumps({"mode": "zfs-linux", "rc": l_rc, "report": l_rep}, indent=2)
+            print(out_text)
+            return 0 if (l_rc == 0 and l_rep is not None) else 1
+
+        rw_rootfs = work / "moss-rootfs.ext4"
+        shutil.copyfile(Path(args.moss_rootfs), rw_rootfs)
+        os.chmod(rw_rootfs, 0o600)
+        m_log = work / "moss-zfs.log"
+        m_cmd = [
+            args.qemu_debug_bin,
+            "--smoke",
+            "--kernel",
+            str(Path(args.kernel).resolve()),
+            "--rw-rootfs",
+            str(rw_rootfs),
+            "--zfs-disk",
+            str(moss_img),
+            "--zfs-disk-inplace",
+            "--boot-args",
+            f"{boot_toks} init=/sbin/init --automount=/dev,devfs --automount=/proc,procfs --automount=/zfs,zfs",
+            "--timeout",
+            str(args.timeout),
+            "--log",
+            str(m_log),
+        ]
+        if args.quiet:
+            m_cmd.append("--quiet")
+        m_rc, m_rep = _run_fc(m_cmd, m_log)
+        if m_rc == 125:
+            return 125
+
+        diff_res = diff_fuzz_reports(l_rc, l_rep, m_rc, m_rep)
+        diff_res["mode"] = "zfs"
+        diff_res["seed"] = args.seed
+        diff_res["ops"] = args.ops
+
+        ver_json = work / "verify-report.json"
+        v_rc = subprocess.call(
+            [args.zfs_oracle_bin, "verify-image", str(moss_img), "--out", str(ver_json)],
+            stdout=sub_out,
+            stderr=sub_out,
+        )
+        ver_rep = json.loads(ver_json.read_text(encoding="utf-8")) if ver_json.is_file() else {}
+        zfs_verified = (
+            v_rc == 0
+            and bool(ver_rep.get("verified"))
+            and ver_rep.get("zdb_bbcc", {}).get("checksum_errors", 1) == 0
+        )
+        diff_res["moss_zfs_verified"] = zfs_verified
+        diff_res["moss_zfs_verify_rc"] = v_rc
+        diff_res["passed"] = bool(diff_res["matched"]) and zfs_verified
+
+        out_text = json.dumps(diff_res, indent=2)
+        if args.out:
+            Path(args.out).write_text(out_text + "\n", encoding="utf-8")
+        else:
+            print(out_text)
+        return 0 if diff_res["passed"] else 1
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     ap = build_parser()
     args = ap.parse_args(argv)
     if args.ops < 1 or args.ops > 128:
         ap.error("--ops must be between 1 and 128")
+    if args.zfs:
+        return _run_zfs_mode(args, ap)
     if args.diff:
         if not args.kernel:
             ap.error("--kernel is required with --diff")

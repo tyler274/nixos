@@ -89,7 +89,7 @@ class CurieAbiOracleTests(unittest.TestCase):
         loaded = json.loads(checked_in.read_text(encoding="utf-8"))
         self.assertEqual(loaded["schema_version"], 1)
         self.assertGreaterEqual(len(loaded["cases"]), 68)
-        self.assertGreaterEqual(loaded["passed"], 65)
+        self.assertGreaterEqual(loaded["passed"], 68)
 
     def test_cli_dry_run_diff_mode(self):
         with tempfile.TemporaryDirectory() as td:
