@@ -318,6 +318,7 @@
         lib = nixpkgs.lib;
         pkgs = pinnedPkgs;
         curieAbiOracle = curieAbiOracle.curie-abi-oracle;
+        curieDistroOracle = curieDistroOracle.curie-distro-oracle;
         curiePerfBench = curiePerfBench.curie-perf-bench;
         curieQemuDebug = curieQemuDebugWrapped;
         curieZfsOracle = curieZfsOracle.curie-zfs-oracle;
@@ -379,6 +380,7 @@
           ;
         inherit (curieDistroOracle)
           curie-distro-oracle
+          curie-distro-matrix
           curie-distro-oracle-guest
           curie-distro-oracle-sample-rootfs
           ;
@@ -469,6 +471,10 @@
         curie-distro-oracle = {
           type = "app";
           program = "${curieDistroOracle.curie-distro-oracle}/bin/curie-distro-oracle";
+        };
+        curie-distro-matrix = {
+          type = "app";
+          program = "${curieDistroOracle.curie-distro-matrix}/bin/curie-distro-matrix";
         };
         curie-cyrene-readiness = {
           type = "app";

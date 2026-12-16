@@ -225,9 +225,14 @@ let
     export CURIE_FC_RUNNER="''${CURIE_FC_RUNNER:-${curieFirecracker}/bin/curie-firecracker}"
     exec ${pkgs.python3}/bin/python3 -B ${./curie_distro_oracle.py} "$@"
   '';
+
+  matrixRunner = pkgs.writeShellScriptBin "curie-distro-matrix" ''
+    exec ${runner}/bin/curie-distro-oracle --distro-matrix all "$@"
+  '';
 in
 {
   curie-distro-oracle = runner;
+  curie-distro-matrix = matrixRunner;
   curie-distro-oracle-guest = guest;
   curie-distro-oracle-profile-probe = profileProbeBin;
   curie-distro-oracle-sample-rootfs = sampleRootfs;

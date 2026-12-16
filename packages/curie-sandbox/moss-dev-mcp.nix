@@ -3,6 +3,7 @@
   lib,
   pkgs,
   curieAbiOracle,
+  curieDistroOracle,
   curiePerfBench,
   curieQemuDebug,
   curieZfsOracle,
@@ -14,6 +15,7 @@ let
     export PATH="${
       lib.makeBinPath [
         curieAbiOracle
+        curieDistroOracle
         curiePerfBench
         curieQemuDebug
         curieZfsOracle
@@ -23,6 +25,7 @@ let
       ]
     }:$PATH"
     export CURIE_ABI_ORACLE_BIN="''${CURIE_ABI_ORACLE_BIN:-${curieAbiOracle}/bin/curie-abi-oracle}"
+    export CURIE_DISTRO_ORACLE_BIN="''${CURIE_DISTRO_ORACLE_BIN:-${curieDistroOracle}/bin/curie-distro-oracle}"
     export CURIE_PERF_BENCH_BIN="''${CURIE_PERF_BENCH_BIN:-${curiePerfBench}/bin/curie-perf-bench}"
     export CURIE_QEMU_DEBUG_BIN="''${CURIE_QEMU_DEBUG_BIN:-${curieQemuDebug}/bin/curie-qemu-debug}"
     export CURIE_ZFS_ORACLE_BIN="''${CURIE_ZFS_ORACLE_BIN:-${curieZfsOracle}/bin/curie-zfs-oracle}"

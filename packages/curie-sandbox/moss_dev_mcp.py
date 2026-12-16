@@ -73,6 +73,7 @@ def _bin_map(env: dict[str, str] | None = None) -> dict[str, str]:
     e = env if env is not None else os.environ
     return {
         "abi_oracle": e.get("CURIE_ABI_ORACLE_BIN", "curie-abi-oracle"),
+        "distro_oracle": e.get("CURIE_DISTRO_ORACLE_BIN", "curie-distro-oracle"),
         "perf_bench": e.get("CURIE_PERF_BENCH_BIN", "curie-perf-bench"),
         "qemu_debug": e.get("CURIE_QEMU_DEBUG_BIN", "curie-qemu-debug"),
         "zfs_oracle": e.get("CURIE_ZFS_ORACLE_BIN", "curie-zfs-oracle"),
@@ -113,6 +114,23 @@ def tool_definitions() -> list[dict[str, Any]]:
                     "kernel": {"type": "string", "description": "Optional Moss kernel ELF path"},
                     "capability_sandbox": {"type": "boolean", "default": False},
                     "desktop_runtime": {"type": "boolean", "default": False},
+                    "dry_run": {"type": "boolean", "default": False},
+                },
+                "additionalProperties": False,
+            },
+        },
+        {
+            "name": "run_distro_matrix",
+            "description": "Run curie-distro-oracle --distro-matrix (Linux oracle or differential Moss ELF vs Linux).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "kernel": {"type": "string", "description": "Optional Moss kernel ELF path"},
+                    "distro": {
+                        "type": "string",
+                        "enum": ["all", "debian", "fedora", "bazzite", "cachyos"],
+                        "default": "all",
+                    },
                     "dry_run": {"type": "boolean", "default": False},
                 },
                 "additionalProperties": False,
@@ -313,6 +331,22 @@ def dispatch_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
             cmd.append("--capability-sandbox")
         elif desktop_rt:
             cmd.append("--desktop-runtime-test")
+        if "kernel" in arguments and arguments["kernel"] is not None:
+            k = validate_safe_path(arguments["kernel"], must_exist=not dry_run)
+            cmd.extend(["--diff", "--kernel", str(k)])
+        else:
+            cmd.append("--linux-oracle")
+        if dry_run:
+            cmd.append("--dry-run")
+        return _run_tool_cmd(cmd)
+
+    if name == "run_distro_matrix":
+        _check_allowed_keys(arguments, {"kernel", "distro", "dry_run"})
+        dry_run = _require_bool(arguments, "dry_run", False)
+        distro = arguments.get("distro", "all")
+        if not isinstance(distro, str) or distro not in ("all", "debian", "fedora", "bazzite", "cachyos"):
+            raise ValidationError(f"Unsupported distro: {distro!r}")
+        cmd = [bins["distro_oracle"], "--distro-matrix", distro, "--quiet"]
         if "kernel" in arguments and arguments["kernel"] is not None:
             k = validate_safe_path(arguments["kernel"], must_exist=not dry_run)
             cmd.extend(["--diff", "--kernel", str(k)])
