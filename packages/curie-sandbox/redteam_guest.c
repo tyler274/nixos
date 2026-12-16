@@ -1043,6 +1043,26 @@ static struct case_result test_mount_ns_private_isolation(void) {
     return ok("unshare(CLONE_NEWNS) private tmpfs mount isolated from parent");
 }
 
+static struct case_result test_large_fd_dos_bounds_enforced(void) {
+    errno = 0;
+    if (dup2(0, 10000000) != -1 || (errno != EBADF && errno != EMFILE && errno != EINVAL)) {
+        return fail_msg(errno, "dup2(0, 10000000) did not fail closed");
+    }
+    errno = 0;
+    if (fcntl(10000000, F_GETFD) != -1 || errno != EBADF) {
+        return fail_msg(errno, "fcntl(10000000, F_GETFD) did not fail with EBADF");
+    }
+    errno = 0;
+    if (close(10000000) != -1 || errno != EBADF) {
+        return fail_msg(errno, "close(10000000) did not fail with EBADF");
+    }
+    errno = 0;
+    if (dup2(0, -1) != -1 || errno != EBADF) {
+        return fail_msg(errno, "dup2(0, -1) did not fail with EBADF");
+    }
+    return ok("large/negative fd DoS bounds rejected fail-closed");
+}
+
 struct test_case {
     const char *name;
     const char *category;
@@ -1071,6 +1091,7 @@ static const struct test_case CASES[] = {
     {"seccomp_monotone_filter_stacking", "priv", test_seccomp_monotone_filter_stacking},
     {"rlimit_nofile_enforced", "priv", test_rlimit_nofile_enforced},
     {"mount_ns_private_isolation", "priv", test_mount_ns_private_isolation},
+    {"large_fd_dos_bounds_enforced", "priv", test_large_fd_dos_bounds_enforced},
 };
 
 /* =========== M7.8b Multi-Threaded Syscall / IOCTL Race Torture ========== */
