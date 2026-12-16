@@ -162,6 +162,10 @@ def build_firecracker_cmd(
         extra = "curie_rt_mode=segv-recovery"
     elif args.cpu_features:
         extra = "curie_rt_mode=cpu-features"
+    elif args.fault_policy:
+        extra = "curie_rt_mode=fault-policy"
+    elif args.pku_probe:
+        extra = "curie_rt_mode=pku-probe"
     else:
         extra = (
             f"curie_rt_loops={args.loops} "
@@ -254,6 +258,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="In --segv-recovery mode, fail unless userfaultfd_user_mode reports status=pass",
     )
     ap.add_argument(
+        "--fault-policy",
+        action="store_true",
+        help="RT-M6.4 mode: probe PR_MOSS_SET_FAULT_POLICY opt-in fault recovery (graceful skip on Linux)",
+    )
+    ap.add_argument(
+        "--pku-probe",
+        action="store_true",
+        help="RT-M6.3 PKU mode: probe x86_64 PKU/OSPKE + pkey_alloc + RDPKRU/WRPKRU (graceful skip if disabled)",
+    )
+    ap.add_argument(
         "--cpu-features",
         action="store_true",
         help="Run M6.5 Zen 5 / x86_64 CPUID, XSAVE, AVX2/AVX-512F signal-preserve, CLZERO, ERMS, RDRAND/RDSEED, TSC/ARAT parity suite",
@@ -285,8 +299,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap = build_parser()
     args = ap.parse_args(argv)
 
-    if args.segv_recovery and args.cpu_features:
-        ap.error("--segv-recovery and --cpu-features are mutually exclusive")
+    mode_flags = sum(bool(x) for x in (args.segv_recovery, args.cpu_features, args.fault_policy, args.pku_probe))
+    if mode_flags > 1:
+        ap.error("--segv-recovery, --cpu-features, --fault-policy, and --pku-probe are mutually exclusive")
 
     with tempfile.TemporaryDirectory(prefix="curie-rt-bench.") as td:
         work = Path(td)
@@ -315,12 +330,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             mode_label = f"{base_mode}:segv-recovery"
         elif args.cpu_features:
             mode_label = f"{base_mode}:cpu-features"
+        elif args.fault_policy:
+            mode_label = f"{base_mode}:fault-policy"
+        elif args.pku_probe:
+            mode_label = f"{base_mode}:pku-probe"
         else:
             mode_label = base_mode
 
         if args.dry_run:
             if args.segv_recovery:
                 thresholds = {"require_uffd": args.require_uffd}
+            elif args.fault_policy or args.pku_probe:
+                thresholds = {}
             elif args.cpu_features:
                 thresholds = {
                     "require_avx512": args.require_avx512,
@@ -362,6 +383,12 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         if args.segv_recovery:
             violations = evaluate_segv_recovery(report, require_uffd=args.require_uffd)
+        elif args.fault_policy:
+            fp = report.get("fault_policy") or {}
+            violations = [] if fp.get("status") in ("pass", "skip") else [f"fault_policy failed: {fp.get('detail', 'unknown')}"]
+        elif args.pku_probe:
+            pk = report.get("pku_probe") or {}
+            violations = [] if pk.get("status") in ("pass", "skip") else [f"pku_probe failed: {pk.get('detail', 'unknown')}"]
         elif args.cpu_features:
             violations = evaluate_cpu_features(
                 report,

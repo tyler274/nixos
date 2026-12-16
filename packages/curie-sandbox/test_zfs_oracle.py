@@ -137,6 +137,39 @@ class ZfsOracleTests(unittest.TestCase):
             ver_plan = json.loads(buf2.getvalue())
             self.assertEqual(ver_plan["request"]["passphrase"], "<redacted>")
 
+            buf3 = io.StringIO()
+            with redirect_stdout(buf3):
+                rc3 = czo.main(
+                    [
+                        "--guest-dir",
+                        str(guest),
+                        "--dry-run",
+                        "generate",
+                        "--suite",
+                        "m5b",
+                        "--out",
+                        str(Path(td) / "out_m5b"),
+                    ]
+                )
+            self.assertEqual(rc3, 0)
+            m5b_plan = json.loads(buf3.getvalue())
+            self.assertEqual(m5b_plan["request"]["suite"], "m5b")
+
+            buf4 = io.StringIO()
+            with redirect_stdout(buf4):
+                rc4 = czo.main(
+                    [
+                        "--guest-dir",
+                        str(guest),
+                        "--dry-run",
+                        "verify-image",
+                        str(Path(td) / "pool.img"),
+                    ]
+                )
+            self.assertEqual(rc4, 0)
+            vi_plan = json.loads(buf4.getvalue())
+            self.assertTrue(vi_plan["request"]["readonly"])
+
 
 if __name__ == "__main__":
     unittest.main()

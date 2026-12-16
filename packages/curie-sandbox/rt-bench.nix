@@ -91,6 +91,14 @@ let
       ${rtBenchBin}/bin/curie-rt-bench-guest --cpu-features
       finish $?
     fi
+    if [ "$mode" = "fault-policy" ]; then
+      ${rtBenchBin}/bin/curie-rt-bench-guest --fault-policy
+      finish $?
+    fi
+    if [ "$mode" = "pku-probe" ]; then
+      ${rtBenchBin}/bin/curie-rt-bench-guest --pku-probe
+      finish $?
+    fi
 
     # Ensure RT throttling does not interfere with deterministic SCHED_FIFO/DEADLINE runs.
     echo -1 > /proc/sys/kernel/sched_rt_runtime_us 2>/dev/null || true

@@ -275,17 +275,18 @@
         pkgs = pinnedPkgs;
         curieFirecracker = curieSandbox.curie-firecracker;
       };
+      curieQemuDebugWrapped = pinnedPkgs.writeShellScriptBin "curie-qemu-debug" ''
+        export CURIE_ZFS_ORACLE_BIN="''${CURIE_ZFS_ORACLE_BIN:-${curieZfsOracle.curie-zfs-oracle}/bin/curie-zfs-oracle}"
+        exec ${curieSandbox.curie-qemu-debug}/bin/curie-qemu-debug "$@"
+      '';
       curieCyreneReadiness = import ./packages/curie-sandbox/cyrene-readiness.nix {
         lib = nixpkgs.lib;
         pkgs = pinnedPkgs;
         curieAbiOracle = curieAbiOracle.curie-abi-oracle;
         curieDistroOracle = curieDistroOracle.curie-distro-oracle;
         curieRtBench = curieRtBench.curie-rt-bench;
+        curieQemuDebug = curieQemuDebugWrapped;
       };
-      curieQemuDebugWrapped = pinnedPkgs.writeShellScriptBin "curie-qemu-debug" ''
-        export CURIE_ZFS_ORACLE_BIN="''${CURIE_ZFS_ORACLE_BIN:-${curieZfsOracle.curie-zfs-oracle}/bin/curie-zfs-oracle}"
-        exec ${curieSandbox.curie-qemu-debug}/bin/curie-qemu-debug "$@"
-      '';
       cyreneSproutVerification = import ./tests/cyrene-sprout-eval.nix {
         pkgs = pinnedPkgs;
         inherit nixpkgs inputs system;

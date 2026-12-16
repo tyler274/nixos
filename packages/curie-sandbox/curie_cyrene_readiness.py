@@ -35,13 +35,21 @@ def build_suite_commands(args: argparse.Namespace) -> dict[str, list[str]]:
         cmds["rt_pi_dl"] = [args.rt_bench_bin, *rt_kernel_args, "--require-pi", "--require-deadline", "--quiet"]
         cmds["rt_segv_recovery"] = [args.rt_bench_bin, *rt_kernel_args, "--segv-recovery", "--quiet"]
         cmds["rt_cpu_features"] = [args.rt_bench_bin, *rt_kernel_args, "--cpu-features", "--quiet"]
+    if args.include_zfs_boot:
+        if not args.kernel:
+            raise ValueError("--include-zfs-boot requires --kernel <moss.elf>")
+        k_resolved = str(Path(args.kernel).resolve())
+        cmds["zfs_boot_virtio"] = [args.qemu_debug_bin, "--moss-zfs-boot-test", "--zfs-bus", "virtio", "--kernel", k_resolved, "--quiet"]
+        cmds["zfs_boot_nvme"] = [args.qemu_debug_bin, "--moss-zfs-boot-test", "--zfs-bus", "nvme", "--kernel", k_resolved, "--quiet"]
+    if args.include_gpu_input:
+        cmds["gpu_input"] = [args.qemu_debug_bin, "--moss-drm-uinput-test", *rt_kernel_args, "--quiet"]
     return cmds
 
 
-def run_json_suite(name: str, cmd: Sequence[str]) -> dict:
+def run_json_suite(name: str, cmd: Sequence[str], expect_json: bool = True) -> dict:
     proc = subprocess.run(list(cmd), capture_output=True, text=True)
     payload: dict | None = None
-    if proc.stdout.strip():
+    if expect_json and proc.stdout.strip():
         try:
             payload = json.loads(proc.stdout)
         except json.JSONDecodeError:
@@ -51,7 +59,10 @@ def run_json_suite(name: str, cmd: Sequence[str]) -> dict:
                     payload = json.loads(proc.stdout[idx:])
                 except json.JSONDecodeError:
                     payload = None
-    passed = (proc.returncode == 0) and (payload is not None) and bool(payload.get("passed", True))
+    if expect_json:
+        passed = (proc.returncode == 0) and (payload is not None) and bool(payload.get("passed", True))
+    else:
+        passed = proc.returncode == 0
     return {
         "suite": name,
         "rc": proc.returncode,
@@ -110,6 +121,10 @@ def summarize_results(results: dict[str, dict], is_moss: bool) -> dict:
     if rt_keys:
         score["rt_bench"] = {k: results[k]["passed"] for k in rt_keys}
 
+    hw_keys = [k for k in ("zfs_boot_virtio", "zfs_boot_nvme", "gpu_input") if k in results]
+    if hw_keys:
+        score["hardware"] = {k: results[k]["passed"] for k in hw_keys}
+
     suites_passed = sum(1 for r in results.values() if r["passed"])
     score["suites_passed"] = suites_passed
     score["suites_total"] = len(results)
@@ -128,10 +143,13 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--abi-oracle-bin", default=os.environ.get("CURIE_ABI_ORACLE_BIN", "curie-abi-oracle"))
     ap.add_argument("--distro-oracle-bin", default=os.environ.get("CURIE_DISTRO_ORACLE_BIN", "curie-distro-oracle"))
     ap.add_argument("--rt-bench-bin", default=os.environ.get("CURIE_RT_BENCH_BIN", "curie-rt-bench"))
+    ap.add_argument("--qemu-debug-bin", default=os.environ.get("CURIE_QEMU_DEBUG_BIN", "curie-qemu-debug"))
     ap.add_argument("--skip-abi", action="store_true", help="Skip 60-case ABI oracle")
     ap.add_argument("--skip-cap", action="store_true", help="Skip 4-case capability sandbox oracle")
     ap.add_argument("--skip-distro", action="store_true", help="Skip 4-distro profile matrix")
     ap.add_argument("--skip-rt", action="store_true", help="Skip RT bench / SEGV / CPU features")
+    ap.add_argument("--include-zfs-boot", action="store_true", help="Include QEMU --moss-zfs-boot-test (virtio + nvme, requires --kernel)")
+    ap.add_argument("--include-gpu-input", action="store_true", help="Include QEMU --moss-drm-uinput-test (virtio-gpu + uinput)")
     ap.add_argument("--out", default=None, help="Optional path to write full JSON dashboard report")
     ap.add_argument("--quiet", action="store_true", help="Accepted for CLI parity")
     ap.add_argument("--dry-run", action="store_true", help="Print command plan JSON and exit 0")
@@ -141,7 +159,10 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     ap = build_parser()
     args = ap.parse_args(argv)
-    cmds = build_suite_commands(args)
+    try:
+        cmds = build_suite_commands(args)
+    except ValueError as err:
+        ap.error(str(err))
 
     if args.dry_run:
         print(
@@ -156,7 +177,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         return 0
 
-    results = {name: run_json_suite(name, cmd) for name, cmd in cmds.items()}
+    results = {
+        name: run_json_suite(name, cmd, expect_json=(name not in ("zfs_boot_virtio", "zfs_boot_nvme", "gpu_input")))
+        for name, cmd in cmds.items()
+    }
     summary = summarize_results(results, is_moss=bool(args.kernel))
     rendered = json.dumps(summary, indent=2) + "\n"
     if args.out:

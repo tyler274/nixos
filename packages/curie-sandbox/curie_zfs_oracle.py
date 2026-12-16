@@ -280,15 +280,19 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_gen = sub.add_parser("generate", help="Generate real OpenZFS pool images and zdb ground-truth JSON")
     p_gen.add_argument("--out", required=True, help="Output directory for generated .img fixtures and manifest.json")
-    p_gen.add_argument("--suite", choices=("all", "m1"), default="all", help="Fixture set to generate (default: all)")
+    p_gen.add_argument("--suite", choices=("all", "m1", "m5b"), default="all", help="Fixture set to generate (default: all)")
     p_gen.add_argument("--pool-size-mb", type=int, default=64, help="Size of each loopback ZFS pool in MiB (min 64)")
 
-    p_ver = sub.add_parser("verify", help="Import and scrub/zdb-verify a pool image inside real OpenZFS")
-    p_ver.add_argument("pool_img", help="Path to pool .img file to verify")
-    p_ver.add_argument("--out", default=None, help="Optional output path for verify-report.json")
-    p_ver.add_argument("--pool-name", default=None, help="Expected pool name (auto-detected if omitted)")
-    p_ver.add_argument("--key", default=None, help="Optional raw encryption key file to load before mount/scrub")
-    p_ver.add_argument("--passphrase", default=None, help="Optional encryption passphrase to load")
+    for sub_name, sub_help in (
+        ("verify", "Import and scrub/zdb-verify a pool image inside real OpenZFS"),
+        ("verify-image", "Read-only import + zdb -bbcc verification of a Moss-written pool image inside real OpenZFS"),
+    ):
+        p_ver = sub.add_parser(sub_name, help=sub_help)
+        p_ver.add_argument("pool_img", help="Path to pool .img file to verify")
+        p_ver.add_argument("--out", default=None, help="Optional output path for verify-report.json")
+        p_ver.add_argument("--pool-name", default=None, help="Expected pool name (auto-detected if omitted)")
+        p_ver.add_argument("--key", default=None, help="Optional raw encryption key file to load before mount/scrub")
+        p_ver.add_argument("--passphrase", default=None, help="Optional encryption passphrase to load")
     return ap
 
 
@@ -377,13 +381,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"PASS: OpenZFS oracle fixtures written to {out_dir} (manifest: {manifest_path})")
             return 0
 
-    if args.command == "verify":
+    if args.command in ("verify", "verify-image"):
         pool_src = Path(args.pool_img).resolve()
         if not args.dry_run and not pool_src.is_file():
             sys.stderr.write(f"curie-zfs-oracle: missing pool image: {pool_src}\n")
             return 2
         request = {
             "mode": "verify",
+            "readonly": args.command == "verify-image",
             "pool_name": args.pool_name,
             "has_raw_key": bool(args.key),
             "passphrase": args.passphrase,
