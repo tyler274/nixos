@@ -77,7 +77,11 @@ Two complementary mechanisms eliminate disk duplication across concurrent agent 
 | --- | --- | --- | --- | --- |
 | **Tier 0** | `nix-ci.yml` (`syntax`) & `skillspector.yml` (`static-scan`) | < 2 min | Hosted runner, no KVM, no private inputs | All `*.nix` parse checks, Python AST checks, ZFS cleanup & Curie ZFS CoW unit tests, Firecracker config/sentinel/timeout unit tests, agent skill frontmatter validation, NVIDIA SkillSpector static scan |
 | **Tier 1** | `nix-ci.yml` (`curie-firecracker-smoke`) | < 5 min (boot < 2 s) | KVM + evaluable flake inputs | Builds `.#curie-firecracker`, boots Firecracker microVM, verifies read-only `/nix/store` SquashFS + `CURIE_FC_EXIT=0`, uploads `serial.log` |
-| **Tier 2** | `nix-ci.yml` (`cyrene-evaluation`, `cyrene-kde-login`) | 15–60 min | KVM + evaluable flake inputs | Full NixOS `Cyrene` drvPath evaluation, `agents-pool` storage simulation, full KDE Wayland VM login |
+| **Tier 2** | `nix-ci.yml` (`cyrene-evaluation`, `cyrene-kde-login`) | 15–60 min | KVM + evaluable flake inputs | Full NixOS `Cyrene` drvPath evaluation, `agents-pool` storage simulation, and a CI-only VM boot to the KDE Wayland greeter |
+
+The hosted VM (`tests/cyrene-vm-ci.nix`) keeps the Plasma user settings but omits workstation packages such as the Android SDK, along with CUDA, local model services, game launchers and fabrication tools. The full host evaluation still includes them. `tests/cyrene-vm-login.py` requires an active SDDM greeter under KWin Wayland, no failed units, working ZFS modules and an active ElyMalloc preload. It does not sign in as a user.
+
+To build the full software configuration on a machine with sufficient disk space, run `nix build --impure --no-link --print-out-paths -f tests/cyrene-vm.nix config.system.build.vm`.
 
 ## 4. Reusable Rust 2024+ Agent Skills (`TYL-143`)
 

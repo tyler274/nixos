@@ -349,12 +349,12 @@
         "rev": "93e525034d8d9c97cb1411dec41fddbe39affa33",
         "revCount": 68,
         "type": "git",
-        "url": "ssh://git@gitea.com/tyler274/dabney-moe.git"
+        "url": "https://gitea.com/tyler274/dabney-moe.git"
       },
       "original": {
         "dir": "crates/workspace-tools/sandbox",
         "type": "git",
-        "url": "ssh://git@gitea.com/tyler274/dabney-moe.git"
+        "url": "https://gitea.com/tyler274/dabney-moe.git"
       }
     },
     "nixos-wsl": {

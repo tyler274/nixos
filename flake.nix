@@ -81,7 +81,7 @@
     # Cyrene's agent sandbox: the mole-sandbox binary and its NixOS
     # module from dabney-moe (hosts/cyrene/coda-sandbox.nix sets Cyrene's values).
     mole-sandbox = {
-      url = "git+ssh://git@gitea.com/tyler274/dabney-moe.git?dir=crates/workspace-tools/sandbox";
+      url = "git+https://gitea.com/tyler274/dabney-moe.git?dir=crates/workspace-tools/sandbox";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     # Model proxy that keeps the Claude and ChatGPT sign-ins for the agent
