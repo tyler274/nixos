@@ -154,6 +154,35 @@ class CurieAbiOracleTests(unittest.TestCase):
         self.assertFalse(res["passed"])
         self.assertEqual(len(res["suite_mismatch"]), 1)
 
+    def test_desktop_runtime_dry_run_and_mutual_exclusion(self):
+        with self.assertRaises(SystemExit):
+            abi.main(["--capability-sandbox", "--desktop-runtime-test", "--dry-run"])
+
+        with tempfile.TemporaryDirectory() as td:
+            guest = Path(td) / "guest"
+            guest.mkdir()
+            moss = Path(td) / "moss.elf"
+            rootfs = Path(td) / "moss.ext4"
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = abi.main(
+                    [
+                        "--desktop-runtime-test",
+                        "--diff",
+                        "--guest-dir",
+                        str(guest),
+                        "--moss-rootfs",
+                        str(rootfs),
+                        "--kernel",
+                        str(moss),
+                        "--dry-run",
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            plan = json.loads(buf.getvalue())
+            self.assertIn("curie_desktop_runtime=1", plan["linux_command"])
+            self.assertIn("console=ttyS0 init=/sbin/init curie_desktop_runtime=1", plan["moss_command"])
+
 
 if __name__ == "__main__":
     unittest.main()

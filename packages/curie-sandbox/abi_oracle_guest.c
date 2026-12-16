@@ -10,12 +10,16 @@
 
 #define _GNU_SOURCE
 #include <dirent.h>
+#include <drm/drm.h>
+#include <drm/drm_mode.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
 #include <linux/filter.h>
 #include <linux/futex.h>
+#include <linux/input.h>
 #include <linux/seccomp.h>
+#include <linux/uinput.h>
 #include <poll.h>
 #include <pthread.h>
 #include <sched.h>
@@ -3961,6 +3965,396 @@ static const struct test_case CAP_CASES[] = {
     {"cap_fd_close_range_cloexec_hygiene", "cap", test_cap_fd_close_range_cloexec_hygiene},
 };
 
+/* ======== 11. M7.3/M7.4 Desktop / Wayland / Proton Runtime Probe ========= */
+
+static struct case_result test_desktop_wayland_shm_scm_rights(void) {
+    int mfd = (int)syscall(SYS_memfd_create, "wayland-shm", MFD_CLOEXEC);
+    if (mfd < 0) {
+        return fail_msg(errno, "memfd_create failed");
+    }
+    if (ftruncate(mfd, 4096) != 0) {
+        int e = errno;
+        close(mfd);
+        return fail_msg(e, "ftruncate memfd failed");
+    }
+    void *wmap = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, mfd, 0);
+    if (wmap == MAP_FAILED) {
+        int e = errno;
+        close(mfd);
+        return fail_msg(e, "mmap writer memfd failed");
+    }
+    memcpy(wmap, "WL_SHM_1", 8);
+    munmap(wmap, 4096);
+
+    int sv[2] = {-1, -1};
+    if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sv) != 0) {
+        int e = errno;
+        close(mfd);
+        return fail_msg(e, "socketpair(AF_UNIX) failed");
+    }
+
+    char payload = 'W';
+    struct iovec iov = {.iov_base = &payload, .iov_len = 1};
+    union {
+        struct cmsghdr align;
+        char buf[CMSG_SPACE(sizeof(int))];
+    } cbuf;
+    memset(&cbuf, 0, sizeof(cbuf));
+    struct msghdr msg = {0};
+    msg.msg_iov = &iov;
+    msg.msg_iovlen = 1;
+    msg.msg_control = cbuf.buf;
+    msg.msg_controllen = sizeof(cbuf.buf);
+    struct cmsghdr *cm = CMSG_FIRSTHDR(&msg);
+    cm->cmsg_level = SOL_SOCKET;
+    cm->cmsg_type = SCM_RIGHTS;
+    cm->cmsg_len = CMSG_LEN(sizeof(int));
+    memcpy(CMSG_DATA(cm), &mfd, sizeof(int));
+
+    if (sendmsg(sv[0], &msg, 0) != 1) {
+        int e = errno;
+        close(mfd);
+        close(sv[0]);
+        close(sv[1]);
+        return fail_msg(e, "sendmsg SCM_RIGHTS failed");
+    }
+    close(mfd);
+
+    char rpayload = 0;
+    struct iovec riov = {.iov_base = &rpayload, .iov_len = 1};
+    union {
+        struct cmsghdr align;
+        char buf[CMSG_SPACE(sizeof(int))];
+    } rcbuf;
+    memset(&rcbuf, 0, sizeof(rcbuf));
+    struct msghdr rmsg = {0};
+    rmsg.msg_iov = &riov;
+    rmsg.msg_iovlen = 1;
+    rmsg.msg_control = rcbuf.buf;
+    rmsg.msg_controllen = sizeof(rcbuf.buf);
+
+    if (recvmsg(sv[1], &rmsg, 0) != 1) {
+        int e = errno;
+        close(sv[0]);
+        close(sv[1]);
+        return fail_msg(e, "recvmsg SCM_RIGHTS failed");
+    }
+    close(sv[0]);
+    close(sv[1]);
+
+    int rfd = -1;
+    for (struct cmsghdr *rcm = CMSG_FIRSTHDR(&rmsg); rcm; rcm = CMSG_NXTHDR(&rmsg, rcm)) {
+        if (rcm->cmsg_level == SOL_SOCKET && rcm->cmsg_type == SCM_RIGHTS &&
+            rcm->cmsg_len >= CMSG_LEN(sizeof(int))) {
+            memcpy(&rfd, CMSG_DATA(rcm), sizeof(int));
+            break;
+        }
+    }
+    if (rfd < 0) {
+        return fail_msg(0, "SCM_RIGHTS fd missing in recvmsg");
+    }
+
+    void *rmap = mmap(NULL, 4096, PROT_READ, MAP_SHARED, rfd, 0);
+    close(rfd);
+    if (rmap == MAP_FAILED) {
+        return fail_msg(errno, "mmap received memfd failed");
+    }
+    int match = (memcmp(rmap, "WL_SHM_1", 8) == 0);
+    munmap(rmap, 4096);
+    if (!match || rpayload != 'W') {
+        return fail_msg(0, "Wayland shm buffer roundtrip mismatch");
+    }
+    return ok("Wayland memfd + SCM_RIGHTS + mmap roundtrip verified");
+}
+
+static int write_proc_map(const char *path, const char *content) {
+    int fd = open(path, O_WRONLY | O_CLOEXEC);
+    if (fd < 0) {
+        return -1;
+    }
+    ssize_t n = write(fd, content, strlen(content));
+    int saved = errno;
+    close(fd);
+    errno = saved;
+    return (n == (ssize_t)strlen(content)) ? 0 : -1;
+}
+
+static struct case_result test_desktop_pressure_vessel_isolation(void) {
+    uid_t uid = getuid();
+    gid_t gid = getgid();
+    if (unshare(CLONE_NEWUSER | CLONE_NEWNS) != 0) {
+        return fail_msg(errno, "unshare(CLONE_NEWUSER|CLONE_NEWNS) failed");
+    }
+    (void)write_proc_map("/proc/self/setgroups", "deny");
+    char umap[64];
+    char gmap[64];
+    snprintf(umap, sizeof(umap), "0 %u 1\n", (unsigned)uid);
+    snprintf(gmap, sizeof(gmap), "0 %u 1\n", (unsigned)gid);
+    if (write_proc_map("/proc/self/uid_map", umap) != 0) {
+        return fail_msg(errno, "write uid_map failed");
+    }
+    if (write_proc_map("/proc/self/gid_map", gmap) != 0) {
+        return fail_msg(errno, "write gid_map failed");
+    }
+
+    char base[] = "/tmp/curie_pv_XXXXXX";
+    if (!mkdtemp(base)) {
+        return fail_msg(errno, "mkdtemp overlay base failed");
+    }
+    char lower[128], upper[128], work[128], merged[128], opts[512], lfile[160], mfile[160];
+    snprintf(lower, sizeof(lower), "%s/lower", base);
+    snprintf(upper, sizeof(upper), "%s/upper", base);
+    snprintf(work, sizeof(work), "%s/work", base);
+    snprintf(merged, sizeof(merged), "%s/merged", base);
+    if (mkdir(lower, 0755) != 0 || mkdir(upper, 0755) != 0 || mkdir(work, 0755) != 0 || mkdir(merged, 0755) != 0) {
+        return fail_msg(errno, "mkdir overlay dirs failed");
+    }
+    snprintf(lfile, sizeof(lfile), "%s/steamrt.txt", lower);
+    int lfd = open(lfile, O_CREAT | O_WRONLY | O_CLOEXEC, 0644);
+    if (lfd >= 0) {
+        (void)write(lfd, "PV_OK\n", 6);
+        close(lfd);
+    }
+    snprintf(opts, sizeof(opts), "lowerdir=%s,upperdir=%s,workdir=%s", lower, upper, work);
+    bool overlay_mounted = false;
+    if (mount("overlay", merged, "overlay", 0, opts) == 0) {
+        overlay_mounted = true;
+        snprintf(mfile, sizeof(mfile), "%s/steamrt.txt", merged);
+        int mfd = open(mfile, O_RDONLY | O_CLOEXEC);
+        if (mfd < 0) {
+            int e = errno;
+            umount(merged);
+            return fail_msg(e, "overlayfs lower visibility failed");
+        }
+        close(mfd);
+        umount(merged);
+    } else if (errno != ENODEV && errno != EPERM) {
+        return fail_msg(errno, "overlayfs mount failed");
+    }
+
+    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) {
+        return fail_msg(errno, "prctl(PR_SET_NO_NEW_PRIVS) failed");
+    }
+    struct sock_filter filter[] = {
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, 0),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_getegid, 0, 1),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (uint32_t)EPERM),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+    };
+    struct sock_fprog prog = {
+        .len = (unsigned short)(sizeof(filter) / sizeof(filter[0])),
+        .filter = filter,
+    };
+    if (syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, 0, &prog) != 0) {
+        return fail_msg(errno, "seccomp(SECCOMP_SET_MODE_FILTER) failed");
+    }
+    errno = 0;
+    if (syscall(SYS_getegid) != -1 || errno != EPERM) {
+        return fail_msg(errno, "seccomp filter did not enforce EPERM");
+    }
+    return ok(overlay_mounted ? "userns + uid_map + overlayfs + seccomp verified" : "userns + uid_map + seccomp verified (overlay ENODEV)");
+}
+
+static struct case_result test_desktop_ntsync_sem_post_wait(void) {
+    int fd = open("/dev/ntsync", O_RDWR | O_CLOEXEC);
+    if (fd < 0) {
+        if (errno == ENOENT || errno == ENODEV || errno == EACCES || errno == EPERM) {
+            return skip_msg(errno, "/dev/ntsync absent in kernel");
+        }
+        return fail_msg(errno, "open /dev/ntsync failed");
+    }
+    struct {
+        uint32_t count;
+        uint32_t max;
+    } sem_args = {0, 4};
+    int sfd = ioctl(fd, _IOW('N', 0x80, sem_args), &sem_args);
+    if (sfd < 0) {
+        int e = errno;
+        close(fd);
+        return fail_msg(e, "NTSYNC_IOC_CREATE_SEM failed");
+    }
+    uint32_t post_cnt = 1;
+    if (ioctl(sfd, _IOWR('N', 0x81, uint32_t), &post_cnt) != 0) {
+        int e = errno;
+        close(sfd);
+        close(fd);
+        return fail_msg(e, "NTSYNC_IOC_SEM_RELEASE failed");
+    }
+    uint32_t obj_fd = (uint32_t)sfd;
+    struct {
+        uint64_t timeout;
+        uint64_t objs;
+        uint32_t count;
+        uint32_t index;
+        uint32_t flags;
+        uint32_t owner;
+        uint32_t alert;
+        uint32_t pad;
+    } wargs;
+    memset(&wargs, 0, sizeof(wargs));
+    wargs.timeout = UINT64_MAX;
+    wargs.objs = (uint64_t)(uintptr_t)&obj_fd;
+    wargs.count = 1;
+    wargs.index = 0xFFFFFFFFU;
+    wargs.owner = 1;
+    if (ioctl(fd, _IOWR('N', 0x82, wargs), &wargs) != 0 || wargs.index != 0) {
+        int e = errno;
+        close(sfd);
+        close(fd);
+        return fail_msg(e, "NTSYNC_IOC_WAIT_ANY failed");
+    }
+    close(sfd);
+    close(fd);
+    return ok("/dev/ntsync create+post+wait verified");
+}
+
+static struct case_result test_desktop_drm_card0_or_skip(void) {
+    int fd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
+    if (fd < 0) {
+        if (errno == ENOENT || errno == ENODEV || errno == EACCES) {
+            return skip_msg(errno, "/dev/dri/card0 absent (no PCI GPU)");
+        }
+        return fail_msg(errno, "open /dev/dri/card0 failed");
+    }
+    struct drm_version ver;
+    memset(&ver, 0, sizeof(ver));
+    char drv[64] = {0};
+    ver.name = drv;
+    ver.name_len = sizeof(drv) - 1;
+    if (ioctl(fd, DRM_IOCTL_VERSION, &ver) != 0) {
+        int e = errno;
+        close(fd);
+        return fail_msg(e, "DRM_IOCTL_VERSION failed");
+    }
+    struct drm_get_cap cap;
+    memset(&cap, 0, sizeof(cap));
+    cap.capability = DRM_CAP_DUMB_BUFFER;
+    if (ioctl(fd, DRM_IOCTL_GET_CAP, &cap) != 0 || cap.value == 0) {
+        int e = errno;
+        close(fd);
+        return fail_msg(e, "DRM_CAP_DUMB_BUFFER unsupported");
+    }
+    struct drm_mode_create_dumb cdumb;
+    memset(&cdumb, 0, sizeof(cdumb));
+    cdumb.width = 64;
+    cdumb.height = 64;
+    cdumb.bpp = 32;
+    if (ioctl(fd, DRM_IOCTL_MODE_CREATE_DUMB, &cdumb) != 0) {
+        int e = errno;
+        close(fd);
+        return fail_msg(e, "DRM_IOCTL_MODE_CREATE_DUMB failed");
+    }
+    struct drm_mode_map_dumb mdumb;
+    memset(&mdumb, 0, sizeof(mdumb));
+    mdumb.handle = cdumb.handle;
+    if (ioctl(fd, DRM_IOCTL_MODE_MAP_DUMB, &mdumb) != 0) {
+        int e = errno;
+        struct drm_mode_destroy_dumb dd = {.handle = cdumb.handle};
+        (void)ioctl(fd, DRM_IOCTL_MODE_DESTROY_DUMB, &dd);
+        close(fd);
+        return fail_msg(e, "DRM_IOCTL_MODE_MAP_DUMB failed");
+    }
+    void *fb = mmap(NULL, (size_t)cdumb.size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, (off_t)mdumb.offset);
+    if (fb == MAP_FAILED) {
+        int e = errno;
+        struct drm_mode_destroy_dumb dd = {.handle = cdumb.handle};
+        (void)ioctl(fd, DRM_IOCTL_MODE_DESTROY_DUMB, &dd);
+        close(fd);
+        return fail_msg(e, "mmap DRM dumb buffer failed");
+    }
+    volatile uint32_t *px = (volatile uint32_t *)fb;
+    px[0] = 0xDEADBEEFU;
+    uint32_t rb = px[0];
+    munmap(fb, (size_t)cdumb.size);
+    struct drm_mode_destroy_dumb dd = {.handle = cdumb.handle};
+    (void)ioctl(fd, DRM_IOCTL_MODE_DESTROY_DUMB, &dd);
+    close(fd);
+    if (rb != 0xDEADBEEFU) {
+        return fail_msg(0, "DRM dumb buffer readback mismatch");
+    }
+    return ok("/dev/dri/card0 VERSION + DUMB buffer verified");
+}
+
+static struct case_result test_desktop_uinput_evdev_or_skip(void) {
+    int ufd = open("/dev/uinput", O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+    if (ufd < 0) {
+        if (errno == ENOENT || errno == ENODEV || errno == EACCES) {
+            return skip_msg(errno, "/dev/uinput absent");
+        }
+        return fail_msg(errno, "open /dev/uinput failed");
+    }
+    if (ioctl(ufd, UI_SET_EVBIT, EV_KEY) != 0 || ioctl(ufd, UI_SET_EVBIT, EV_SYN) != 0 ||
+        ioctl(ufd, UI_SET_KEYBIT, KEY_A) != 0) {
+        int e = errno;
+        close(ufd);
+        return fail_msg(e, "uinput UI_SET_*BIT failed");
+    }
+    struct uinput_user_dev udev;
+    memset(&udev, 0, sizeof(udev));
+    snprintf(udev.name, UINPUT_MAX_NAME_SIZE, "curie-desktop-uinput");
+    udev.id.bustype = BUS_USB;
+    udev.id.vendor = 0x1234;
+    udev.id.product = 0x5678;
+    udev.id.version = 1;
+    if (write(ufd, &udev, sizeof(udev)) != (ssize_t)sizeof(udev) || ioctl(ufd, UI_DEV_CREATE) != 0) {
+        int e = errno;
+        close(ufd);
+        return fail_msg(e, "uinput UI_DEV_CREATE failed");
+    }
+    int efd = open("/dev/input/event0", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (efd < 0) {
+        int e = errno;
+        (void)ioctl(ufd, UI_DEV_DESTROY);
+        close(ufd);
+        return fail_msg(e, "open /dev/input/event0 failed");
+    }
+    struct input_event ev[2];
+    memset(ev, 0, sizeof(ev));
+    ev[0].type = EV_KEY;
+    ev[0].code = KEY_A;
+    ev[0].value = 1;
+    ev[1].type = EV_SYN;
+    ev[1].code = SYN_REPORT;
+    ev[1].value = 0;
+    if (write(ufd, ev, sizeof(ev)) != (ssize_t)sizeof(ev)) {
+        int e = errno;
+        close(efd);
+        (void)ioctl(ufd, UI_DEV_DESTROY);
+        close(ufd);
+        return fail_msg(e, "uinput write input_event failed");
+    }
+    struct input_event rb[2];
+    ssize_t n = read(efd, rb, sizeof(rb));
+    close(efd);
+    (void)ioctl(ufd, UI_DEV_DESTROY);
+    close(ufd);
+    if (n < (ssize_t)sizeof(struct input_event)) {
+        return fail_msg(errno, "evdev readback failed");
+    }
+    return ok("/dev/uinput + /dev/input/event0 inject+readback verified");
+}
+
+static struct case_result test_desktop_nvidia_chardev_optional(void) {
+    int fd = open("/dev/nvidiactl", O_RDWR | O_CLOEXEC);
+    if (fd < 0) {
+        if (errno == ENOENT || errno == ENODEV || errno == EACCES) {
+            return skip_msg(errno, "/dev/nvidiactl absent (no GPU passthrough)");
+        }
+        return fail_msg(errno, "open /dev/nvidiactl failed");
+    }
+    close(fd);
+    return ok("/dev/nvidiactl present and openable");
+}
+
+static const struct test_case DESKTOP_RUNTIME_CASES[] = {
+    {"wayland_shm_scm_rights_roundtrip", "wayland", test_desktop_wayland_shm_scm_rights},
+    {"pressure_vessel_userns_seccomp_overlay", "container", test_desktop_pressure_vessel_isolation},
+    {"ntsync_sem_create_post_wait", "gaming", test_desktop_ntsync_sem_post_wait},
+    {"drm_card0_dumb_buffer_or_skip", "gpu", test_desktop_drm_card0_or_skip},
+    {"uinput_evdev_inject_or_skip", "input", test_desktop_uinput_evdev_or_skip},
+    {"nvidia_chardev_optional", "gpu", test_desktop_nvidia_chardev_optional},
+};
+
 static int run_exec_sentinel(int keep_fd, int close_fd) {
     char buf[8] = {0};
     if (read(keep_fd, buf, 4) != 4 || memcmp(buf, "KEEP", 4) != 0) {
@@ -4086,24 +4480,37 @@ int main(int argc, char **argv) {
     }
 
     bool cap_mode = false;
+    bool desktop_mode = false;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--capability-sandbox") == 0) {
             cap_mode = true;
-            break;
+        } else if (strcmp(argv[i], "--desktop-runtime-test") == 0) {
+            desktop_mode = true;
         }
     }
-    if (!cap_mode) {
+    if (!cap_mode && !desktop_mode) {
         FILE *cmdfp = fopen("/proc/cmdline", "r");
         if (cmdfp) {
             char cmdbuf[1024];
-            if (fgets(cmdbuf, sizeof(cmdbuf), cmdfp) && strstr(cmdbuf, "curie_cap_sandbox=1") != NULL) {
-                cap_mode = true;
+            if (fgets(cmdbuf, sizeof(cmdbuf), cmdfp)) {
+                if (strstr(cmdbuf, "curie_cap_sandbox=1") != NULL) {
+                    cap_mode = true;
+                } else if (strstr(cmdbuf, "curie_desktop_runtime=1") != NULL) {
+                    desktop_mode = true;
+                }
             }
             fclose(cmdfp);
         }
     }
-    const struct test_case *selected_cases = cap_mode ? CAP_CASES : CASES;
-    size_t total = cap_mode ? (sizeof(CAP_CASES) / sizeof(CAP_CASES[0])) : (sizeof(CASES) / sizeof(CASES[0]));
+    const struct test_case *selected_cases = CASES;
+    size_t total = sizeof(CASES) / sizeof(CASES[0]);
+    if (desktop_mode) {
+        selected_cases = DESKTOP_RUNTIME_CASES;
+        total = sizeof(DESKTOP_RUNTIME_CASES) / sizeof(DESKTOP_RUNTIME_CASES[0]);
+    } else if (cap_mode) {
+        selected_cases = CAP_CASES;
+        total = sizeof(CAP_CASES) / sizeof(CAP_CASES[0]);
+    }
     size_t passed_cnt = 0;
 
     /* Run all isolated test cases first so kernel dmesg lines (e.g. from the

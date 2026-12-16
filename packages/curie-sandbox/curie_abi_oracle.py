@@ -153,7 +153,9 @@ def build_linux_fc_cmd(args: argparse.Namespace, log_path: Path) -> list[str]:
     ]
     if args.quiet:
         cmd.append("--quiet")
-    if getattr(args, "capability_sandbox", False):
+    if getattr(args, "desktop_runtime_test", False):
+        cmd.extend(["--extra-boot-args", "curie_desktop_runtime=1"])
+    elif getattr(args, "capability_sandbox", False):
         cmd.extend(["--extra-boot-args", "curie_cap_sandbox=1"])
     return cmd
 
@@ -161,6 +163,11 @@ def build_linux_fc_cmd(args: argparse.Namespace, log_path: Path) -> list[str]:
 def build_moss_fc_cmd(args: argparse.Namespace, rw_rootfs: Path, log_path: Path) -> list[str]:
     if not args.kernel:
         raise ValueError("--kernel is required for Moss ABI oracle runs")
+    boot_args = "console=ttyS0 init=/sbin/init"
+    if getattr(args, "desktop_runtime_test", False):
+        boot_args = "console=ttyS0 init=/sbin/init curie_desktop_runtime=1"
+    elif getattr(args, "capability_sandbox", False):
+        boot_args = "console=ttyS0 init=/sbin/init curie_cap_sandbox=1"
     cmd = [
         args.firecracker_runner,
         "--kernel",
@@ -170,9 +177,7 @@ def build_moss_fc_cmd(args: argparse.Namespace, rw_rootfs: Path, log_path: Path)
         "--rw-rootfs",
         str(rw_rootfs.resolve()),
         "--boot-args",
-        "console=ttyS0 init=/sbin/init curie_cap_sandbox=1"
-        if getattr(args, "capability_sandbox", False)
-        else "console=ttyS0 init=/sbin/init",
+        boot_args,
         "--vcpus",
         str(args.vcpus),
         "--mem-mib",
@@ -184,7 +189,9 @@ def build_moss_fc_cmd(args: argparse.Namespace, rw_rootfs: Path, log_path: Path)
     ]
     if args.quiet:
         cmd.append("--quiet")
-    if getattr(args, "capability_sandbox", False):
+    if getattr(args, "desktop_runtime_test", False):
+        cmd.extend(["--extra-boot-args", "curie_desktop_runtime=1"])
+    elif getattr(args, "capability_sandbox", False):
         cmd.extend(["--extra-boot-args", "curie_cap_sandbox=1"])
     return cmd
 
@@ -209,6 +216,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Run M8.1/M8.2 capability/KVM/Landlock sandbox conformance suite instead of the 60-case ABI battery",
     )
+    ap.add_argument(
+        "--desktop-runtime-test",
+        action="store_true",
+        help="Run M7.3/M7.4 Wayland IPC, Pressure Vessel container, ntsync, DRM/uinput desktop runtime probe",
+    )
     ap.add_argument("--guest-dir", default=os.environ.get("CURIE_ABI_ORACLE_GUEST"))
     ap.add_argument("--moss-rootfs", default=os.environ.get("CURIE_ABI_ORACLE_MOSS_ROOTFS"))
     ap.add_argument("--ratchet", default=os.environ.get("CURIE_ABI_ORACLE_RATCHET"))
@@ -227,6 +239,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap = build_parser()
     args = ap.parse_args(argv)
 
+    if args.capability_sandbox and args.desktop_runtime_test:
+        ap.error("--capability-sandbox and --desktop-runtime-test are mutually exclusive")
     run_linux = args.linux_oracle or args.diff or (not args.kernel)
     run_moss = bool(args.kernel) or args.diff
     if args.diff and not args.kernel:
@@ -284,17 +298,24 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         if moss_report is not None:
             ratchet_data: dict = {"cases": {}}
-            if not args.capability_sandbox and args.ratchet and Path(args.ratchet).is_file():
+            sub_mode = args.capability_sandbox or args.desktop_runtime_test
+            if not sub_mode and args.ratchet and Path(args.ratchet).is_file():
                 ratchet_data = json.loads(Path(args.ratchet).read_text(encoding="utf-8"))
             diff = compare_with_ratchet(moss_report, ratchet_data, linux_report=linux_report)
+            if args.desktop_runtime_test:
+                mode_str = "desktop-runtime-diff" if linux_report is not None else "desktop-runtime"
+            elif args.capability_sandbox:
+                mode_str = "capability-sandbox-diff"
+            else:
+                mode_str = "diff" if linux_report is not None else "moss"
             envelope = {
-                "mode": "capability-sandbox-diff" if args.capability_sandbox else ("diff" if linux_report is not None else "moss"),
+                "mode": mode_str,
                 "passed": diff["passed"],
                 "diff": diff,
                 "linux": linux_report,
                 "moss": moss_report,
             }
-            if args.update_ratchet and not args.capability_sandbox and diff["passed"]:
+            if args.update_ratchet and not sub_mode and diff["passed"]:
                 out_r = Path(args.update_ratchet)
                 out_r.parent.mkdir(parents=True, exist_ok=True)
                 out_r.write_text(
@@ -310,7 +331,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 if c.get("status") not in ("pass", "skip")
             ]
             envelope = {
-                "mode": "capability-sandbox" if args.capability_sandbox else "linux-oracle",
+                "mode": "desktop-runtime" if args.desktop_runtime_test else ("capability-sandbox" if args.capability_sandbox else "linux-oracle"),
                 "passed": len(linux_failures) == 0,
                 "linux_failures": linux_failures,
                 "linux": linux_report,

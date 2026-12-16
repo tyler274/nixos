@@ -81,11 +81,27 @@ class CurieCyreneReadinessTests(unittest.TestCase):
                 "report": {"passed": True, "linux": {"passed": 4, "total": 4}, "moss": {"passed": 2, "gaps": 2, "total": 4}},
             },
         }
+        moss_results["desktop_runtime"] = {
+            "suite": "desktop_runtime",
+            "rc": 0,
+            "passed": True,
+            "report": {"passed": True, "diff": {"summary": {"target_passed": 3, "target_total": 6, "linux_passed": 4, "regressions": 0}}},
+        }
         summary = ccr.summarize_results(moss_results, is_moss=True)
         self.assertTrue(summary["overall_passed"])
-        self.assertEqual(summary["score"]["suites_passed"], 3)
+        self.assertEqual(summary["score"]["suites_passed"], 4)
         self.assertEqual(summary["score"]["abi_oracle"]["passed"], 51)
+        self.assertEqual(summary["score"]["desktop_runtime"]["passed"], 3)
         self.assertEqual(summary["score"]["distro_matrix"]["gaps"], 2)
+
+    def test_include_desktop_runtime_dry_run(self):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = ccr.main(["--skip-abi", "--skip-cap", "--skip-distro", "--skip-rt", "--include-desktop-runtime", "--dry-run"])
+        self.assertEqual(rc, 0)
+        plan = json.loads(buf.getvalue())
+        self.assertEqual(set(plan["commands"].keys()), {"desktop_runtime"})
+        self.assertIn("--desktop-runtime-test", plan["commands"]["desktop_runtime"])
 
 
 if __name__ == "__main__":
