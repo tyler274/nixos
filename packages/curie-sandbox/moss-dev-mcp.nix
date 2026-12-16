@@ -1,0 +1,32 @@
+# Moss Developer MCP Server (`.#curie-moss-dev-mcp`, M7.7c).
+{
+  lib,
+  pkgs,
+  curieAbiOracle,
+  curiePerfBench,
+  curieQemuDebug,
+  curieZfsOracle,
+}:
+
+let
+  runner = pkgs.writeShellScriptBin "curie-moss-dev-mcp" ''
+    export PATH="${
+      lib.makeBinPath [
+        curieAbiOracle
+        curiePerfBench
+        curieQemuDebug
+        curieZfsOracle
+        pkgs.python3
+        pkgs.coreutils
+      ]
+    }:$PATH"
+    export CURIE_ABI_ORACLE_BIN="''${CURIE_ABI_ORACLE_BIN:-${curieAbiOracle}/bin/curie-abi-oracle}"
+    export CURIE_PERF_BENCH_BIN="''${CURIE_PERF_BENCH_BIN:-${curiePerfBench}/bin/curie-perf-bench}"
+    export CURIE_QEMU_DEBUG_BIN="''${CURIE_QEMU_DEBUG_BIN:-${curieQemuDebug}/bin/curie-qemu-debug}"
+    export CURIE_ZFS_ORACLE_BIN="''${CURIE_ZFS_ORACLE_BIN:-${curieZfsOracle}/bin/curie-zfs-oracle}"
+    exec ${pkgs.python3}/bin/python3 -B ${./moss_dev_mcp.py} "$@"
+  '';
+in
+{
+  curie-moss-dev-mcp = runner;
+}

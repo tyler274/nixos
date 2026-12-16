@@ -1,0 +1,500 @@
+#!/usr/bin/env python3
+"""Moss Developer MCP Server (`.#curie-moss-dev-mcp`, M7.7c).
+
+Pure Python stdio JSON-RPC 2.0 MCP server exposing fail-closed tools to run/query
+`curie-abi-oracle`, `curie-perf-bench`, `curie-qemu-debug`, `curie-zfs-oracle`,
+and inspect `--repro-bundle` / `.mosstrace` artifacts with strict path validation
+and zero secret leakage.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import subprocess
+import sys
+from typing import Any, Sequence
+
+PROTOCOL_VERSION = "2024-11-05"
+SERVER_NAME = "curie-moss-dev-mcp"
+SERVER_VERSION = "0.1.0"
+MAX_ARTIFACT_BYTES = 256 * 1024
+MAX_JSONRPC_BYTES = 4 * 1024 * 1024
+MOSSTRACE_MAGIC = b"MOSSTRC1"
+
+FORBIDDEN_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".der")
+FORBIDDEN_NAMES = ("id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", "shadow", "gshadow", ".env")
+FORBIDDEN_PREFIXES = ("/var/lib/sbctl", "/etc/shadow", "/etc/gshadow", "/proc")
+
+
+class ValidationError(ValueError):
+    """Raised on fail-closed path or argument validation errors."""
+
+
+def validate_safe_path(
+    raw_path: object,
+    *,
+    expect_dir: bool = False,
+    must_exist: bool = True,
+) -> Path:
+    if not isinstance(raw_path, str) or not raw_path.strip():
+        raise ValidationError("Path must be a non-empty string")
+    if "\x00" in raw_path:
+        raise ValidationError("Path contains NUL byte")
+    p = Path(raw_path)
+    if ".." in p.parts:
+        raise ValidationError(f"Path traversal ('..') is forbidden: {raw_path!r}")
+    resolved = p.resolve()
+    s_resolved = str(resolved)
+    for pref in FORBIDDEN_PREFIXES:
+        if s_resolved == pref or s_resolved.startswith(pref + "/"):
+            raise ValidationError(f"Access to protected path is forbidden: {raw_path!r}")
+    if ".ssh" in resolved.parts:
+        raise ValidationError(f"Access to SSH directory is forbidden: {raw_path!r}")
+    if (
+        resolved.name in FORBIDDEN_NAMES
+        or resolved.name.startswith(".env")
+        or resolved.suffix.lower() in FORBIDDEN_SUFFIXES
+    ):
+        raise ValidationError(f"Access to secret/key material is forbidden: {raw_path!r}")
+    if must_exist:
+        if expect_dir and not resolved.is_dir():
+            raise ValidationError(f"Directory does not exist: {resolved}")
+        if not expect_dir and not resolved.is_file():
+            raise ValidationError(f"File does not exist: {resolved}")
+    return resolved
+
+
+def _bin_map(env: dict[str, str] | None = None) -> dict[str, str]:
+    e = env if env is not None else os.environ
+    return {
+        "abi_oracle": e.get("CURIE_ABI_ORACLE_BIN", "curie-abi-oracle"),
+        "perf_bench": e.get("CURIE_PERF_BENCH_BIN", "curie-perf-bench"),
+        "qemu_debug": e.get("CURIE_QEMU_DEBUG_BIN", "curie-qemu-debug"),
+        "zfs_oracle": e.get("CURIE_ZFS_ORACLE_BIN", "curie-zfs-oracle"),
+    }
+
+
+def _run_tool_cmd(cmd: list[str], timeout_s: float = 120.0) -> dict[str, Any]:
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_s)
+    parsed_json: Any = None
+    if proc.stdout.strip():
+        try:
+            parsed_json = json.loads(proc.stdout)
+        except json.JSONDecodeError:
+            idx = proc.stdout.find("{")
+            if idx >= 0:
+                try:
+                    parsed_json = json.loads(proc.stdout[idx:])
+                except json.JSONDecodeError:
+                    parsed_json = None
+    return {
+        "returncode": proc.returncode,
+        "command": cmd,
+        "json": parsed_json,
+        "stdout_tail": proc.stdout.splitlines()[-20:] if parsed_json is None else [],
+        "stderr_tail": proc.stderr.splitlines()[-10:],
+    }
+
+
+def tool_definitions() -> list[dict[str, Any]]:
+    return [
+        {
+            "name": "run_abi_oracle",
+            "description": "Run curie-abi-oracle (Linux oracle or differential Moss ELF vs Linux + ratchet).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "kernel": {"type": "string", "description": "Optional Moss kernel ELF path"},
+                    "capability_sandbox": {"type": "boolean", "default": False},
+                    "dry_run": {"type": "boolean", "default": False},
+                },
+                "additionalProperties": False,
+            },
+        },
+        {
+            "name": "run_perf_bench",
+            "description": "Run curie-perf-bench (Linux oracle or differential Moss vs Linux + perf-ratchet).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "kernel": {"type": "string", "description": "Optional Moss kernel ELF path"},
+                    "tolerance": {"type": "number", "minimum": 1.0, "default": 3.0},
+                    "dry_run": {"type": "boolean", "default": False},
+                },
+                "additionalProperties": False,
+            },
+        },
+        {
+            "name": "run_qemu_debug_probe",
+            "description": "Run a bounded curie-qemu-debug smoke/oracle probe.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "mode": {
+                        "type": "string",
+                        "enum": [
+                            "kvm_vmm",
+                            "nested_vmm",
+                            "moss_zfs_boot",
+                            "moss_zfs_rw",
+                            "moss_nvme_gpu",
+                            "moss_drm_uinput",
+                        ],
+                    },
+                    "kernel": {"type": "string", "description": "Optional Moss kernel ELF path"},
+                    "zfs_disk": {"type": "string", "description": "Optional ZFS pool .img path"},
+                    "dry_run": {"type": "boolean", "default": False},
+                },
+                "required": ["mode"],
+                "additionalProperties": False,
+            },
+        },
+        {
+            "name": "verify_zfs_image",
+            "description": "Run curie-zfs-oracle verify-image on one or more ZFS pool images.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "pool_imgs": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "minItems": 1,
+                    },
+                    "pool_name": {"type": "string"},
+                    "dry_run": {"type": "boolean", "default": False},
+                },
+                "required": ["pool_imgs"],
+                "additionalProperties": False,
+            },
+        },
+        {
+            "name": "inspect_repro_bundle",
+            "description": "Inspect manifest.json, report.json, and replay.sh from a --repro-bundle directory.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "bundle_dir": {"type": "string"},
+                },
+                "required": ["bundle_dir"],
+                "additionalProperties": False,
+            },
+        },
+        {
+            "name": "inspect_mosstrace",
+            "description": "Inspect a .mosstrace binary artifact (size, sha256, 40-byte record count).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "trace_path": {"type": "string"},
+                },
+                "required": ["trace_path"],
+                "additionalProperties": False,
+            },
+        },
+    ]
+
+
+def _check_allowed_keys(arguments: dict[str, Any], allowed: set[str]) -> None:
+    unknown = set(arguments.keys()) - allowed
+    if unknown:
+        raise ValidationError(f"Unknown argument(s): {', '.join(sorted(unknown))}")
+
+
+def _require_bool(arguments: dict[str, Any], key: str, default: bool = False) -> bool:
+    if key not in arguments:
+        return default
+    val = arguments[key]
+    if not isinstance(val, bool):
+        raise ValidationError(f"{key} must be a boolean")
+    return val
+
+
+def dispatch_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(arguments, dict):
+        raise ValidationError("Tool arguments must be a JSON object")
+    bins = _bin_map()
+
+    if name == "run_abi_oracle":
+        _check_allowed_keys(arguments, {"kernel", "capability_sandbox", "dry_run"})
+        dry_run = _require_bool(arguments, "dry_run", False)
+        cap_sandbox = _require_bool(arguments, "capability_sandbox", False)
+        cmd = [bins["abi_oracle"], "--quiet"]
+        if cap_sandbox:
+            cmd.append("--capability-sandbox")
+        if "kernel" in arguments and arguments["kernel"] is not None:
+            k = validate_safe_path(arguments["kernel"], must_exist=not dry_run)
+            cmd.extend(["--diff", "--kernel", str(k)])
+        else:
+            cmd.append("--linux-oracle")
+        if dry_run:
+            cmd.append("--dry-run")
+        return _run_tool_cmd(cmd)
+
+    if name == "run_perf_bench":
+        _check_allowed_keys(arguments, {"kernel", "tolerance", "dry_run"})
+        dry_run = _require_bool(arguments, "dry_run", False)
+        if "tolerance" in arguments:
+            raw_tol = arguments["tolerance"]
+            if isinstance(raw_tol, bool) or not isinstance(raw_tol, (int, float)):
+                raise ValidationError("tolerance must be a finite number >= 1.0")
+            tol = float(raw_tol)
+            if not math.isfinite(tol) or tol < 1.0:
+                raise ValidationError("tolerance must be a finite number >= 1.0")
+        else:
+            tol = 3.0
+        cmd = [bins["perf_bench"], "--tolerance", str(tol), "--quiet"]
+        if "kernel" in arguments and arguments["kernel"] is not None:
+            k = validate_safe_path(arguments["kernel"], must_exist=not dry_run)
+            cmd.extend(["--diff", "--kernel", str(k)])
+        else:
+            cmd.append("--linux-oracle")
+        if dry_run:
+            cmd.append("--dry-run")
+        return _run_tool_cmd(cmd)
+
+    if name == "run_qemu_debug_probe":
+        _check_allowed_keys(arguments, {"mode", "kernel", "zfs_disk", "dry_run"})
+        dry_run = _require_bool(arguments, "dry_run", False)
+        mode = arguments.get("mode")
+        mode_flags = {
+            "kvm_vmm": ["--kvm-vmm-test"],
+            "nested_vmm": ["--nested-vmm-test"],
+            "moss_zfs_boot": ["--moss-zfs-boot-test"],
+            "moss_zfs_rw": ["--moss-zfs-boot-test", "--zfs-rw"],
+            "moss_nvme_gpu": ["--moss-nvme-gpu-test"],
+            "moss_drm_uinput": ["--moss-drm-uinput-test"],
+        }
+        if mode not in mode_flags:
+            raise ValidationError(f"Unsupported mode: {mode!r}")
+        cmd = [bins["qemu_debug"], *mode_flags[mode], "--quiet"]
+        if "kernel" in arguments and arguments["kernel"] is not None:
+            k = validate_safe_path(arguments["kernel"], must_exist=not dry_run)
+            cmd.extend(["--kernel", str(k)])
+        elif mode in ("moss_zfs_boot", "moss_zfs_rw", "moss_nvme_gpu"):
+            raise ValidationError(f"mode={mode} requires kernel")
+        if "zfs_disk" in arguments and arguments["zfs_disk"] is not None:
+            zd = validate_safe_path(arguments["zfs_disk"], must_exist=not dry_run)
+            cmd.extend(["--zfs-disk", str(zd)])
+        if dry_run:
+            cmd.append("--dry-run")
+        return _run_tool_cmd(cmd)
+
+    if name == "verify_zfs_image":
+        _check_allowed_keys(arguments, {"pool_imgs", "pool_name", "dry_run"})
+        dry_run = _require_bool(arguments, "dry_run", False)
+        raw_imgs = arguments.get("pool_imgs")
+        if not isinstance(raw_imgs, list) or not raw_imgs:
+            raise ValidationError("pool_imgs must be a non-empty list")
+        imgs = [str(validate_safe_path(p, must_exist=not dry_run)) for p in raw_imgs]
+        cmd = [bins["zfs_oracle"], "verify-image", *imgs]
+        if "pool_name" in arguments and arguments["pool_name"]:
+            pn = arguments["pool_name"]
+            if not isinstance(pn, str) or any(ch.isspace() for ch in pn):
+                raise ValidationError("Invalid pool_name")
+            cmd.extend(["--pool-name", pn])
+        if dry_run:
+            cmd.insert(1, "--dry-run")
+        return _run_tool_cmd(cmd)
+
+    if name == "inspect_repro_bundle":
+        _check_allowed_keys(arguments, {"bundle_dir"})
+        bdir = validate_safe_path(arguments.get("bundle_dir"), expect_dir=True, must_exist=True)
+        manifest_p = validate_safe_path(str(bdir / "manifest.json"), must_exist=True)
+        report_p = validate_safe_path(str(bdir / "report.json"), must_exist=True)
+        replay_p = validate_safe_path(str(bdir / "replay.sh"), must_exist=True)
+        for p in (manifest_p, report_p, replay_p):
+            if not p.is_relative_to(bdir):
+                raise ValidationError(f"Bundle file escapes bundle_dir: {p.name}")
+            if p.stat().st_size > MAX_ARTIFACT_BYTES:
+                raise ValidationError(f"Artifact exceeds {MAX_ARTIFACT_BYTES} bytes: {p.name}")
+        return {
+            "bundle_dir": str(bdir),
+            "manifest": json.loads(manifest_p.read_text(encoding="utf-8")),
+            "report": json.loads(report_p.read_text(encoding="utf-8")),
+            "replay_sh": replay_p.read_text(encoding="utf-8"),
+        }
+
+    if name == "inspect_mosstrace":
+        _check_allowed_keys(arguments, {"trace_path"})
+        tp = validate_safe_path(arguments.get("trace_path"), must_exist=True)
+        sz = tp.stat().st_size
+        if sz > 16 * 1024 * 1024:
+            raise ValidationError("Trace file exceeds 16 MiB limit")
+        data = tp.read_bytes()
+        digest = hashlib.sha256(data).hexdigest()
+        rec_size = 40
+        has_magic = data.startswith(MOSSTRACE_MAGIC)
+        payload_bytes = sz - len(MOSSTRACE_MAGIC) if has_magic else sz
+        return {
+            "trace_path": str(tp),
+            "size_bytes": sz,
+            "sha256": digest,
+            "has_magic": has_magic,
+            "record_size_bytes": rec_size,
+            "record_count": payload_bytes // rec_size,
+            "trailing_bytes": payload_bytes % rec_size,
+        }
+
+    raise ValidationError(f"Unknown tool: {name!r}")
+
+
+def handle_jsonrpc_request(req: Any) -> dict[str, Any] | None:
+    if not isinstance(req, dict):
+        return {
+            "jsonrpc": "2.0",
+            "id": None,
+            "error": {"code": -32600, "message": "Invalid Request: expected JSON object"},
+        }
+    req_id = req.get("id")
+    method = req.get("method")
+    if not isinstance(method, str):
+        return {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "error": {"code": -32600, "message": "Invalid Request: missing method"},
+        }
+    raw_params = req.get("params")
+    if raw_params is None:
+        params: dict[str, Any] = {}
+    elif isinstance(raw_params, dict):
+        params = raw_params
+    else:
+        return {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "error": {"code": -32602, "message": "Invalid params: expected JSON object"},
+        }
+
+    if method == "notifications/initialized":
+        return None
+    if req_id is None and isinstance(method, str) and method.startswith("notifications/"):
+        return None
+
+    def ok_resp(result: Any) -> dict[str, Any]:
+        return {"jsonrpc": "2.0", "id": req_id, "result": result}
+
+    def err_resp(code: int, message: str) -> dict[str, Any]:
+        return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}}
+
+    if method == "initialize":
+        return ok_resp(
+            {
+                "protocolVersion": PROTOCOL_VERSION,
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
+            }
+        )
+    if method == "ping":
+        return ok_resp({})
+    if method == "tools/list":
+        return ok_resp({"tools": tool_definitions()})
+    if method == "tools/call":
+        tool_name = params.get("name")
+        raw_tool_args = params.get("arguments")
+        if raw_tool_args is None:
+            tool_args: dict[str, Any] = {}
+        elif isinstance(raw_tool_args, dict):
+            tool_args = raw_tool_args
+        else:
+            return err_resp(-32602, "Invalid params: arguments must be a JSON object")
+        if not isinstance(tool_name, str):
+            return err_resp(-32602, "Missing tool name")
+        try:
+            res = dispatch_tool_call(tool_name, tool_args)
+            return ok_resp(
+                {
+                    "content": [{"type": "text", "text": json.dumps(res, indent=2)}],
+                    "isError": False,
+                }
+            )
+        except ValidationError as err:
+            return ok_resp(
+                {
+                    "content": [{"type": "text", "text": f"ValidationError: {err}"}],
+                    "isError": True,
+                }
+            )
+        except Exception as err:  # noqa: BLE001
+            return ok_resp(
+                {
+                    "content": [{"type": "text", "text": f"ExecutionError: {err}"}],
+                    "isError": True,
+                }
+            )
+    return err_resp(-32601, f"Method not found: {method!r}")
+
+
+def _read_message(stream: Any) -> tuple[dict[str, Any] | None, bool]:
+    """Read either newline-delimited JSON or Content-Length framed JSON-RPC.
+
+    Returns `(message, framed)` where `framed` indicates Content-Length framing.
+    """
+    while True:
+        line = stream.readline()
+        if not line:
+            return None, False
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if stripped.lower().startswith(b"content-length:"):
+            length = int(stripped.split(b":", 1)[1].strip())
+            if length < 0 or length > MAX_JSONRPC_BYTES:
+                raise ValueError(f"Invalid Content-Length: {length}")
+            while True:
+                hdr = stream.readline()
+                if not hdr or hdr.strip() == b"":
+                    break
+            body = stream.read(length)
+            if body is None or len(body) != length:
+                raise ValueError(f"Truncated Content-Length body: expected {length} bytes")
+            return json.loads(body.decode("utf-8")), True
+        return json.loads(stripped.decode("utf-8")), False
+
+
+def _write_message(stream: Any, payload: dict[str, Any], framed: bool) -> None:
+    encoded = json.dumps(payload).encode("utf-8")
+    if framed:
+        header = f"Content-Length: {len(encoded)}\r\n\r\n".encode("ascii")
+        stream.write(header + encoded)
+    else:
+        stream.write(encoded + b"\n")
+    stream.flush()
+
+
+def serve_stdio() -> int:
+    in_stream = sys.stdin.buffer
+    out_stream = sys.stdout.buffer
+    while True:
+        try:
+            msg, framed = _read_message(in_stream)
+        except (ValueError, json.JSONDecodeError) as err:
+            _write_message(
+                out_stream,
+                {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": f"Parse error: {err}"}},
+                False,
+            )
+            continue
+        if msg is None:
+            return 0
+        resp = handle_jsonrpc_request(msg)
+        if resp is not None:
+            _write_message(out_stream, resp, framed)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="curie-moss-dev-mcp", description=__doc__)
+    ap.add_argument("--list-tools", action="store_true", help="Print MCP tool definitions as JSON and exit 0")
+    args = ap.parse_args(argv)
+    if args.list_tools:
+        print(json.dumps({"tools": tool_definitions()}, indent=2))
+        return 0
+    return serve_stdio()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
