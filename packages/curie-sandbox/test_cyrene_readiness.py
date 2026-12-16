@@ -129,6 +129,20 @@ class CurieCyreneReadinessTests(unittest.TestCase):
             self.assertIn("zfs_redteam", plan2["commands"])
             self.assertIn("redteam-audit", plan2["commands"]["zfs_redteam"])
 
+            md_text = ccr.render_markdown_summary(
+                ccr.summarize_results(
+                    {
+                        "abi_oracle": {"suite": "abi_oracle", "rc": 0, "passed": True, "report": {"diff": {"summary": {"target_passed": 76, "target_total": 76, "linux_passed": 76, "regressions": 0}}}},
+                        "perf_bench": {"suite": "perf_bench", "rc": 0, "passed": True, "report": {"passed": True, "regressions": [], "moss": {"telemetry": {"moss_trace_magic": True, "perf_event_open_ok": True}}}},
+                    },
+                    is_moss=True,
+                )
+            )
+            self.assertIn("# Cyrene Readiness Dashboard", md_text)
+            self.assertIn("Overall Verdict**: **PASS**", md_text)
+            self.assertIn("`abi_oracle`", md_text)
+            self.assertIn("moss_trace=True", md_text)
+
 
 if __name__ == "__main__":
     unittest.main()

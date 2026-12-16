@@ -219,6 +219,40 @@ def summarize_results(results: dict[str, dict], is_moss: bool) -> dict:
     }
 
 
+def render_markdown_summary(summary: dict) -> str:
+    target = summary.get("target", "unknown")
+    overall = "PASS" if summary.get("overall_passed") else "FAIL"
+    score = summary.get("score") or {}
+    suites = summary.get("suites") or {}
+
+    lines = [
+        "# Cyrene Readiness Dashboard",
+        "",
+        f"- **Target**: `{target}`",
+        f"- **Overall Verdict**: **{overall}** ({score.get('suites_passed', 0)}/{score.get('suites_total', len(suites))} suites passed)",
+        "",
+        "| Suite | Status | Score / Detail |",
+        "| --- | --- | --- |",
+    ]
+    for name, res in suites.items():
+        st = "PASS" if res.get("passed") else "FAIL"
+        detail = f"rc={res.get('rc')}"
+        sc = score.get(name)
+        if isinstance(sc, dict):
+            if "passed" in sc and "total" in sc:
+                detail = f"{sc['passed']}/{sc['total']}"
+                if sc.get("regressions") is not None:
+                    detail += f" (regressions={sc['regressions']})"
+            elif name == "perf_bench":
+                detail = f"passed={sc.get('passed')}, regressions={sc.get('regressions')}"
+                rep = res.get("report") or {}
+                tel = (rep.get("moss") or rep.get("linux") or {}).get("telemetry")
+                if isinstance(tel, dict):
+                    detail += f", moss_trace={tel.get('moss_trace_magic')}, perf_event={tel.get('perf_event_open_ok')}"
+        lines.append(f"| `{name}` | **{st}** | {detail} |")
+    return "\n".join(lines) + "\n"
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--kernel", default=None, help="Optional Moss kernel ELF (runs differential/Moss mode)")
@@ -245,6 +279,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--include-zfs-redteam", action="store_true", help="Include .#curie-zfs-oracle redteam-audit (requires --moss-zfs-bin)")
     ap.add_argument("--cyrene-m10-gate", action="store_true", help="Enable full M10 end-to-end Cyrene readiness gate (ZFS boot+RW, GPU/input, perf-bench, nested-vmm, desktop-runtime, redteam, race-torture)")
     ap.add_argument("--out", default=None, help="Optional path to write full JSON dashboard report")
+    ap.add_argument("--markdown-summary", default=None, help="Optional path to write Markdown readiness summary")
     ap.add_argument("--quiet", action="store_true", help="Accepted for CLI parity")
     ap.add_argument("--dry-run", action="store_true", help="Print command plan JSON and exit 0")
     return ap
@@ -264,6 +299,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 {
                     "dry_run": True,
                     "target": "moss" if args.kernel else "linux-oracle",
+                    "markdown_summary": args.markdown_summary,
                     "commands": cmds,
                 },
                 indent=2,
@@ -281,6 +317,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         out_p = Path(args.out)
         out_p.parent.mkdir(parents=True, exist_ok=True)
         out_p.write_text(rendered, encoding="utf-8")
+    if args.markdown_summary:
+        md_p = Path(args.markdown_summary)
+        md_p.parent.mkdir(parents=True, exist_ok=True)
+        md_p.write_text(render_markdown_summary(summary), encoding="utf-8")
     try:
         os.set_blocking(sys.stdout.fileno(), True)
     except OSError:
