@@ -48,6 +48,7 @@ class CurieCyreneReadinessTests(unittest.TestCase):
                         "--include-zfs-boot",
                         "--include-zfs-rw",
                         "--include-gpu-input",
+                        "--include-nested-vmm",
                         "--include-perf-bench",
                         "--dry-run",
                     ]
@@ -56,7 +57,7 @@ class CurieCyreneReadinessTests(unittest.TestCase):
             plan3 = json.loads(buf3.getvalue())
             self.assertEqual(
                 set(plan3["commands"].keys()),
-                {"zfs_boot_virtio", "zfs_boot_nvme", "zfs_boot_rw", "gpu_input", "perf_bench"},
+                {"zfs_boot_virtio", "zfs_boot_nvme", "zfs_boot_rw", "gpu_input", "nested_vmm", "perf_bench"},
             )
 
     def test_summarize_results_moss_and_linux(self):

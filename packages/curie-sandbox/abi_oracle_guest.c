@@ -43,6 +43,7 @@
 #include <sys/uio.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
+#include <sys/xattr.h>
 #include <time.h>
 #include <unistd.h>
 #if defined(__x86_64__)
@@ -3307,6 +3308,340 @@ struct test_case {
     struct case_result (*fn)(void);
 };
 
+/* ============= 9c. M7.2 pjdfstest-Class POSIX VFS Edge (76-case) ========= */
+
+#ifndef RENAME_NOREPLACE
+#define RENAME_NOREPLACE 1
+#endif
+#ifndef RENAME_EXCHANGE
+#define RENAME_EXCHANGE 2
+#endif
+
+static struct case_result test_fs_chmod_chown_suid_sgid_clear_on_write(void) {
+    const char *p = "/tmp/abi_suid_sgid_test";
+    unlink(p);
+    int fd = open(p, O_CREAT | O_RDWR | O_TRUNC, 0666);
+    if (fd < 0) return fail_msg(errno, "open failed");
+    if (write(fd, "AAAA", 4) != 4 || fchmod(fd, 06757) != 0) {
+        int e = errno;
+        close(fd);
+        unlink(p);
+        return fail_msg(e, "write/fchmod(06757) failed");
+    }
+    struct stat st;
+    if (fstat(fd, &st) != 0 || (st.st_mode & (S_ISUID | S_ISGID)) != (S_ISUID | S_ISGID)) {
+        int e = errno;
+        close(fd);
+        unlink(p);
+        return fail_msg(e, "fchmod(06757) did not set SUID|SGID");
+    }
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(fd);
+        unlink(p);
+        return fail_msg(errno, "fork failed");
+    }
+    if (pid == 0) {
+        if (setgid(1000) != 0 || setuid(1000) != 0) _exit(10);
+        int wfd = open(p, O_WRONLY);
+        if (wfd < 0) _exit(11);
+        ssize_t n = write(wfd, "B", 1);
+        close(wfd);
+        _exit(n == 1 ? 0 : 12);
+    }
+    int st_c = 0;
+    waitpid(pid, &st_c, 0);
+    int f_rc = fstat(fd, &st);
+    close(fd);
+    unlink(p);
+    if (!WIFEXITED(st_c) || WEXITSTATUS(st_c) != 0 || f_rc != 0) {
+        return fail_msg(0, "unprivileged write child failed");
+    }
+    if ((st.st_mode & (S_ISUID | S_ISGID)) != 0) {
+        return fail_msg(0, "unprivileged write did not clear SUID/SGID");
+    }
+    return ok("chmod(06755) + unprivileged write cleared SUID|SGID");
+}
+
+static struct case_result test_fs_linkat_hardlink_nlink_and_unlink(void) {
+    const char *a = "/tmp/abi_linkat_a";
+    const char *b = "/tmp/abi_linkat_b";
+    unlink(a);
+    unlink(b);
+    int fd = open(a, O_CREAT | O_RDWR | O_TRUNC, 0644);
+    if (fd < 0) return fail_msg(errno, "open failed");
+    if (write(fd, "HARDLINK", 8) != 8) {
+        int e = errno;
+        close(fd);
+        unlink(a);
+        return fail_msg(e, "write failed");
+    }
+    if (linkat(AT_FDCWD, a, AT_FDCWD, b, 0) != 0) {
+        int e = errno;
+        close(fd);
+        unlink(a);
+        return fail_msg(e, "linkat failed");
+    }
+    struct stat st;
+    if (stat(b, &st) != 0 || st.st_nlink != 2) {
+        close(fd);
+        unlink(a);
+        unlink(b);
+        return fail_msg(errno, "st_nlink != 2 after linkat");
+    }
+    if (unlinkat(AT_FDCWD, a, 0) != 0 || stat(b, &st) != 0 || st.st_nlink != 1) {
+        close(fd);
+        unlink(b);
+        return fail_msg(errno, "st_nlink != 1 after unlinkat");
+    }
+    char buf[16] = {0};
+    int bfd = open(b, O_RDONLY);
+    ssize_t rn = (bfd >= 0) ? read(bfd, buf, 8) : -1;
+    if (bfd >= 0) close(bfd);
+    close(fd);
+    unlink(b);
+    if (rn != 8 || memcmp(buf, "HARDLINK", 8) != 0) {
+        return fail_msg(0, "hardlink data mismatch after unlink");
+    }
+    return ok("linkat nlink 1->2->1 + data persistence");
+}
+
+static struct case_result test_fs_symlink_eloop_depth_40(void) {
+    const char *base = "/tmp/abi_sym_base";
+    unlink(base);
+    int fd = open(base, O_CREAT | O_RDWR | O_TRUNC, 0644);
+    if (fd < 0) return fail_msg(errno, "open base failed");
+    (void)write(fd, "OK", 2);
+    close(fd);
+
+    char prev[64];
+    char cur[64];
+    snprintf(prev, sizeof(prev), "%s", base);
+    for (int i = 0; i < 42; i++) {
+        snprintf(cur, sizeof(cur), "/tmp/abi_sym_chain_%d", i);
+        unlink(cur);
+        if (symlink(prev, cur) != 0) {
+            int e = errno;
+            for (int j = 0; j < i; j++) {
+                snprintf(cur, sizeof(cur), "/tmp/abi_sym_chain_%d", j);
+                unlink(cur);
+            }
+            unlink(base);
+            return fail_msg(e, "symlink chain create failed");
+        }
+        snprintf(prev, sizeof(prev), "%s", cur);
+    }
+
+    int ok_fd = open("/tmp/abi_sym_chain_7", O_RDONLY);
+    int ok_valid = (ok_fd >= 0);
+    if (ok_fd >= 0) close(ok_fd);
+
+    errno = 0;
+    int loop_fd = open("/tmp/abi_sym_chain_41", O_RDONLY);
+    int loop_err = errno;
+    if (loop_fd >= 0) close(loop_fd);
+
+    for (int i = 0; i < 42; i++) {
+        snprintf(cur, sizeof(cur), "/tmp/abi_sym_chain_%d", i);
+        unlink(cur);
+    }
+    unlink(base);
+    if (!ok_valid) return fail_msg(0, "8-hop symlink chain failed");
+    if (loop_fd != -1 || loop_err != ELOOP) {
+        return fail_msg(loop_err, "42-hop symlink chain did not return ELOOP");
+    }
+    return ok("8-hop symlink ok + 42-hop symlink ELOOP");
+}
+
+static struct case_result test_fs_o_append_lseek_atomic_tail(void) {
+    const char *p = "/tmp/abi_o_append_lseek";
+    unlink(p);
+    int fd = open(p, O_CREAT | O_RDWR | O_TRUNC, 0644);
+    if (fd < 0) return fail_msg(errno, "open failed");
+    if (write(fd, "HEAD", 4) != 4) {
+        close(fd);
+        unlink(p);
+        return fail_msg(errno, "initial write failed");
+    }
+    close(fd);
+
+    int afd = open(p, O_RDWR | O_APPEND);
+    if (afd < 0) {
+        unlink(p);
+        return fail_msg(errno, "open O_APPEND failed");
+    }
+    if (lseek(afd, 0, SEEK_SET) != 0 || write(afd, "TAIL", 4) != 4) {
+        int e = errno;
+        close(afd);
+        unlink(p);
+        return fail_msg(e, "lseek+write under O_APPEND failed");
+    }
+    char buf[16] = {0};
+    if (pread(afd, buf, 8, 0) != 8) {
+        int e = errno;
+        close(afd);
+        unlink(p);
+        return fail_msg(e, "pread failed");
+    }
+    close(afd);
+    unlink(p);
+    if (memcmp(buf, "HEADTAIL", 8) != 0) {
+        return fail_msg(0, "O_APPEND write overwrote offset 0 instead of EOF");
+    }
+    return ok("O_APPEND + lseek(0) always writes at EOF");
+}
+
+static struct case_result test_fs_renameat2_noreplace_and_exchange(void) {
+    const char *a = "/tmp/abi_ren2_a";
+    const char *b = "/tmp/abi_ren2_b";
+    unlink(a);
+    unlink(b);
+    int fda = open(a, O_CREAT | O_RDWR | O_TRUNC, 0644);
+    int fdb = open(b, O_CREAT | O_RDWR | O_TRUNC, 0644);
+    if (fda < 0 || fdb < 0) {
+        if (fda >= 0) close(fda);
+        if (fdb >= 0) close(fdb);
+        unlink(a);
+        unlink(b);
+        return fail_msg(errno, "open a/b failed");
+    }
+    (void)write(fda, "AAA", 3);
+    (void)write(fdb, "BBB", 3);
+    close(fda);
+    close(fdb);
+
+    errno = 0;
+    long nr = syscall(SYS_renameat2, AT_FDCWD, a, AT_FDCWD, b, (unsigned int)RENAME_NOREPLACE);
+    int nr_err = errno;
+    if (nr != -1 || nr_err != EEXIST) {
+        unlink(a);
+        unlink(b);
+        return fail_msg(nr_err, "renameat2(RENAME_NOREPLACE) did not return EEXIST");
+    }
+    if (syscall(SYS_renameat2, AT_FDCWD, a, AT_FDCWD, b, (unsigned int)RENAME_EXCHANGE) != 0) {
+        int e = errno;
+        unlink(a);
+        unlink(b);
+        return fail_msg(e, "renameat2(RENAME_EXCHANGE) failed");
+    }
+    char ba[8] = {0}, bb[8] = {0};
+    fda = open(a, O_RDONLY);
+    fdb = open(b, O_RDONLY);
+    if (fda >= 0) { (void)read(fda, ba, 3); close(fda); }
+    if (fdb >= 0) { (void)read(fdb, bb, 3); close(fdb); }
+    unlink(a);
+    unlink(b);
+    if (memcmp(ba, "BBB", 3) != 0 || memcmp(bb, "AAA", 3) != 0) {
+        return fail_msg(0, "renameat2(RENAME_EXCHANGE) did not swap contents");
+    }
+    return ok("renameat2 RENAME_NOREPLACE + RENAME_EXCHANGE verified");
+}
+
+static struct case_result test_fs_utimensat_utime_now_and_omit(void) {
+    const char *p = "/tmp/abi_utimensat_test";
+    unlink(p);
+    int fd = open(p, O_CREAT | O_RDWR | O_TRUNC, 0644);
+    if (fd < 0) return fail_msg(errno, "open failed");
+    close(fd);
+
+    struct timespec ts1[2] = {
+        {.tv_sec = 1700000100, .tv_nsec = 0},
+        {.tv_sec = 1700000200, .tv_nsec = 0},
+    };
+    if (utimensat(AT_FDCWD, p, ts1, 0) != 0) {
+        int e = errno;
+        unlink(p);
+        return fail_msg(e, "utimensat explicit failed");
+    }
+    struct timespec ts2[2] = {
+        {.tv_sec = 0, .tv_nsec = UTIME_NOW},
+        {.tv_sec = 0, .tv_nsec = UTIME_OMIT},
+    };
+    if (utimensat(AT_FDCWD, p, ts2, 0) != 0) {
+        int e = errno;
+        unlink(p);
+        return fail_msg(e, "utimensat UTIME_NOW|UTIME_OMIT failed");
+    }
+    struct stat st;
+    int s_rc = stat(p, &st);
+    unlink(p);
+    if (s_rc != 0 || st.st_mtim.tv_sec != 1700000200 || st.st_atim.tv_sec <= 1700000100) {
+        return fail_msg(0, "utimensat UTIME_NOW/UTIME_OMIT did not preserve mtime or update atime");
+    }
+    return ok("utimensat UTIME_NOW + UTIME_OMIT verified");
+}
+
+static struct case_result test_fs_xattr_set_get_list_remove(void) {
+    const char *p = "/tmp/abi_xattr_test";
+    unlink(p);
+    int fd = open(p, O_CREAT | O_RDWR | O_TRUNC, 0644);
+    if (fd < 0) return fail_msg(errno, "open failed");
+    close(fd);
+
+    const char *attr = "user.curie_edge";
+    errno = 0;
+    if (setxattr(p, attr, "v1", 2, 0) != 0) {
+        if (errno == ENOTSUP || errno == EOPNOTSUPP) {
+            attr = "security.curie_edge";
+            if (setxattr(p, attr, "v1", 2, 0) != 0) {
+                int e = errno;
+                unlink(p);
+                return fail_msg(e, "setxattr failed");
+            }
+        } else {
+            int e = errno;
+            unlink(p);
+            return fail_msg(e, "setxattr failed");
+        }
+    }
+    char val[16] = {0};
+    char list[128] = {0};
+    ssize_t gn = getxattr(p, attr, val, sizeof(val));
+    ssize_t ln = listxattr(p, list, sizeof(list));
+    int rm_rc = removexattr(p, attr);
+    errno = 0;
+    ssize_t after_gn = getxattr(p, attr, val, sizeof(val));
+    int after_err = errno;
+    unlink(p);
+    if (gn != 2 || memcmp(val, "v1", 2) != 0 || ln <= 0 || rm_rc != 0 || after_gn != -1 ||
+        after_err != ENODATA) {
+        return fail_msg(after_err, "xattr get/list/remove cycle failed");
+    }
+    return ok("setxattr/getxattr/listxattr/removexattr verified");
+}
+
+static struct case_result test_fs_openat_o_creat_o_excl_dir_and_symlink(void) {
+    const char *dir = "/tmp/abi_excl_dir";
+    const char *sym = "/tmp/abi_excl_dangling_sym";
+    rmdir(dir);
+    unlink(sym);
+    if (mkdir(dir, 0755) != 0 || symlink("/tmp/abi_nonexistent_target", sym) != 0) {
+        int e = errno;
+        rmdir(dir);
+        unlink(sym);
+        return fail_msg(e, "mkdir/symlink setup failed");
+    }
+    errno = 0;
+    int d_fd = openat(AT_FDCWD, dir, O_CREAT | O_EXCL | O_RDWR, 0644);
+    int d_err = errno;
+    if (d_fd >= 0) close(d_fd);
+
+    errno = 0;
+    int s_fd = openat(AT_FDCWD, sym, O_CREAT | O_EXCL | O_RDWR, 0644);
+    int s_err = errno;
+    if (s_fd >= 0) close(s_fd);
+
+    rmdir(dir);
+    unlink(sym);
+    if (d_fd != -1 || d_err != EEXIST) {
+        return fail_msg(d_err, "openat(O_CREAT|O_EXCL) on dir did not return EEXIST");
+    }
+    if (s_fd != -1 || s_err != EEXIST) {
+        return fail_msg(s_err, "openat(O_CREAT|O_EXCL) on dangling symlink did not return EEXIST");
+    }
+    return ok("openat(O_CREAT|O_EXCL) dir + dangling symlink EEXIST");
+}
+
 static const struct test_case CASES[] = {
     {"mm_mmap_anon_rw_munmap", "mm", test_mm_mmap_anon_rw_munmap},
     {"mm_mprotect_prot_none_fault_and_restore", "mm", test_mm_mprotect_prot_none_fault_and_restore},
@@ -3376,6 +3711,14 @@ static const struct test_case CASES[] = {
     {"proc_sched_setattr_deadline_and_getattr", "proc", test_proc_sched_setattr_deadline_and_getattr},
     {"mm_memfd_exec_noexec_seal_and_future_write", "mm", test_mm_memfd_exec_noexec_seal_and_future_write},
     {"dev_ntsync_probe_or_skip", "dev", test_dev_ntsync_probe_or_skip},
+    {"fs_chmod_chown_suid_sgid_clear_on_write", "fs", test_fs_chmod_chown_suid_sgid_clear_on_write},
+    {"fs_linkat_hardlink_nlink_and_unlink", "fs", test_fs_linkat_hardlink_nlink_and_unlink},
+    {"fs_symlink_eloop_depth_40", "fs", test_fs_symlink_eloop_depth_40},
+    {"fs_o_append_lseek_atomic_tail", "fs", test_fs_o_append_lseek_atomic_tail},
+    {"fs_renameat2_noreplace_and_exchange", "fs", test_fs_renameat2_noreplace_and_exchange},
+    {"fs_utimensat_utime_now_and_omit", "fs", test_fs_utimensat_utime_now_and_omit},
+    {"fs_xattr_set_get_list_remove", "fs", test_fs_xattr_set_get_list_remove},
+    {"fs_openat_o_creat_o_excl_dir_and_symlink", "fs", test_fs_openat_o_creat_o_excl_dir_and_symlink},
 };
 
 /* =========== 10. M8.1/M8.2 Capability / KVM / Landlock Sandbox ============ */
