@@ -9,9 +9,12 @@ Multi-host NixOS flake for Tyler's machines, licensed under the [MIT License](LI
 ├── flake.nix                 inputs, overlays, mkHost, nixosConfigurations, macbook
 ├── flake.lock                pinned input revisions (committed)
 ├── overlays/                 package overrides; most are gated on the world rebuild
-├── packages/                 local packages called from home modules
+├── packages/                 local packages called from home modules and apps
 │   ├── orca-ide/             Orca IDE AppImage, served by modules/home/orca.nix
-│   └── linear-bottles/       Linear desktop via Bottles, served by modules/home/linear.nix
+│   ├── linear-bottles/       Linear desktop via Bottles, served by modules/home/linear.nix
+│   └── curie-sandbox/        Firecracker, ZFS CoW, and Moss guest harnesses (see docs/)
+├── .agents/skills/           agent skill docs checked by CI frontmatter validation
+├── docs/                     curie-sandbox-ci, sprout switchover, bitwarden-halloy
 ├── modules/
 │   ├── nixos/                system-level modules (root-only concerns)
 │   │   ├── common.nix        nix settings + GC, locale, ElyMalloc, nix-ld, sshd,
@@ -54,25 +57,25 @@ Multi-host NixOS flake for Tyler's machines, licensed under the [MIT License](LI
 │   │   ├── default.nix       full workstation config
 │   │   ├── minimal.nix       bootstrap config (CyreneMinimal): install, then switch
 │   │   ├── world-rebuild.nix gates the znver5 + ElyLD from-source rebuild
-│   │   ├── coda-sandbox.nix  Coda agent sandbox + ungate values for this machine
+│   │   ├── coda-sandbox.nix  mole-sandbox + ungate values for this machine
 │   │   ├── ccache.nix        persistent ccache on the agents pool
 │   │   ├── scratch.nix       encrypted scratch + swap on the 990 PRO
 │   │   ├── radios.nix        wired-only: Bluetooth and Wi-Fi disabled in the kernel
-│   │   └── zfs/              rpool, kernel, lanzaboote, sanoid/syncoid, filesystems
+│   │   └── zfs/              rpool, newest ZFS-compatible kernel, lanzaboote
+│   │       │                 (Sprout opt-in), sanoid/syncoid, filesystems
 │   ├── wsl/                  WSL2 dev box (hostname eula, Cursor IDE remote)
 │   ├── laptop/               placeholder for a future portable machine
 │   ├── macbook/              macOS: user nix.conf + Home Manager (mcp-nixos)
 │   ├── phainon/              not wired into flake.nix (hostName is "Sulla")
 │   └── sulla/                not wired in; only a malformed zfs.nix
-├── tests/                    Cyrene VM harness (KDE login) and storage checks
-└── docs/                     bitwarden-halloy.md
+└── tests/                    Cyrene VM harness (KDE login), Sprout OVMF, storage checks
 ```
 
 ## Hosts
 
 The flake exposes these `nixosConfigurations` (the attribute name is the deploy target):
 
-- **Cyrene** (`./hosts/cyrene`) — AMD Zen 5 (Ryzen 9 9950X3D) workstation with an NVIDIA RTX 4090, encrypted ZFS rpool, lanzaboote Secure Boot, sanoid plus syncoid to rsync.net and a local-backup pool, Plasma 6, Ollama, Tailscale, and the Coda agent sandbox. Two users exist: `luluco` (the configured one) and `phainon` (a second account whose ZFS home is already mounted). Glibc malloc is ElyMalloc (`environment.memoryAllocator.provider = "elymalloc"` in `modules/nixos/common.nix`).
+- **Cyrene** (`./hosts/cyrene`) — AMD Zen 5 (Ryzen 9 9950X3D) workstation with an NVIDIA RTX 4090, encrypted ZFS rpool, lanzaboote Secure Boot (Sprout is wired but off), sanoid plus syncoid to rsync.net and a local-backup pool, Plasma 6, Ollama, Tailscale, and the mole agent sandbox. Two users exist: `luluco` (the configured one) and `phainon` (a second account whose ZFS home is already mounted). Glibc malloc is ElyMalloc (`environment.memoryAllocator.provider = "elymalloc"` in `modules/nixos/common.nix`).
 - **CyreneMinimal** (`./hosts/cyrene/minimal.nix`) — same hardware, stripped bootstrap: SSH, the encrypted rpool, and the ZFS home, without the desktop, the agents pool, or sanoid/syncoid. Install this first, boot in, then switch to `Cyrene`.
 - **eula** (`./hosts/wsl`) — NixOS-WSL on Windows. Carries the bash wrapper plus nix-ld and the `wsl.{wrapBinSh,extraBin}` block that Cursor IDE's remote server depends on, plus `cuda.nix` for GPU passthrough. No desktop, no system services beyond `common.nix`.
 - **Laptop** (`./hosts/laptop`) — placeholder. Imports the desktop stack but is gated behind a real `hardware-configuration.nix` before it can build. Replace `networking.hostName` and the hardware config after first install.
@@ -126,7 +129,7 @@ nrs   # = sudo nixos-rebuild switch --flake ~/code/nixos#$(hostname)
 
 (`nrl` is the same without the `#host` suffix, and `nfu` runs `nix flake update`.)
 
-For Cyrene, prefer evaluating as yourself. Two inputs (`coda-sandbox`, `ungate`) are fetched over SSH with your GitHub key, and root has no credential for them:
+For Cyrene, prefer evaluating as yourself. `mole-sandbox` is fetched over SSH from Gitea with your key, and root has no credential for it:
 
 ```bash
 nixos-rebuild switch --flake ~/code/nixos#$(hostname) --sudo
@@ -134,15 +137,19 @@ nixos-rebuild switch --flake ~/code/nixos#$(hostname) --sudo
 
 That evaluates and fetches as you, then uses sudo only to activate.
 
-## Coda agent sandbox and CI on Cyrene
+## Agent sandbox on Cyrene
 
-Cyrene runs the Coda agent sandbox: the `coda-agent` container, where coding agents work, and Coda CI in disposable Firecracker guests. The module, the `coda-sandbox` binary, and their docs live in coda-rust's [`crates/workspace-tools/sandbox`](https://github.com/tyler274/coda-rust/tree/main/crates/workspace-tools/sandbox) flake, consumed here as the input `coda-sandbox`. [hosts/cyrene/coda-sandbox.nix](hosts/cyrene/coda-sandbox.nix) holds only this machine's values: the `agents-pool.service` unit the sandbox requires ([hosts/cyrene/zfs/agents.nix](hosts/cyrene/zfs/agents.nix) imports the pool after boot, so a missing disk or key fails only the pool, the container, and CI), addresses, memory limits, the SSH key, and the model proxy.
+Cyrene runs the mole agent sandbox: the container where coding agents work. The module and the `mole-sandbox` binary live in dabney-moe's `crates/workspace-tools/sandbox` flake (`git+ssh://git@gitea.com/tyler274/dabney-moe.git`), consumed here as the input `mole-sandbox`. [hosts/cyrene/coda-sandbox.nix](hosts/cyrene/coda-sandbox.nix) holds only this machine's values: the `agents-pool.service` unit the sandbox requires ([hosts/cyrene/zfs/agents.nix](hosts/cyrene/zfs/agents.nix) imports the pool after boot, so a missing disk or key fails only the pool and the container), paths under `/agents/coda`, addresses, memory limits, the SSH key, and the model proxy.
 
-The sandbox and the proxy only start once the agents pool exists (`agentsPoolCreated` in [hosts/cyrene/zfs/lib.nix](hosts/cyrene/zfs/lib.nix)). The proxy is [ungate](hosts/cyrene/coda-sandbox.nix), which keeps the Claude and ChatGPT sign-ins for both the sandbox and Cursor; it runs as a user service bound to `luluco`. Swarm workers on local models reach Ollama at `http://10.233.1.1:11434`.
+The sandbox and the proxy only start once the agents pool exists (`agentsPoolCreated` in [hosts/cyrene/zfs/lib.nix](hosts/cyrene/zfs/lib.nix), currently `true`). The proxy is [ungate](https://github.com/tyler274/ungate) (`github:tyler274/ungate`), which keeps the Claude and ChatGPT sign-ins for both the sandbox and Cursor; it runs as a user service bound to `luluco`. Swarm workers on local models reach Ollama at `http://10.233.1.1:11434`.
 
-CI is switched off (`ci.enable = false`): no controller polls GitHub and no self-hosted runner registers, so no workflow can start a job on this machine. The agent container is unaffected.
+Sandbox CI is switched off (`services.mole-sandbox.ci.enable = false`): no controller polls GitHub and no self-hosted runner registers, so no workflow can start a job on this machine. The agent container is unaffected. The separate Curie Firecracker harness under [packages/curie-sandbox](packages/curie-sandbox) is documented in [docs/curie-sandbox-ci.md](docs/curie-sandbox-ci.md).
 
-`nix flake update coda-sandbox` picks up a new revision of the module.
+`nix flake update mole-sandbox` picks up a new revision of the module.
+
+## Boot
+
+[hosts/cyrene/zfs/boot.nix](hosts/cyrene/zfs/boot.nix) picks the newest `linux_*` kernel package whose ZFS module is not marked broken, so the kernel moves as nixpkgs adds and drops kernels. Secure Boot stays on lanzaboote. Sprout (`cyrene.boot.useSprout` in [hosts/cyrene/zfs/sprout.nix](hosts/cyrene/zfs/sprout.nix)) is imported and defaults to off; the switchover runbook is [docs/cyrene-sprout-switchover.md](docs/cyrene-sprout-switchover.md). `boot.zfs.forceImportRoot` stays on so a hostid mismatch never stops boot. The local-backup pool is not imported while its disk is detached (`localBackupAttached = false` in [hosts/cyrene/zfs/lib.nix](hosts/cyrene/zfs/lib.nix)).
 
 ## Update inputs
 
@@ -158,7 +165,8 @@ The lockfile is committed. Inputs:
 | `nixpkgs-stable` | `nixos-26.05` | exposed to packages as `stable-pkgs` |
 | `nixos-wsl` | `main` | the eula module |
 | `home-manager` | `master` | user configuration |
-| `lanzaboote` | default branch | Secure Boot UKIs on Cyrene |
+| `lanzaboote` | default branch | Secure Boot UKIs on Cyrene (current bootloader) |
+| `sprout` | `tyler274/sprout` | opt-in UEFI bootloader; `cyrene.boot.useSprout` defaults to false |
 | `aagl` | `ezKEa/aagl-gtk-on-nix` | anime game launchers on Cyrene |
 | `plasma-manager` | `nix-community/plasma-manager` | declarative Plasma, shared with every host |
 | `mini-diarium` | `tyler274/mini-diarium`, `nix-flake-packaging` | the journaling app; switch to upstream once its packaging PR lands |
@@ -166,12 +174,12 @@ The lockfile is committed. Inputs:
 | `elyld` | `tyler274/ElyLD` | the linker, built in a nested nixpkgs by `overlays/wild.nix` |
 | `hermes-agent` | `NousResearch/hermes-agent` | the Home Manager module in `modules/home/hermes-agent.nix` |
 | `kde-wayland-agent-tools` | `tyler274/kde-wayland-agent-tools` | agent desktop tools |
-| `coda-sandbox` | `tyler274/coda-rust` over SSH | the sandbox module and binary |
-| `ungate` | `tyler274/ungate-coda` over SSH | the model proxy |
+| `mole-sandbox` | `tyler274/dabney-moe` over SSH (`dir=crates/workspace-tools/sandbox`) | the sandbox module and binary |
+| `ungate` | `github:tyler274/ungate` | the model proxy |
 
 `nixpkgs-plasma` (K900's Plasma 6.7 branch) is declared but commented out. It existed to fix a KWin DRM color-pipeline crash on NVIDIA 610+; drop the block entirely once `nixos-unstable` carries Plasma 6.7.0.
 
-The flake also exposes `packages` and `apps` for the pinned apps: `code-cursor`, `code-cursor-fhs`, `antigravity-hub`, `antigravity-ide`, `antigravity-ide-fhs`, and their updaters. Bump them with `nix run .#update-cursor` and `nix run .#update-antigravity`.
+The flake also exposes `packages` and `apps` for the pinned apps (`code-cursor`, `code-cursor-fhs`, `antigravity-hub`, `antigravity-ide`, `antigravity-ide-fhs`, `antigravity-cli`, and their updaters) and for the Curie sandbox runners (`curie-firecracker`, `curie-zfs-sandbox`, `curie-qemu-debug`, the Moss NixOS guests, the ABI/distro/ZFS/RT oracles, `curie-cyrene-readiness`, `cyrene-sprout-ovmf-test`). Bump the pinned apps with `nix run .#update-cursor` and `nix run .#update-antigravity`. What each Curie app does is in [docs/curie-sandbox-ci.md](docs/curie-sandbox-ci.md).
 
 ## Add a new host
 
@@ -197,7 +205,7 @@ Four things in [hosts/wsl/default.nix](hosts/wsl/default.nix) and [modules/nixos
 
 ## CI
 
-[.github/workflows/nix-ci.yml](.github/workflows/nix-ci.yml) runs on pull requests and pushes to `main` and `coda-ungate`. The syntax job parses every tracked `.nix` file except the already-malformed `hosts/sulla/zfs.nix`, runs the Docker ZFS cleanup unit test, and checks the VM harness. The Cyrene evaluation and KDE-login VM jobs only run when no input is locked to an SSH URL; `coda-sandbox` and `ungate` are, so on the current lock those two jobs are skipped rather than reported as passed. They do no builds beyond the VM job, and they never receive private credentials.
+[.github/workflows/nix-ci.yml](.github/workflows/nix-ci.yml) runs on pull requests and pushes to `main` and `coda-ungate`. Tier 0 parses every tracked `.nix` file except the already-malformed `hosts/sulla/zfs.nix`, runs the Docker ZFS cleanup, Curie sandbox, and Sprout OVMF unit tests, and checks agent-skill frontmatter. Tier 1 (Firecracker microVM smoke) and Tier 2 (Cyrene drvPath evaluation and the KDE-login VM) only run when no input is locked to an SSH URL. `mole-sandbox` is, so on the current lock those jobs are skipped rather than reported as passed. They never receive private credentials. The layering is described in [docs/curie-sandbox-ci.md](docs/curie-sandbox-ci.md).
 
 ## Bitwarden and Halloy
 
@@ -220,4 +228,4 @@ Desktop hosts install [`kde-wayland-agent-tools`](https://github.com/tyler274/kd
 - `hosts/phainon` and `hosts/sulla` are not in `flake.nix`, so `nixos-rebuild` never builds them. `hosts/phainon/default.nix` also sets `networking.hostName = "Sulla"`, and `hosts/sulla/` has only a malformed `zfs.nix` with no `default.nix`. CI parses every other Nix file and skips that one.
 - `modules/nixos/mold.nix`, `modules/nixos/kwin-git.nix`, and `modules/nixos/unifi.nix` are not imported anywhere. The KWin source patching was superseded by the Plasma 6.7 color-pipeline fix, and UniFi only appears in the unwired phainon config.
 - Cyrene, phainon, and sulla share a ZFS `networking.hostId` lineage; Cyrene now has its own (`69e5e3ea`). `boot.zfs.forceImportRoot` lets rpool absorb the change, but the local-backup pool needs a one-time `zpool import -f local-backup` after the id changes.
-- OpenZFS 2.4.4 only supports Linux up to 7.2, and nixpkgs has dropped that kernel. [hosts/cyrene/zfs/boot.nix](hosts/cyrene/zfs/boot.nix) pins Linux 7.3 and patches the ZFS module with the 7.3 backports in [hosts/cyrene/zfs/patches/linux-7.3](hosts/cyrene/zfs/patches/linux-7.3). Drop both once nixpkgs' ZFS module builds against 7.3.
+- Cyrene does not pin a kernel. [hosts/cyrene/zfs/boot.nix](hosts/cyrene/zfs/boot.nix) selects the newest `linux_*` package whose ZFS module is not `meta.broken`, and that choice can move backward when nixpkgs drops a kernel. The old Linux 7.3 ZFS backport patches are gone.
