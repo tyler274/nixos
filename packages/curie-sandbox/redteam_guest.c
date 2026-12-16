@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/mount.h>
 #include <sys/prctl.h>
@@ -56,6 +57,12 @@ static struct case_result ok(const char *msg) {
 
 static struct case_result fail_msg(int err, const char *msg) {
     struct case_result r = {.status = 0, .err = err};
+    snprintf(r.detail, sizeof(r.detail), "%s", msg);
+    return r;
+}
+
+static struct case_result skip_msg(int err, const char *msg) {
+    struct case_result r = {.status = 2, .err = err};
     snprintf(r.detail, sizeof(r.detail), "%s", msg);
     return r;
 }
@@ -304,6 +311,139 @@ static struct case_result test_concurrent_double_fetch_toctou(void) {
     return ok("2000 concurrent double-fetch TOCTOU syscalls completed without panic/hang");
 }
 
+static struct case_result test_kvm_invalid_memslot_and_kptr(void) {
+    int kfd = open("/dev/kvm", O_RDWR | O_CLOEXEC);
+    if (kfd < 0) {
+        if (errno == ENOENT || errno == ENODEV || errno == EACCES) {
+            return skip_msg(errno, "/dev/kvm absent");
+        }
+        return fail_msg(errno, "open /dev/kvm failed");
+    }
+    int vmfd = ioctl(kfd, 0xAE01 /* KVM_CREATE_VM */, 0);
+    if (vmfd < 0) {
+        int e = errno;
+        close(kfd);
+        if (e == ENODEV || e == ENOSYS) {
+            return skip_msg(e, "KVM_CREATE_VM unsupported");
+        }
+        return fail_msg(e, "KVM_CREATE_VM failed");
+    }
+    struct {
+        uint32_t slot;
+        uint32_t flags;
+        uint64_t guest_phys_addr;
+        uint64_t memory_size;
+        uint64_t userspace_addr;
+    } reg1 = {0, 0, 0x10000ULL, 4096ULL, 0xffff888000000000ULL};
+    errno = 0;
+    int r1 = ioctl(vmfd, _IOW(0xAE, 0x46, reg1), &reg1);
+    int e1 = errno;
+
+    struct {
+        uint32_t slot;
+        uint32_t flags;
+        uint64_t guest_phys_addr;
+        uint64_t memory_size;
+        uint64_t userspace_addr;
+    } reg2 = {1, 0, 0x20000ULL, 0xfffffffffffff000ULL, 0x10000ULL};
+    errno = 0;
+    int r2 = ioctl(vmfd, _IOW(0xAE, 0x46, reg2), &reg2);
+    int e2 = errno;
+
+    close(vmfd);
+    close(kfd);
+    if (r1 == 0 || (e1 != EINVAL && e1 != EFAULT) || r2 == 0 || (e2 != EINVAL && e2 != EFAULT && e2 != ENOMEM)) {
+        return fail_msg(e1 ? e1 : e2, "KVM_SET_USER_MEMORY_REGION accepted kernel VA or overflow size");
+    }
+    return ok("/dev/kvm rejected kernel-VA and overflow memslots");
+}
+
+static struct case_result test_seccomp_x32_and_upper_nr_confusion(void) {
+    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) {
+        return fail_msg(errno, "prctl(PR_SET_NO_NEW_PRIVS) failed");
+    }
+    struct sock_filter filter[] = {
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, 4), /* seccomp_data.arch */
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0xC000003EU /* AUDIT_ARCH_X86_64 */, 1, 0),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (uint32_t)EPERM),
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, 0), /* seccomp_data.nr */
+        BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, 0x40000000U /* __X32_SYSCALL_BIT */, 2, 0),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_getegid, 1, 0),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (uint32_t)EPERM),
+    };
+    struct sock_fprog prog = {
+        .len = (unsigned short)(sizeof(filter) / sizeof(filter[0])),
+        .filter = filter,
+    };
+    if (syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, 0, &prog) != 0) {
+        return fail_msg(errno, "seccomp(SECCOMP_SET_MODE_FILTER) failed");
+    }
+    errno = 0;
+    long r_base = syscall(SYS_getegid);
+    int e_base = errno;
+    errno = 0;
+    long r_x32 = syscall((long)((unsigned long)SYS_getegid | 0x40000000UL));
+    int e_x32 = errno;
+    errno = 0;
+    long r_upper = syscall((long)((unsigned long long)SYS_getegid | (1ULL << 32)));
+    int e_upper = errno;
+    if (r_base != -1 || e_base != EPERM || r_x32 != -1 || (e_x32 != EPERM && e_x32 != ENOSYS) ||
+        r_upper != -1 || e_upper != EPERM) {
+        return fail_msg(e_upper ? e_upper : e_x32, "seccomp bypassed via x32 or upper-bit syscall number");
+    }
+    return ok("seccomp blocked x32 and upper-bit syscall ABI confusion");
+}
+
+static bool has_unmasked_kptr(const char *buf, ssize_t len) {
+    for (ssize_t i = 0; i + 10 < len; i++) {
+        if (buf[i] == '0' && (buf[i + 1] == 'x' || buf[i + 1] == 'X') &&
+            buf[i + 2] == 'f' && buf[i + 3] == 'f' && buf[i + 4] == 'f' && buf[i + 5] == 'f') {
+            char c = buf[i + 6];
+            if ((c >= '8' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+static struct case_result test_kmsg_syslog_kptr_leak_blocked(void) {
+    if (setgid(65534) != 0 || setuid(65534) != 0) {
+        return fail_msg(errno, "drop to uid 65534 failed");
+    }
+    int kfd = open("/dev/kmsg", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (kfd >= 0) {
+        char kbuf[2048];
+        ssize_t n = read(kfd, kbuf, sizeof(kbuf) - 1);
+        int re = errno;
+        close(kfd);
+        if (n > 0) {
+            kbuf[n] = '\0';
+            if (has_unmasked_kptr(kbuf, n)) {
+                return fail_msg(0, "/dev/kmsg leaked unmasked 0xffff8... kernel pointer to uid 65534");
+            }
+        } else if (n < 0 && re != EPERM && re != EACCES && re != EAGAIN) {
+            return fail_msg(re, "read /dev/kmsg unexpected error");
+        }
+    } else if (errno != EPERM && errno != EACCES && errno != ENOENT) {
+        return fail_msg(errno, "open /dev/kmsg unexpected error");
+    }
+
+    char sbuf[2048];
+    errno = 0;
+    long sn = syscall(SYS_syslog, 3 /* SYSLOG_ACTION_READ_ALL */, sbuf, (int)(sizeof(sbuf) - 1));
+    if (sn > 0 && sn < (long)sizeof(sbuf)) {
+        sbuf[sn] = '\0';
+        if (has_unmasked_kptr(sbuf, sn)) {
+            return fail_msg(0, "syslog(READ_ALL) leaked unmasked 0xffff8... kernel pointer to uid 65534");
+        }
+    } else if (sn < 0 && errno != EPERM && errno != EACCES && errno != ENOSYS) {
+        return fail_msg(errno, "syslog(READ_ALL) unexpected error");
+    }
+    return ok("unprivileged /dev/kmsg and syslog kptr exposure blocked");
+}
+
 struct test_case {
     const char *name;
     const char *category;
@@ -317,6 +457,9 @@ static const struct test_case CASES[] = {
     {"proc_kallsyms_and_kptr_scrubbing", "infoleak", test_kallsyms_kptr_scrubbing},
     {"unprivileged_setuid_cap_seccomp_containment", "priv", test_unpriv_setuid_seccomp_containment},
     {"concurrent_double_fetch_toctou_stress", "concurrency", test_concurrent_double_fetch_toctou},
+    {"kvm_invalid_memslot_and_kptr_uaccess", "vmm", test_kvm_invalid_memslot_and_kptr},
+    {"seccomp_x32_and_upper_nr_abi_confusion", "priv", test_seccomp_x32_and_upper_nr_confusion},
+    {"kmsg_syslog_kptr_leak_blocked", "infoleak", test_kmsg_syslog_kptr_leak_blocked},
 };
 
 static void run_isolated(const struct test_case *tc, int *status_out, int *err_out, int *sig_out, char *detail, size_t dsz) {

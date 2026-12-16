@@ -31,6 +31,8 @@ class MossDevMcpTests(unittest.TestCase):
                 "inspect_mosstrace",
                 "inspect_perf_report",
                 "run_redteam_suite",
+                "triage_security_repro",
+                "audit_unsafe_tcb",
             },
         )
 
@@ -266,6 +268,74 @@ class MossDevMcpTests(unittest.TestCase):
             )
             assert bad_rt is not None
             self.assertTrue(bad_rt["result"]["isError"])
+
+    def test_triage_security_repro_and_audit_unsafe_tcb(self):
+        with tempfile.TemporaryDirectory() as td:
+            bdir = Path(td) / "repro"
+            bdir.mkdir()
+            (bdir / "manifest.json").write_text(json.dumps({"tool": "curie-redteam", "mode": "diff"}), encoding="utf-8")
+            (bdir / "report.json").write_text(
+                json.dumps(
+                    {
+                        "passed": False,
+                        "error": "Moss run failed (rc=1)",
+                        "moss": {"cases": [{"name": "uaccess", "status": "fail", "detail": "efault miss"}]},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (bdir / "serial.log").write_text("boot\nPANIC: bad uaccess\nCURIE_FC_EXIT=1\n", encoding="utf-8")
+            (bdir / "replay.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+
+            tri = mcp.handle_jsonrpc_request(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 19,
+                    "method": "tools/call",
+                    "params": {"name": "triage_security_repro", "arguments": {"bundle_dir": str(bdir)}},
+                }
+            )
+            assert tri is not None
+            self.assertFalse(tri["result"]["isError"])
+            tp = json.loads(tri["result"]["content"][0]["text"])
+            self.assertFalse(tp["passed"])
+            self.assertEqual(len(tp["failed_checks"]), 1)
+            self.assertEqual(len(tp["panic_lines"]), 2)
+            self.assertIn("serial.log", tp["artifacts"])
+
+            # Symlink escape in serial.log must fail closed
+            outside = Path(td) / "outside.txt"
+            outside.write_text("secret", encoding="utf-8")
+            (bdir / "serial.log").unlink()
+            (bdir / "serial.log").symlink_to(outside)
+            tri_bad = mcp.handle_jsonrpc_request(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 20,
+                    "method": "tools/call",
+                    "params": {"name": "triage_security_repro", "arguments": {"bundle_dir": str(bdir)}},
+                }
+            )
+            assert tri_bad is not None
+            self.assertTrue(tri_bad["result"]["isError"])
+
+            # audit_unsafe_tcb with a clean temp repo script
+            rdir = Path(td) / "repo"
+            (rdir / "scripts").mkdir(parents=True)
+            (rdir / "scripts" / "tcb-unsafe-audit.sh").write_text("#!/bin/sh\necho 'TCB_OK'\n", encoding="utf-8")
+            aud = mcp.handle_jsonrpc_request(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 21,
+                    "method": "tools/call",
+                    "params": {"name": "audit_unsafe_tcb", "arguments": {"repo_dir": str(rdir)}},
+                }
+            )
+            assert aud is not None
+            self.assertFalse(aud["result"]["isError"])
+            ap = json.loads(aud["result"]["content"][0]["text"])
+            self.assertTrue(ap["passed"])
+            self.assertEqual(ap["stdout_tail"], ["TCB_OK"])
 
 
 if __name__ == "__main__":

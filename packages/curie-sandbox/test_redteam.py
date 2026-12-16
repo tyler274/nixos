@@ -70,9 +70,10 @@ class RedteamTests(unittest.TestCase):
 
             bdir = Path(td) / "repro"
             ns = crt.build_parser().parse_args(["--linux-oracle", "--repro-bundle", str(bdir), "--archive-always"])
-            crt._write_repro_bundle(bdir, ns, {"mode": "linux-oracle", "passed": True}, True)
+            crt._write_repro_bundle(bdir, ns, {"mode": "linux-oracle", "passed": True}, True, serial_log_text="PANIC: test\n")
             self.assertTrue((bdir / "manifest.json").is_file())
             self.assertTrue((bdir / "report.json").is_file())
+            self.assertTrue((bdir / "serial.log").is_file())
             self.assertTrue((bdir / "replay.sh").is_file())
 
     def test_repo_security_ratchet_valid(self):

@@ -226,6 +226,30 @@ def tool_definitions() -> list[dict[str, Any]]:
                 "additionalProperties": False,
             },
         },
+        {
+            "name": "triage_security_repro",
+            "description": "Summarize failed redteam checks, serial panic lines, and --repro-bundle artifacts.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "bundle_dir": {"type": "string"},
+                },
+                "required": ["bundle_dir"],
+                "additionalProperties": False,
+            },
+        },
+        {
+            "name": "audit_unsafe_tcb",
+            "description": "Run read-only ./scripts/tcb-unsafe-audit.sh inside a validated kernel repository directory.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "repo_dir": {"type": "string"},
+                },
+                "required": ["repo_dir"],
+                "additionalProperties": False,
+            },
+        },
     ]
 
 
@@ -423,6 +447,73 @@ def dispatch_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         if dry_run:
             cmd.append("--dry-run")
         return _run_tool_cmd(cmd)
+
+    if name == "triage_security_repro":
+        _check_allowed_keys(arguments, {"bundle_dir"})
+        bdir = validate_safe_path(arguments.get("bundle_dir"), expect_dir=True, must_exist=True)
+        manifest_p = validate_safe_path(str(bdir / "manifest.json"), must_exist=True)
+        report_p = validate_safe_path(str(bdir / "report.json"), must_exist=True)
+        artifacts = ["manifest.json", "report.json"]
+        for p in (manifest_p, report_p):
+            if not p.is_relative_to(bdir):
+                raise ValidationError(f"Bundle file escapes bundle_dir: {p.name}")
+            if p.stat().st_size > MAX_ARTIFACT_BYTES:
+                raise ValidationError(f"Artifact exceeds {MAX_ARTIFACT_BYTES} bytes: {p.name}")
+        manifest = json.loads(manifest_p.read_text(encoding="utf-8"))
+        report = json.loads(report_p.read_text(encoding="utf-8"))
+        if not isinstance(manifest, dict) or not isinstance(report, dict):
+            raise ValidationError("manifest.json and report.json must be JSON objects")
+        if (bdir / "replay.sh").exists():
+            replay_p = validate_safe_path(str(bdir / "replay.sh"), must_exist=True)
+            if not replay_p.is_relative_to(bdir):
+                raise ValidationError("Bundle file escapes bundle_dir: replay.sh")
+            artifacts.append("replay.sh")
+        panic_lines: list[str] = []
+        if (bdir / "serial.log").exists():
+            ser_p = validate_safe_path(str(bdir / "serial.log"), must_exist=True)
+            if not ser_p.is_relative_to(bdir):
+                raise ValidationError("Bundle file escapes bundle_dir: serial.log")
+            if ser_p.stat().st_size > 1024 * 1024:
+                raise ValidationError("serial.log exceeds 1 MiB limit")
+            artifacts.append("serial.log")
+            for line in ser_p.read_text(encoding="utf-8", errors="replace").splitlines():
+                low = line.lower()
+                if any(tok in low for tok in ("panic", "bug:", "oops:", "kasan", "curie_fc_exit=")):
+                    panic_lines.append(line)
+                    if len(panic_lines) >= 20:
+                        break
+        failed_checks: list[dict[str, Any]] = []
+        for target_key in ("moss", "linux"):
+            t_rep = report.get(target_key)
+            if isinstance(t_rep, dict):
+                for c in t_rep.get("cases") or []:
+                    if isinstance(c, dict) and c.get("status") == "fail":
+                        failed_checks.append({"target": target_key, "name": c.get("name"), "detail": c.get("detail")})
+        return {
+            "bundle_dir": str(bdir),
+            "tool": manifest.get("tool"),
+            "mode": manifest.get("mode"),
+            "passed": bool(report.get("passed", False)),
+            "error": report.get("error"),
+            "failed_checks": failed_checks,
+            "panic_lines": panic_lines,
+            "artifacts": artifacts,
+        }
+
+    if name == "audit_unsafe_tcb":
+        _check_allowed_keys(arguments, {"repo_dir"})
+        rdir = validate_safe_path(arguments.get("repo_dir"), expect_dir=True, must_exist=True)
+        script_p = validate_safe_path(str(rdir / "scripts" / "tcb-unsafe-audit.sh"), must_exist=True)
+        if not script_p.is_relative_to(rdir):
+            raise ValidationError("Audit script escapes repo_dir")
+        proc = subprocess.run(["bash", str(script_p)], cwd=str(rdir), capture_output=True, text=True, timeout=30.0)
+        return {
+            "repo_dir": str(rdir),
+            "returncode": proc.returncode,
+            "passed": proc.returncode == 0,
+            "stdout_tail": proc.stdout.splitlines()[-25:],
+            "stderr_tail": proc.stderr.splitlines()[-10:],
+        }
 
     raise ValidationError(f"Unknown tool: {name!r}")
 
