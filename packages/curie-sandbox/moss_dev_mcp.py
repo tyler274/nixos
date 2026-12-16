@@ -195,6 +195,19 @@ def tool_definitions() -> list[dict[str, Any]]:
             },
         },
         {
+            "name": "run_zfs_redteam_audit",
+            "description": "Run curie-zfs-oracle redteam-audit against a validated moss-zfs binary.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "moss_zfs_bin": {"type": "string", "description": "Path to moss-zfs CLI binary"},
+                    "dry_run": {"type": "boolean", "default": False},
+                },
+                "required": ["moss_zfs_bin"],
+                "additionalProperties": False,
+            },
+        },
+        {
             "name": "inspect_repro_bundle",
             "description": "Inspect manifest.json, report.json, and replay.sh from a --repro-bundle directory.",
             "inputSchema": {
@@ -426,6 +439,16 @@ def dispatch_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
             cmd.extend(["--pool-name", pn])
         if dry_run:
             cmd.insert(1, "--dry-run")
+        return _run_tool_cmd(cmd)
+
+    if name == "run_zfs_redteam_audit":
+        _check_allowed_keys(arguments, {"moss_zfs_bin", "dry_run"})
+        dry_run = _require_bool(arguments, "dry_run", False)
+        mzb = validate_safe_path(arguments.get("moss_zfs_bin"), must_exist=not dry_run)
+        cmd = [bins["zfs_oracle"]]
+        if dry_run:
+            cmd.append("--dry-run")
+        cmd.extend(["redteam-audit", "--moss-zfs-bin", str(mzb)])
         return _run_tool_cmd(cmd)
 
     if name == "inspect_repro_bundle":

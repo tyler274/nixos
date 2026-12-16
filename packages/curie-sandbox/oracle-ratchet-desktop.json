@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "target_kernel": {
+    "sysname": "Moss",
+    "release": "6.12.0",
+    "machine": "x86_64"
+  },
+  "passed": 5,
+  "total": 6,
+  "cases": {
+    "drm_card0_dumb_buffer_or_skip": "skip",
+    "ntsync_sem_create_post_wait": "pass",
+    "nvidia_chardev_optional": "pass",
+    "pressure_vessel_userns_seccomp_overlay": "pass",
+    "uinput_evdev_inject_or_skip": "pass",
+    "wayland_shm_scm_rights_roundtrip": "pass"
+  }
+}

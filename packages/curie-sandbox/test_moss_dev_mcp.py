@@ -29,6 +29,7 @@ class MossDevMcpTests(unittest.TestCase):
                 "run_perf_bench",
                 "run_qemu_debug_probe",
                 "verify_zfs_image",
+                "run_zfs_redteam_audit",
                 "inspect_repro_bundle",
                 "inspect_mosstrace",
                 "inspect_perf_report",
@@ -508,6 +509,34 @@ class MossDevMcpTests(unittest.TestCase):
             self.assertIn("--distro-matrix", called_cmd)
             self.assertIn("bazzite", called_cmd)
             self.assertIn("--diff", called_cmd)
+            self.assertIn("--dry-run", called_cmd)
+
+    def test_run_zfs_redteam_audit_validation_and_dispatch(self):
+        bad_resp = mcp.handle_jsonrpc_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 120,
+                "method": "tools/call",
+                "params": {"name": "run_zfs_redteam_audit", "arguments": {"moss_zfs_bin": "/var/lib/sbctl/keys/db.key", "dry_run": True}},
+            }
+        )
+        assert bad_resp is not None
+        self.assertTrue(bad_resp["result"]["isError"])
+
+        with mock.patch("moss_dev_mcp._run_tool_cmd", return_value={"returncode": 0, "command": [], "json": {"dry_run": True}}) as mrun:
+            ok_resp = mcp.handle_jsonrpc_request(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 121,
+                    "method": "tools/call",
+                    "params": {"name": "run_zfs_redteam_audit", "arguments": {"moss_zfs_bin": "/tmp/moss-zfs", "dry_run": True}},
+                }
+            )
+            assert ok_resp is not None
+            self.assertFalse(ok_resp["result"]["isError"])
+            called_cmd = mrun.call_args[0][0]
+            self.assertIn("redteam-audit", called_cmd)
+            self.assertIn("--moss-zfs-bin", called_cmd)
             self.assertIn("--dry-run", called_cmd)
 
 

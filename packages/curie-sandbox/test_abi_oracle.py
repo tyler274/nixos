@@ -183,6 +183,41 @@ class CurieAbiOracleTests(unittest.TestCase):
             self.assertIn("curie_desktop_runtime=1", plan["linux_command"])
             self.assertIn("console=ttyS0 init=/sbin/init curie_desktop_runtime=1", plan["moss_command"])
 
+    def test_desktop_ratchet_zero_gaps_and_regression(self):
+        rat_path = Path(__file__).resolve().with_name("oracle-ratchet-desktop.json")
+        ratchet = json.loads(rat_path.read_text(encoding="utf-8"))
+        self.assertEqual(ratchet["passed"], 5)
+        self.assertEqual(ratchet["total"], 6)
+        moss_rep = {
+            "sysname": "Moss",
+            "release": "6.12.0",
+            "machine": "x86_64",
+            "cases": [
+                {"name": name, "category": "desktop", "status": st, "errno": 0, "signal": 0, "detail": st}
+                for name, st in ratchet["cases"].items()
+            ],
+        }
+        ok = abi.compare_with_ratchet(moss_rep, ratchet, linux_report=moss_rep)
+        self.assertTrue(ok["passed"])
+        self.assertEqual(ok["summary"]["known_gaps"], 0)
+        self.assertEqual(ok["summary"]["regressions"], 0)
+
+        reg = json.loads(json.dumps(moss_rep))
+        for c in reg["cases"]:
+            if c["name"] == "ntsync_sem_create_post_wait":
+                c["status"] = "fail"
+        bad = abi.compare_with_ratchet(reg, ratchet, linux_report=moss_rep)
+        self.assertFalse(bad["passed"])
+        self.assertEqual(bad["summary"]["regressions"], 1)
+
+        reg_skip = json.loads(json.dumps(moss_rep))
+        for c in reg_skip["cases"]:
+            if c["name"] == "drm_card0_dumb_buffer_or_skip":
+                c["status"] = "fail"
+        bad_skip = abi.compare_with_ratchet(reg_skip, ratchet, linux_report=moss_rep)
+        self.assertFalse(bad_skip["passed"])
+        self.assertEqual(bad_skip["summary"]["regressions"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

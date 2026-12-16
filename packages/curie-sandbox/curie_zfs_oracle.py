@@ -305,12 +305,87 @@ def build_parser() -> argparse.ArgumentParser:
             help="Optional raw encryption key file to load before mount/scrub",
         )
         p_ver.add_argument("--passphrase", default=None, help="Optional encryption passphrase to load")
+
+    p_rt = sub.add_parser("redteam-audit", help="Run moss-zfs redteam-audit --json and assert all adversarial ZFS checks pass")
+    p_rt.add_argument("--moss-zfs-bin", default=os.environ.get("MOSS_ZFS_BIN", "moss-zfs"), help="Path or name of moss-zfs CLI binary")
+    p_rt.add_argument("--out", default=None, help="Optional output path for JSON report")
     return ap
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     ap = build_parser()
     args = ap.parse_args(argv)
+
+    if args.command == "redteam-audit":
+        raw_bin = str(args.moss_zfs_bin or "moss-zfs")
+        resolved_bin = (
+            shutil.which(raw_bin)
+            if os.sep not in raw_bin
+            else (raw_bin if Path(raw_bin).is_file() and os.access(raw_bin, os.X_OK) else None)
+        )
+        cmd = [resolved_bin or raw_bin, "redteam-audit", "--json"]
+        if args.dry_run:
+            print(
+                json.dumps(
+                    {
+                        "dry_run": True,
+                        "mode": "redteam-audit",
+                        "moss_zfs_bin": raw_bin,
+                        "command": cmd,
+                    },
+                    indent=2,
+                )
+            )
+            return 0
+        if not resolved_bin:
+            sys.stderr.write(f"curie-zfs-oracle: executable moss-zfs binary not found: {raw_bin}\n")
+            return 2
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=args.timeout)
+        except (OSError, subprocess.TimeoutExpired) as err:
+            sys.stderr.write(f"curie-zfs-oracle: redteam-audit execution failed: {err}\n")
+            return 1
+        payload: dict | None = None
+        if proc.stdout.strip():
+            try:
+                payload = json.loads(proc.stdout)
+            except json.JSONDecodeError:
+                idx = proc.stdout.find("{")
+                if idx >= 0:
+                    try:
+                        payload = json.loads(proc.stdout[idx:])
+                    except json.JSONDecodeError:
+                        payload = None
+        checks = list(payload.get("checks") or payload.get("cases") or []) if isinstance(payload, dict) else []
+        passed_checks = sum(
+            1
+            for c in checks
+            if isinstance(c, dict) and (c.get("passed") is True or str(c.get("status", "")).lower() == "pass")
+        )
+        all_ok = (
+            proc.returncode == 0
+            and isinstance(payload, dict)
+            and (payload.get("passed") is True or str(payload.get("status", "")).upper() == "PASS")
+            and len(checks) >= 10
+            and passed_checks == len(checks)
+        )
+        envelope = {
+            "mode": "zfs-redteam-audit",
+            "passed": all_ok,
+            "moss_zfs_bin": resolved_bin,
+            "returncode": proc.returncode,
+            "passed_checks": passed_checks,
+            "total_checks": len(checks),
+            "report": payload,
+            "stderr_tail": proc.stderr.splitlines()[-10:] if proc.stderr else [],
+        }
+        rendered = json.dumps(envelope, indent=2) + "\n"
+        if args.out:
+            out_p = Path(args.out)
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            out_p.write_text(rendered, encoding="utf-8")
+        print(rendered, end="")
+        return 0 if all_ok else 1
 
     try:
         kernel, initrd, rootfs_sqfs = resolve_guest_paths(args)

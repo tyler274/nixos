@@ -117,6 +117,18 @@ class CurieCyreneReadinessTests(unittest.TestCase):
             for key in ("abi_oracle", "capability_sandbox", "distro_matrix", "rt_pi_dl", "zfs_boot_virtio", "zfs_boot_nvme", "zfs_boot_rw", "gpu_input", "nested_vmm", "perf_bench", "desktop_runtime", "redteam", "race_torture"):
                 self.assertIn(key, plan["commands"])
 
+            with self.assertRaises(SystemExit):
+                ccr.main(["--include-zfs-redteam", "--dry-run"])
+
+            mzb = Path(td) / "moss-zfs"
+            buf2 = io.StringIO()
+            with redirect_stdout(buf2):
+                rc2 = ccr.main(["--include-zfs-redteam", "--moss-zfs-bin", str(mzb), "--dry-run"])
+            self.assertEqual(rc2, 0)
+            plan2 = json.loads(buf2.getvalue())
+            self.assertIn("zfs_redteam", plan2["commands"])
+            self.assertIn("redteam-audit", plan2["commands"]["zfs_redteam"])
+
 
 if __name__ == "__main__":
     unittest.main()
