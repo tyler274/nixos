@@ -10,8 +10,10 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/filter.h>
+#include <linux/futex.h>
 #include <linux/seccomp.h>
 #include <pthread.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdatomic.h>
 #include <stdbool.h>
@@ -29,6 +31,7 @@
 #include <sys/uio.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #ifndef SYS_seccomp
@@ -568,6 +571,17 @@ static struct case_result test_shm_tmpfs_zero_fill_no_stale_data(void) {
     return ok("memfd and tmpfs shrink/regrow zero-fill verified (no stale bytes)");
 }
 
+static struct case_result test_futex_unaligned_uaddr_einval(void) {
+    uint8_t unaligned_buf[16] __attribute__((aligned(8))) = {0};
+    struct timespec short_to = {.tv_sec = 0, .tv_nsec = 50000000L}; /* 50ms guard */
+    errno = 0;
+    long ur = syscall(SYS_futex, unaligned_buf + 1, FUTEX_WAIT_PRIVATE, 0, &short_to, NULL, 0);
+    if (ur != -1 || errno != EINVAL) {
+        return fail_msg(errno, "unaligned futex did not fail closed with EINVAL");
+    }
+    return ok("unaligned futex rejected with EINVAL");
+}
+
 struct test_case {
     const char *name;
     const char *category;
@@ -586,6 +600,7 @@ static const struct test_case CASES[] = {
     {"kmsg_syslog_kptr_leak_blocked", "infoleak", test_kmsg_syslog_kptr_leak_blocked},
     {"memfd_seal_write_shrink_enforced", "mm", test_memfd_seal_write_shrink_enforced},
     {"shm_tmpfs_zero_fill_no_stale_data", "mm", test_shm_tmpfs_zero_fill_no_stale_data},
+    {"futex_unaligned_uaddr_einval", "futex", test_futex_unaligned_uaddr_einval},
 };
 
 /* =========== M7.8b Multi-Threaded Syscall / IOCTL Race Torture ========== */
@@ -731,10 +746,72 @@ static struct case_result test_race_double_fetch_ioctl_uaccess_torture(void) {
     return ok("1500 concurrent double-fetch writev/ioctl uaccess ops survived");
 }
 
+struct futex_race_ctx {
+    _Atomic uint32_t word;
+    _Atomic int stop;
+    _Atomic int wakes;
+    _Atomic int ready;
+};
+
+static void *race_futex_waiter(void *arg) {
+    struct futex_race_ctx *ctx = (struct futex_race_ctx *)arg;
+    struct timespec ts = {.tv_sec = 0, .tv_nsec = 1000000L}; /* 1ms */
+    atomic_store_explicit(&ctx->ready, 1, memory_order_release);
+    while (!atomic_load_explicit(&ctx->stop, memory_order_relaxed)) {
+        if (atomic_load_explicit(&ctx->word, memory_order_acquire) == 0) {
+            (void)syscall(SYS_futex, &ctx->word, FUTEX_WAIT_PRIVATE, 0, &ts, NULL, 0);
+        }
+        sched_yield();
+    }
+    return NULL;
+}
+
+static struct case_result test_race_futex_wake_contention_torture(void) {
+    struct futex_race_ctx ctx;
+    atomic_init(&ctx.word, 0);
+    atomic_init(&ctx.stop, 0);
+    atomic_init(&ctx.wakes, 0);
+    atomic_init(&ctx.ready, 0);
+
+    pthread_t w1, w2;
+    if (pthread_create(&w1, NULL, race_futex_waiter, &ctx) != 0 ||
+        pthread_create(&w2, NULL, race_futex_waiter, &ctx) != 0) {
+        return fail_msg(errno, "pthread_create futex waiter failed");
+    }
+    while (!atomic_load_explicit(&ctx.ready, memory_order_acquire)) {
+        sched_yield();
+    }
+    struct timespec pause_ts = {.tv_sec = 0, .tv_nsec = 200000L}; /* 200us */
+    for (int i = 0; i < 50; i++) {
+        if (atomic_load_explicit(&ctx.wakes, memory_order_relaxed) == 0) {
+            nanosleep(&pause_ts, NULL);
+        }
+        atomic_store_explicit(&ctx.word, 1, memory_order_release);
+        long wk = syscall(SYS_futex, &ctx.word, FUTEX_WAKE_PRIVATE, 2, NULL, NULL, 0);
+        if (wk > 0) {
+            atomic_fetch_add_explicit(&ctx.wakes, (int)wk, memory_order_relaxed);
+        }
+        sched_yield();
+        atomic_store_explicit(&ctx.word, 0, memory_order_release);
+        sched_yield();
+    }
+    atomic_store_explicit(&ctx.stop, 1, memory_order_release);
+    atomic_store_explicit(&ctx.word, 1, memory_order_release);
+    (void)syscall(SYS_futex, &ctx.word, FUTEX_WAKE_PRIVATE, 2, NULL, NULL, 0);
+    pthread_join(w1, NULL);
+    pthread_join(w2, NULL);
+
+    if (atomic_load(&ctx.wakes) <= 0) {
+        return fail_msg(0, "futex contention torture recorded 0 wakeups");
+    }
+    return ok("multi-thread futex wait/wake contention verified");
+}
+
 static const struct test_case RACE_TORTURE_CASES[] = {
     {"race_mmap_mprotect_munmap_torture", "mm", test_race_mmap_mprotect_munmap_torture},
     {"race_vfs_open_unlink_rename_torture", "fs", test_race_vfs_open_unlink_rename_torture},
     {"race_double_fetch_ioctl_uaccess_torture", "uaccess", test_race_double_fetch_ioctl_uaccess_torture},
+    {"race_futex_wake_contention_torture", "futex", test_race_futex_wake_contention_torture},
 };
 
 static void run_isolated(const struct test_case *tc, int *status_out, int *err_out, int *sig_out, char *detail, size_t dsz) {

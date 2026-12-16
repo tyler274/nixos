@@ -34,6 +34,7 @@ class MossDevMcpTests(unittest.TestCase):
                 "triage_security_repro",
                 "audit_unsafe_tcb",
                 "diff_perf_reports",
+                "diff_repro_bundles",
             },
         )
 
@@ -402,6 +403,47 @@ class MossDevMcpTests(unittest.TestCase):
             )
             assert bad_rt_flag is not None
             self.assertTrue(bad_rt_flag["result"]["isError"])
+
+            b_a = Path(td) / "bundle_a"
+            b_b = Path(td) / "bundle_b"
+            b_a.mkdir()
+            b_b.mkdir()
+            (b_a / "report.json").write_text(
+                json.dumps({"passed": False, "moss": {"cases": [{"name": "c1", "status": "fail"}, {"name": "c2", "status": "pass"}, {"name": "c3", "status": "fail"}]}}),
+                encoding="utf-8",
+            )
+            (b_b / "report.json").write_text(
+                json.dumps({"passed": False, "moss": {"cases": [{"name": "c1", "status": "pass"}, {"name": "c2", "status": "fail"}, {"name": "c3", "status": "fail"}]}}),
+                encoding="utf-8",
+            )
+            drb = mcp.handle_jsonrpc_request(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 25,
+                    "method": "tools/call",
+                    "params": {"name": "diff_repro_bundles", "arguments": {"baseline_dir": str(b_a), "candidate_dir": str(b_b)}},
+                }
+            )
+            assert drb is not None
+            self.assertFalse(drb["result"]["isError"])
+            drb_p = json.loads(drb["result"]["content"][0]["text"])
+            self.assertEqual(drb_p["newly_passing"], ["c1"])
+            self.assertEqual(drb_p["newly_regressing"], ["c2"])
+            self.assertEqual(drb_p["persistent_gaps"], ["c3"])
+
+            # Symlink escape in diff_repro_bundles must fail closed
+            (b_b / "report.json").unlink()
+            (b_b / "report.json").symlink_to(outside)
+            drb_bad = mcp.handle_jsonrpc_request(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 26,
+                    "method": "tools/call",
+                    "params": {"name": "diff_repro_bundles", "arguments": {"baseline_dir": str(b_a), "candidate_dir": str(b_b)}},
+                }
+            )
+            assert drb_bad is not None
+            self.assertTrue(drb_bad["result"]["isError"])
 
 
 if __name__ == "__main__":

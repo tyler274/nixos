@@ -57,6 +57,8 @@ def build_suite_commands(args: argparse.Namespace) -> dict[str, list[str]]:
         cmds["desktop_runtime"] = [args.abi_oracle_bin, "--desktop-runtime-test", *kernel_args, "--quiet"]
     if m10_gate or args.include_redteam:
         cmds["redteam"] = [args.redteam_bin, *kernel_args, "--quiet"]
+    if m10_gate or args.include_race_torture:
+        cmds["race_torture"] = [args.redteam_bin, "--race-torture", *kernel_args, "--quiet"]
     return cmds
 
 
@@ -174,6 +176,20 @@ def summarize_results(results: dict[str, dict], is_moss: bool) -> dict:
             lin = rep.get("linux") or {}
             score["redteam"] = {"passed": lin.get("passed"), "total": lin.get("total")}
 
+    if "race_torture" in results:
+        rep = results["race_torture"].get("report") or {}
+        if is_moss:
+            summ = (rep.get("diff") or {}).get("summary") or {}
+            score["race_torture"] = {
+                "passed": summ.get("target_passed"),
+                "total": summ.get("target_total"),
+                "linux_passed": summ.get("linux_passed"),
+                "regressions": summ.get("regressions"),
+            }
+        else:
+            lin = rep.get("linux") or {}
+            score["race_torture"] = {"passed": lin.get("passed"), "total": lin.get("total")}
+
     suites_passed = sum(1 for r in results.values() if r["passed"])
     score["suites_passed"] = suites_passed
     score["suites_total"] = len(results)
@@ -206,7 +222,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--include-perf-bench", action="store_true", help="Include .#curie-perf-bench differential benchmark")
     ap.add_argument("--include-desktop-runtime", action="store_true", help="Include .#curie-abi-oracle --desktop-runtime-test (Wayland/Container/ntsync/DRM/uinput)")
     ap.add_argument("--include-redteam", action="store_true", help="Include .#curie-redteam exploit-mitigation oracle")
-    ap.add_argument("--cyrene-m10-gate", action="store_true", help="Enable full M10 end-to-end Cyrene readiness gate (ZFS boot+RW, GPU/input, perf-bench, nested-vmm, desktop-runtime, redteam)")
+    ap.add_argument("--include-race-torture", action="store_true", help="Include .#curie-redteam --race-torture multi-threaded stress oracle")
+    ap.add_argument("--cyrene-m10-gate", action="store_true", help="Enable full M10 end-to-end Cyrene readiness gate (ZFS boot+RW, GPU/input, perf-bench, nested-vmm, desktop-runtime, redteam, race-torture)")
     ap.add_argument("--out", default=None, help="Optional path to write full JSON dashboard report")
     ap.add_argument("--quiet", action="store_true", help="Accepted for CLI parity")
     ap.add_argument("--dry-run", action="store_true", help="Print command plan JSON and exit 0")

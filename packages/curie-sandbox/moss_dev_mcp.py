@@ -265,6 +265,19 @@ def tool_definitions() -> list[dict[str, Any]]:
                 "additionalProperties": False,
             },
         },
+        {
+            "name": "diff_repro_bundles",
+            "description": "Compare two validated --repro-bundle directories (newly passing, newly regressing, persistent gaps).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "baseline_dir": {"type": "string"},
+                    "candidate_dir": {"type": "string"},
+                },
+                "required": ["baseline_dir", "candidate_dir"],
+                "additionalProperties": False,
+            },
+        },
     ]
 
 
@@ -557,6 +570,55 @@ def dispatch_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(bdata, dict) or not isinstance(cdata, dict):
             raise ValidationError("Both perf reports must be JSON objects")
         return _run_tool_cmd([bins["perf_bench"], "--diff-reports", str(bp), str(cp), "--tolerance", str(tol)])
+
+    if name == "diff_repro_bundles":
+        _check_allowed_keys(arguments, {"baseline_dir", "candidate_dir"})
+        bdir = validate_safe_path(arguments.get("baseline_dir"), expect_dir=True, must_exist=True)
+        cdir = validate_safe_path(arguments.get("candidate_dir"), expect_dir=True, must_exist=True)
+
+        def _load_cases(rdir: Path) -> tuple[bool, dict[str, str]]:
+            rp = validate_safe_path(str(rdir / "report.json"), must_exist=True)
+            if not rp.is_relative_to(rdir):
+                raise ValidationError(f"Bundle report.json escapes {rdir}")
+            if rp.stat().st_size > MAX_ARTIFACT_BYTES:
+                raise ValidationError(f"report.json exceeds {MAX_ARTIFACT_BYTES} bytes")
+            try:
+                rep = json.loads(rp.read_text(encoding="utf-8"))
+            except json.JSONDecodeError as err:
+                raise ValidationError(f"Invalid JSON in report.json: {err}") from err
+            if not isinstance(rep, dict):
+                raise ValidationError("report.json must be a JSON object")
+            target_obj = rep.get("moss") if isinstance(rep.get("moss"), dict) else rep.get("linux")
+            cases: dict[str, str] = {}
+            if isinstance(target_obj, dict):
+                for c in target_obj.get("cases") or []:
+                    if isinstance(c, dict) and isinstance(c.get("name"), str) and isinstance(c.get("status"), str):
+                        cases[c["name"]] = c["status"]
+            return bool(rep.get("passed", False)), cases
+
+        b_passed, b_cases = _load_cases(bdir)
+        c_passed, c_cases = _load_cases(cdir)
+        newly_passing: list[str] = []
+        newly_regressing: list[str] = []
+        persistent_gaps: list[str] = []
+        for cname in sorted(set(b_cases.keys()) | set(c_cases.keys())):
+            bs = b_cases.get(cname, "missing")
+            cs = c_cases.get(cname, "missing")
+            if bs != "pass" and cs == "pass":
+                newly_passing.append(cname)
+            elif bs == "pass" and cs not in ("pass", "skip"):
+                newly_regressing.append(cname)
+            elif bs not in ("pass", "skip") and cs not in ("pass", "skip"):
+                persistent_gaps.append(cname)
+        return {
+            "baseline_dir": str(bdir),
+            "candidate_dir": str(cdir),
+            "baseline_passed": b_passed,
+            "candidate_passed": c_passed,
+            "newly_passing": newly_passing,
+            "newly_regressing": newly_regressing,
+            "persistent_gaps": persistent_gaps,
+        }
 
     raise ValidationError(f"Unknown tool: {name!r}")
 
