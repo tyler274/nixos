@@ -88,8 +88,8 @@ class CurieAbiOracleTests(unittest.TestCase):
         self.assertTrue(checked_in.is_file(), f"missing checked-in ratchet: {checked_in}")
         loaded = json.loads(checked_in.read_text(encoding="utf-8"))
         self.assertEqual(loaded["schema_version"], 1)
-        self.assertGreaterEqual(len(loaded["cases"]), 44)
-        self.assertGreaterEqual(loaded["passed"], 37)
+        self.assertGreaterEqual(len(loaded["cases"]), 52)
+        self.assertGreaterEqual(loaded["passed"], 44)
 
     def test_cli_dry_run_diff_mode(self):
         with tempfile.TemporaryDirectory() as td:
