@@ -27,6 +27,7 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/mount.h>
+#include <sys/prctl.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
@@ -1304,6 +1305,100 @@ static int run_cpu_features_mode(void) {
 #endif
 }
 
+#ifndef PR_MOSS_SET_FAULT_POLICY
+#define PR_MOSS_SET_FAULT_POLICY 0x4d4f5353UL
+#endif
+#ifndef SYS_pkey_alloc
+#define SYS_pkey_alloc 330
+#endif
+#ifndef SYS_pkey_free
+#define SYS_pkey_free 331
+#endif
+
+static int run_fault_policy_mode(void) {
+    errno = 0;
+    int rc = prctl((int)PR_MOSS_SET_FAULT_POLICY, 1UL, 0UL, 0UL, 0UL);
+    int saved_err = errno;
+    if (rc != 0) {
+        bool unsupported = (saved_err == EINVAL || saved_err == ENOSYS || saved_err == EOPNOTSUPP);
+        printf(
+            "CURIE_RT_BENCH_JSON={\"mode\":\"fault-policy\",\"fault_policy\":{"
+            "\"status\":\"%s\",\"supported\":false,\"errno\":%d,\"detail\":\"%s\"}}\n",
+            unsupported ? "skip" : "fail",
+            saved_err,
+            unsupported ? "PR_MOSS_SET_FAULT_POLICY not supported on host kernel" : "prctl(PR_MOSS_SET_FAULT_POLICY) failed"
+        );
+        fflush(stdout);
+        return unsupported ? 0 : 1;
+    }
+    printf(
+        "CURIE_RT_BENCH_JSON={\"mode\":\"fault-policy\",\"fault_policy\":{"
+        "\"status\":\"pass\",\"supported\":true,\"errno\":0,\"detail\":\"PR_MOSS_SET_FAULT_POLICY enabled\"}}\n"
+    );
+    fflush(stdout);
+    return 0;
+}
+
+static int run_pku_probe_mode(void) {
+#if defined(__x86_64__)
+    unsigned int eax = 0, ebx = 0, ecx = 0, edx = 0;
+    __cpuid(0, eax, ebx, ecx, edx);
+    bool pku_cpuid = false;
+    bool ospke = false;
+    if (eax >= 7u) {
+        __cpuid_count(7u, 0u, eax, ebx, ecx, edx);
+        pku_cpuid = (ecx & (1u << 3)) != 0;
+        ospke = (ecx & (1u << 4)) != 0;
+    }
+    if (!pku_cpuid || !ospke) {
+        printf(
+            "CURIE_RT_BENCH_JSON={\"mode\":\"pku-probe\",\"pku_probe\":{"
+            "\"status\":\"skip\",\"supported\":false,\"pku_cpuid\":%s,\"ospke\":%s,\"pkey\":-1,\"detail\":\"PKU/OSPKE disabled in guest CPUID\"}}\n",
+            pku_cpuid ? "true" : "false",
+            ospke ? "true" : "false"
+        );
+        fflush(stdout);
+        return 0;
+    }
+    int pkey = (int)syscall(SYS_pkey_alloc, 0U, 0U);
+    if (pkey < 0) {
+        int e = errno;
+        bool unsup = (e == ENOSYS || e == EINVAL || e == ENOSPC);
+        printf(
+            "CURIE_RT_BENCH_JSON={\"mode\":\"pku-probe\",\"pku_probe\":{"
+            "\"status\":\"%s\",\"supported\":false,\"pku_cpuid\":true,\"ospke\":true,\"pkey\":-1,\"errno\":%d,\"detail\":\"pkey_alloc unavailable\"}}\n",
+            unsup ? "skip" : "fail",
+            e
+        );
+        fflush(stdout);
+        return unsup ? 0 : 1;
+    }
+    uint32_t pkru_before = 0;
+    __asm__ volatile("xorl %%ecx, %%ecx; rdpkru" : "=a"(pkru_before) : : "edx", "ecx");
+    uint32_t mask = 0x3u << (unsigned)(pkey * 2);
+    uint32_t pkru_set = pkru_before | mask;
+    __asm__ volatile("xorl %%ecx, %%ecx; xorl %%edx, %%edx; wrpkru" : : "a"(pkru_set) : "ecx", "edx");
+    uint32_t pkru_after = 0;
+    __asm__ volatile("xorl %%ecx, %%ecx; rdpkru" : "=a"(pkru_after) : : "edx", "ecx");
+    __asm__ volatile("xorl %%ecx, %%ecx; xorl %%edx, %%edx; wrpkru" : : "a"(pkru_before) : "ecx", "edx");
+    (void)syscall(SYS_pkey_free, pkey);
+    bool ok_pku = ((pkru_after & mask) == mask);
+    printf(
+        "CURIE_RT_BENCH_JSON={\"mode\":\"pku-probe\",\"pku_probe\":{"
+        "\"status\":\"%s\",\"supported\":true,\"pku_cpuid\":true,\"ospke\":true,\"pkey\":%d,\"detail\":\"%s\"}}\n",
+        ok_pku ? "pass" : "fail",
+        pkey,
+        ok_pku ? "RDPKRU/WRPKRU + pkey_alloc verified" : "WRPKRU readback mismatch"
+    );
+    fflush(stdout);
+    return ok_pku ? 0 : 1;
+#else
+    printf("CURIE_RT_BENCH_JSON={\"mode\":\"pku-probe\",\"pku_probe\":{\"status\":\"skip\",\"supported\":false,\"detail\":\"x86_64 only\"}}\n");
+    fflush(stdout);
+    return 0;
+#endif
+}
+
 int main(int argc, char **argv) {
     size_t loops = 300;
     int64_t interval_us = 1000;
@@ -1311,12 +1406,18 @@ int main(int argc, char **argv) {
     size_t dl_loops = 40;
     bool segv_recovery_mode = false;
     bool cpu_features_mode = false;
+    bool fault_policy_mode = false;
+    bool pku_probe_mode = false;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--segv-recovery") == 0) {
             segv_recovery_mode = true;
         } else if (strcmp(argv[i], "--cpu-features") == 0) {
             cpu_features_mode = true;
+        } else if (strcmp(argv[i], "--fault-policy") == 0) {
+            fault_policy_mode = true;
+        } else if (strcmp(argv[i], "--pku-probe") == 0) {
+            pku_probe_mode = true;
         } else if (strcmp(argv[i], "--loops") == 0 && i + 1 < argc) {
             loops = (size_t)strtoull(argv[++i], NULL, 10);
         } else if (strcmp(argv[i], "--interval-us") == 0 && i + 1 < argc) {
@@ -1339,6 +1440,10 @@ int main(int argc, char **argv) {
                     segv_recovery_mode = true;
                 } else if (strstr(cmdbuf, "curie_rt_mode=cpu-features") != NULL) {
                     cpu_features_mode = true;
+                } else if (strstr(cmdbuf, "curie_rt_mode=fault-policy") != NULL) {
+                    fault_policy_mode = true;
+                } else if (strstr(cmdbuf, "curie_rt_mode=pku-probe") != NULL) {
+                    pku_probe_mode = true;
                 }
                 const char *p;
                 if ((p = strstr(cmdbuf, "curie_rt_loops=")) != NULL) {
@@ -1356,6 +1461,24 @@ int main(int argc, char **argv) {
             }
             fclose(cmdfp);
         }
+    }
+
+    if (fault_policy_mode) {
+        int rc = run_fault_policy_mode();
+        if (getpid() == 1) {
+            printf("CURIE_FC_EXIT=%d\n", rc);
+            fflush(stdout);
+        }
+        return rc;
+    }
+
+    if (pku_probe_mode) {
+        int rc = run_pku_probe_mode();
+        if (getpid() == 1) {
+            printf("CURIE_FC_EXIT=%d\n", rc);
+            fflush(stdout);
+        }
+        return rc;
     }
 
     if (cpu_features_mode) {

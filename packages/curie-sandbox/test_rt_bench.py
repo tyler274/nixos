@@ -197,6 +197,19 @@ class CurieRtBenchTests(unittest.TestCase):
             self.assertTrue(plan["thresholds"]["require_avx512"])
             self.assertIn("curie_rt_mode=cpu-features", " ".join(plan["command"]))
 
+    def test_fault_policy_and_pku_probe_dry_run(self):
+        with tempfile.TemporaryDirectory() as td:
+            guest = Path(td) / "guest"
+            guest.mkdir()
+            for flag, mode_tok in (("--fault-policy", "fault-policy"), ("--pku-probe", "pku-probe")):
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    rc = rt.main(["--guest-dir", str(guest), flag, "--dry-run"])
+                self.assertEqual(rc, 0)
+                plan = json.loads(buf.getvalue())
+                self.assertEqual(plan["mode"], f"linux-oracle:{mode_tok}")
+                self.assertIn(f"curie_rt_mode={mode_tok}", " ".join(plan["command"]))
+
 
 if __name__ == "__main__":
     unittest.main()

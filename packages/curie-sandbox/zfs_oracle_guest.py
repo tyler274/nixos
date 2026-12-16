@@ -423,6 +423,65 @@ def handle_generate(req: dict) -> int:
     ub_slot = (plain_info["labels"].get("active_uberblock") or {}).get("slot", 0)
     ub_stride = host_mod.uberblock_slot_size(ashift)
 
+    if suite == "m5b":
+        # 3-disk sparse loopback RAIDZ1 fixture for ZFS-M5b verification.
+        vdevs = []
+        disk_names = []
+        for idx in range(3):
+            dname = f"raidz1-d{idx}.img"
+            dpath = EXCHANGE / dname
+            subprocess.run(["truncate", "-s", f"{pool_size_mb}M", str(dpath)], check=True)
+            vdevs.append(attach_loop(dpath))
+            disk_names.append(dname)
+        mnt = MNT_ROOT / "raidz1"
+        mnt.mkdir(parents=True, exist_ok=True)
+        try:
+            run(
+                [
+                    "zpool",
+                    "create",
+                    "-f",
+                    "-o",
+                    "ashift=12",
+                    "-R",
+                    str(mnt),
+                    "-O",
+                    "compression=lz4",
+                    "-O",
+                    "xattr=sa",
+                    "-O",
+                    "atime=off",
+                    "m5b_raidz1",
+                    "raidz1",
+                    *vdevs,
+                ]
+            )
+            root = mnt / "m5b_raidz1"
+            (root / "hello.txt").write_text("Hello RAIDZ1 ZFS-M5b!\n", encoding="utf-8")
+            (root / "sub").mkdir(exist_ok=True)
+            (root / "sub" / "pattern.bin").write_bytes(bytes((i * 17) & 0xFF for i in range(16384)))
+            files = inventory_tree(root)
+            zpool_status = run(["zpool", "status", "-v", "m5b_raidz1"]).stdout
+            run(["zpool", "export", "m5b_raidz1"])
+            zdb_l = run(["zdb", "-lu", vdevs[0]]).stdout
+            zdb_bbcc = run(["zdb", "-e", "-p", "/dev", "-bbcc", "m5b_raidz1"], check=False)
+            zdb_bbcc_out = (zdb_bbcc.stdout + "\n" + zdb_bbcc.stderr).strip() + "\n"
+            bbcc_parsed = host_mod.parse_zdb_bbcc(zdb_bbcc_out)
+            pools.append(
+                {
+                    "name": "m5b_raidz1",
+                    "images": disk_names,
+                    "topology": "raidz1",
+                    "labels": host_mod.parse_zdb_labels(zdb_l),
+                    "zdb_bbcc": bbcc_parsed,
+                    "zpool_status": zpool_status,
+                    "files": files,
+                }
+            )
+        finally:
+            for ld in vdevs:
+                detach_loop(ld)
+
     corrupt_fixtures: list[dict] = []
 
     c_l0 = EXCHANGE / "corrupt-label0.img"
@@ -504,8 +563,13 @@ def handle_verify(req: dict) -> int:
     mnt = MNT_ROOT / "verify"
     mnt.mkdir(parents=True, exist_ok=True)
     imported = False
+    readonly = bool(req.get("readonly", False))
     try:
-        imp = run(["zpool", "import", "-f", "-d", loop_dev, "-R", str(mnt), pool_name], check=False)
+        imp_cmd = ["zpool", "import", "-f", "-d", loop_dev, "-R", str(mnt)]
+        if readonly:
+            imp_cmd.extend(["-o", "readonly=on"])
+        imp_cmd.append(pool_name)
+        imp = run(imp_cmd, check=False)
         if imp.returncode != 0:
             report = {
                 "verified": False,
@@ -525,7 +589,11 @@ def handle_verify(req: dict) -> int:
             run(["zfs", "load-key", pool_name], input_text=req["passphrase"] + "\n")
             run(["zfs", "mount", "-a"], check=False)
 
-        scrub = run(["zpool", "scrub", "-w", pool_name], check=False)
+        if readonly:
+            scrub_ok = True
+        else:
+            scrub = run(["zpool", "scrub", "-w", pool_name], check=False)
+            scrub_ok = scrub.returncode == 0
         status = run(["zpool", "status", "-v", pool_name], check=False)
         status_clean = "No known data errors" in status.stdout and "DEGRADED" not in status.stdout and "FAULTED" not in status.stdout
 
@@ -539,7 +607,7 @@ def handle_verify(req: dict) -> int:
         zdb_bbcc_combined = (zdb_bbcc.stdout + "\n" + zdb_bbcc.stderr).strip() + "\n"
         bbcc_parsed = host_mod.parse_zdb_bbcc(zdb_bbcc_combined)
         verified = (
-            scrub.returncode == 0
+            scrub_ok
             and status.returncode == 0
             and zdb_bbcc.returncode == 0
             and status_clean

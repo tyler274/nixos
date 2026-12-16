@@ -35,6 +35,28 @@ class CurieCyreneReadinessTests(unittest.TestCase):
             self.assertEqual(set(plan2["commands"].keys()), {"abi_oracle", "capability_sandbox", "distro_matrix"})
             self.assertIn("--diff", plan2["commands"]["abi_oracle"])
 
+            buf3 = io.StringIO()
+            with redirect_stdout(buf3):
+                rc3 = ccr.main(
+                    [
+                        "--kernel",
+                        str(moss),
+                        "--skip-abi",
+                        "--skip-cap",
+                        "--skip-distro",
+                        "--skip-rt",
+                        "--include-zfs-boot",
+                        "--include-gpu-input",
+                        "--dry-run",
+                    ]
+                )
+            self.assertEqual(rc3, 0)
+            plan3 = json.loads(buf3.getvalue())
+            self.assertEqual(
+                set(plan3["commands"].keys()),
+                {"zfs_boot_virtio", "zfs_boot_nvme", "gpu_input"},
+            )
+
     def test_summarize_results_moss_and_linux(self):
         moss_results = {
             "abi_oracle": {
