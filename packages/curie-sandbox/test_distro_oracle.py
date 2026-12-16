@@ -123,6 +123,52 @@ class CurieDistroOracleTests(unittest.TestCase):
             self.assertEqual(plan2["mode"], "custom-kernel")
             self.assertIn("init=/curie-distro-probe.sh", " ".join(plan2["command"]))
 
+    def test_parse_profile_json_and_distro_matrix_dry_run(self):
+        sample_prof = (
+            "[    0.300] running profile\r\n"
+            'CURIE_DISTRO_PROFILE_JSON={"profile":"cachyos","passed":true,"passed_checks":2,"total_checks":2,'
+            '"checks":[{"name":"os_release","status":"pass","errno":0,"detail":"ok"},'
+            '{"name":"avx512f_xsave_ctxswitch","status":"pass","errno":0,"detail":"ok"}]}\r\n'
+        )
+        parsed = cdo.parse_distro_profile_json(sample_prof)
+        self.assertIsNotNone(parsed)
+        assert parsed is not None
+        self.assertEqual(parsed["profile"], "cachyos")
+        self.assertTrue(parsed["passed"])
+        self.assertEqual(parsed["passed_checks"], 2)
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            guest = root / "guest"
+            guest.mkdir()
+            sample = root / "sample"
+            sample.mkdir()
+            moss = root / "moss.elf"
+
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = cdo.main(
+                    [
+                        "--distro-matrix",
+                        "all",
+                        "--diff",
+                        "--kernel",
+                        str(moss),
+                        "--sample-rootfs",
+                        str(sample),
+                        "--guest-dir",
+                        str(guest),
+                        "--dry-run",
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            plan = json.loads(buf.getvalue())
+            self.assertTrue(plan["dry_run"])
+            self.assertEqual(plan["mode"], "distro-matrix-diff")
+            self.assertEqual(plan["profiles"], ["debian", "fedora", "bazzite", "cachyos"])
+            self.assertEqual(set(plan["linux_commands"].keys()), {"debian", "fedora", "bazzite", "cachyos"})
+            self.assertEqual(set(plan["moss_commands"].keys()), {"debian", "fedora", "bazzite", "cachyos"})
+
 
 if __name__ == "__main__":
     unittest.main()

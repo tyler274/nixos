@@ -1,0 +1,198 @@
+{
+  "schema_version": 1,
+  "moss_commit": "4a47212",
+  "linux_oracle": {
+    "passed": 4,
+    "total": 4
+  },
+  "moss": {
+    "passed": 2,
+    "gaps": 2,
+    "total": 4
+  },
+  "profiles": {
+    "debian": {
+      "linux": {
+        "status": "pass",
+        "checks": [
+          {
+            "name": "os_release",
+            "status": "pass",
+            "errno": 0,
+            "detail": "debian/ubuntu os-release"
+          },
+          {
+            "name": "dpkg_atomic_db",
+            "status": "pass",
+            "errno": 0,
+            "detail": "dpkg atomic fsync+rename ok"
+          },
+          {
+            "name": "dynamic_linker",
+            "status": "pass",
+            "errno": 0,
+            "detail": "glibc ld-linux present"
+          },
+          {
+            "name": "apparmor_fallback",
+            "status": "pass",
+            "errno": 2,
+            "detail": "apparmor absent graceful fallback"
+          }
+        ]
+      },
+      "moss": {
+        "status": "pass",
+        "fc_rc": 0,
+        "checks": [
+          {
+            "name": "os_release",
+            "status": "pass",
+            "errno": 0,
+            "detail": "debian/ubuntu os-release"
+          },
+          {
+            "name": "dpkg_atomic_db",
+            "status": "pass",
+            "errno": 0,
+            "detail": "dpkg atomic fsync+rename ok"
+          },
+          {
+            "name": "dynamic_linker",
+            "status": "pass",
+            "errno": 0,
+            "detail": "glibc ld-linux present"
+          },
+          {
+            "name": "apparmor_fallback",
+            "status": "pass",
+            "errno": 2,
+            "detail": "apparmor absent graceful fallback"
+          }
+        ]
+      }
+    },
+    "fedora": {
+      "linux": {
+        "status": "pass",
+        "checks": [
+          {
+            "name": "os_release",
+            "status": "pass",
+            "errno": 0,
+            "detail": "fedora os-release"
+          },
+          {
+            "name": "rpm_flock_mmap",
+            "status": "pass",
+            "errno": 0,
+            "detail": "rpm flock+mmap db ok"
+          },
+          {
+            "name": "selinux_permissive_abi",
+            "status": "pass",
+            "errno": 2,
+            "detail": "selinuxfs absent permissive fallback"
+          }
+        ]
+      },
+      "moss": {
+        "status": "gap",
+        "fc_rc": 1,
+        "checks": [
+          {
+            "name": "os_release",
+            "status": "pass",
+            "errno": 0,
+            "detail": "fedora os-release"
+          },
+          {
+            "name": "rpm_flock_mmap",
+            "status": "fail",
+            "errno": 11,
+            "detail": "rpm flock LOCK_EX|LOCK_NB did not block child"
+          },
+          {
+            "name": "selinux_permissive_abi",
+            "status": "pass",
+            "errno": 2,
+            "detail": "selinuxfs absent permissive fallback"
+          }
+        ]
+      }
+    },
+    "bazzite": {
+      "linux": {
+        "status": "pass",
+        "checks": [
+          {
+            "name": "os_release",
+            "status": "pass",
+            "errno": 0,
+            "detail": "bazzite os-release"
+          },
+          {
+            "name": "overlayfs_ro_layout",
+            "status": "pass",
+            "errno": 0,
+            "detail": "overlayfs mount+rw ok"
+          },
+          {
+            "name": "bwrap_userns_bind",
+            "status": "pass",
+            "errno": 0,
+            "detail": "unshare(NEWUSER|NEWNS) + MS_BIND ok"
+          },
+          {
+            "name": "futex_waitv_gaming",
+            "status": "pass",
+            "errno": 0,
+            "detail": "futex_waitv wake index 1 ok"
+          }
+        ]
+      },
+      "moss": {
+        "status": "gap",
+        "fc_rc": 1,
+        "checks": []
+      }
+    },
+    "cachyos": {
+      "linux": {
+        "status": "pass",
+        "checks": [
+          {
+            "name": "os_release",
+            "status": "pass",
+            "errno": 0,
+            "detail": "cachyos os-release"
+          },
+          {
+            "name": "avx512f_xsave_ctxswitch",
+            "status": "pass",
+            "errno": 0,
+            "detail": "x86-64-v4 AVX-512F + XSAVE ctxswitch ok"
+          }
+        ]
+      },
+      "moss": {
+        "status": "pass",
+        "fc_rc": 0,
+        "checks": [
+          {
+            "name": "os_release",
+            "status": "pass",
+            "errno": 0,
+            "detail": "cachyos os-release"
+          },
+          {
+            "name": "avx512f_xsave_ctxswitch",
+            "status": "pass",
+            "errno": 0,
+            "detail": "x86-64-v4 AVX-512F + XSAVE ctxswitch ok"
+          }
+        ]
+      }
+    }
+  }
+}
