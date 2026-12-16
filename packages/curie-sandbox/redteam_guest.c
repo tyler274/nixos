@@ -17,6 +17,7 @@
 #include <signal.h>
 #include <stdatomic.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,6 +27,7 @@
 #include <sys/mount.h>
 #include <sys/prctl.h>
 #include <sys/ptrace.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/uio.h>
@@ -911,6 +913,102 @@ static struct case_result test_iovec_count_and_size_overflow_einval(void) {
     return ok("readv/writev UIO_MAXIOV=1025 and iov_len overflow rejected with EINVAL/EFAULT");
 }
 
+static int run_seccomp_stack_order(int restrictive_first) {
+    pid_t pid = fork();
+    if (pid < 0) {
+        return -errno;
+    }
+    if (pid == 0) {
+        if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) _exit(10);
+        struct sock_filter f_restrict[] = {
+            BPF_STMT(BPF_LD | BPF_W | BPF_ABS, (uint32_t)offsetof(struct seccomp_data, nr)),
+            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_getuid, 0, 1),
+            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (EPERM & 0x0000ffffU)),
+            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+        };
+        struct sock_fprog p_restrict = {
+            .len = (unsigned short)(sizeof(f_restrict) / sizeof(f_restrict[0])),
+            .filter = f_restrict,
+        };
+        struct sock_filter f_allow[] = {
+            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+        };
+        struct sock_fprog p_allow = {
+            .len = (unsigned short)(sizeof(f_allow) / sizeof(f_allow[0])),
+            .filter = f_allow,
+        };
+        if (restrictive_first) {
+            if (prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &p_restrict) != 0) _exit(11);
+            if (prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &p_allow) != 0) _exit(12);
+        } else {
+            if (prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &p_allow) != 0) _exit(11);
+            if (prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &p_restrict) != 0) _exit(12);
+        }
+        errno = 0;
+        long rc = syscall(SYS_getuid);
+        if (rc != -1 || errno != EPERM) _exit(13);
+        _exit(0);
+    }
+    int st = 0;
+    if (waitpid(pid, &st, 0) != pid) {
+        return -errno;
+    }
+    return (WIFEXITED(st) && WEXITSTATUS(st) == 0) ? 0 : (WIFEXITED(st) ? WEXITSTATUS(st) : 99);
+}
+
+static struct case_result test_seccomp_monotone_filter_stacking(void) {
+    int rc_a = run_seccomp_stack_order(1);
+    if (rc_a != 0) {
+        return fail_msg(rc_a < 0 ? -rc_a : rc_a, "seccomp stacking (restrictive->allow) bypassed or failed");
+    }
+    int rc_b = run_seccomp_stack_order(0);
+    if (rc_b != 0) {
+        return fail_msg(rc_b < 0 ? -rc_b : rc_b, "seccomp stacking (allow->restrictive) bypassed or failed");
+    }
+    return ok("seccomp stacked filters enforced monotone minimum-privilege in both orders");
+}
+
+static struct case_result test_rlimit_nofile_enforced(void) {
+    struct rlimit orig;
+    if (getrlimit(RLIMIT_NOFILE, &orig) != 0) {
+        return fail_msg(errno, "getrlimit(RLIMIT_NOFILE) failed");
+    }
+    struct rlimit lim = {
+        .rlim_cur = 16,
+        .rlim_max = (orig.rlim_max >= 16) ? orig.rlim_max : 16,
+    };
+    if (setrlimit(RLIMIT_NOFILE, &lim) != 0) {
+        return fail_msg(errno, "setrlimit(RLIMIT_NOFILE=16) failed");
+    }
+
+    int fds[32];
+    int n_opened = 0;
+    int hit_emfile = 0;
+    int unexpected_err = 0;
+    for (int i = 0; i < 32; i++) {
+        errno = 0;
+        int fd = dup(0);
+        if (fd < 0) {
+            if (errno == EMFILE) {
+                hit_emfile = 1;
+            } else {
+                unexpected_err = errno;
+            }
+            break;
+        }
+        fds[n_opened++] = fd;
+    }
+    for (int i = 0; i < n_opened; i++) {
+        close(fds[i]);
+    }
+    (void)setrlimit(RLIMIT_NOFILE, &orig);
+
+    if (!hit_emfile) {
+        return fail_msg(unexpected_err, "RLIMIT_NOFILE=16 did not enforce EMFILE");
+    }
+    return ok("RLIMIT_NOFILE=16 enforced EMFILE and restored cleanly");
+}
+
 struct test_case {
     const char *name;
     const char *category;
@@ -936,6 +1034,8 @@ static const struct test_case CASES[] = {
     {"prctl_speculation_ctrl_and_vuln_hygiene", "infoleak", test_prctl_speculation_ctrl_and_vuln_hygiene},
     {"cloexec_execve_fd_leak_prevented", "priv", test_cloexec_execve_fd_leak_prevented},
     {"iovec_count_and_size_overflow_einval", "uaccess", test_iovec_count_and_size_overflow_einval},
+    {"seccomp_monotone_filter_stacking", "priv", test_seccomp_monotone_filter_stacking},
+    {"rlimit_nofile_enforced", "priv", test_rlimit_nofile_enforced},
 };
 
 /* =========== M7.8b Multi-Threaded Syscall / IOCTL Race Torture ========== */

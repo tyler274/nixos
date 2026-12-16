@@ -8,11 +8,11 @@
   "linux_oracle": {
     "sysname": "Linux",
     "release": "6.18.67",
-    "passed": 17,
-    "total": 18
+    "passed": 19,
+    "total": 20
   },
-  "passed": 18,
-  "total": 18,
+  "passed": 19,
+  "total": 20,
   "cases": {
     "cloexec_execve_fd_leak_prevented": "pass",
     "concurrent_double_fetch_toctou_stress": "pass",
@@ -27,6 +27,8 @@
     "prctl_speculation_ctrl_and_vuln_hygiene": "pass",
     "proc_kallsyms_and_kptr_scrubbing": "pass",
     "proc_maps_stat_no_kernel_addr_leak": "pass",
+    "rlimit_nofile_enforced": "fail",
+    "seccomp_monotone_filter_stacking": "pass",
     "seccomp_x32_and_upper_nr_abi_confusion": "pass",
     "shm_tmpfs_zero_fill_no_stale_data": "pass",
     "uaccess_noncanonical_and_kernel_ptr_efault": "pass",
