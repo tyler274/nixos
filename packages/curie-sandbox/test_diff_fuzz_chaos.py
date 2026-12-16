@@ -141,6 +141,55 @@ class ChaosMonkeyTests(unittest.TestCase):
             self.assertEqual(p2["mode"], "rt-faults")
             self.assertIn("command", p2)
 
+            bundle_df = Path(td) / "repro-df"
+            ns_df = cdf.build_parser().parse_args(["--diff", "--seed", "9", "--ops", "16", "--repro-bundle", str(bundle_df), "--archive-always"])
+            cdf._write_repro_bundle(bundle_df, ns_df, {"matched": False, "shrunk_indices": [2, 7]}, False)
+            self.assertTrue((bundle_df / "manifest.json").is_file())
+            self.assertTrue((bundle_df / "report.json").is_file())
+            self.assertTrue((bundle_df / "replay.sh").is_file())
+            m_df = json.loads((bundle_df / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(m_df["shrunk_indices"], [2, 7])
+            self.assertIn("--only-indices", m_df["replay_command"])
+
+            with self.assertRaises(SystemExit):
+                cdf.main(["--only-indices", "foo", "--dry-run"])
+            with self.assertRaises(SystemExit):
+                cdf.main(["--ops", "8", "--only-indices", "99", "--dry-run"])
+
+            zfs_guest = Path(td) / "zfs-guest"
+            zfs_guest.mkdir()
+            buf_zo = io.StringIO()
+            with redirect_stdout(buf_zo):
+                rc_zo = cdf.main(
+                    [
+                        "--zfs",
+                        "--diff",
+                        "--ops",
+                        "8",
+                        "--only-indices",
+                        "0,2",
+                        "--zfs-guest-dir",
+                        str(zfs_guest),
+                        "--zfs-oracle-rootfs",
+                        str(Path(td) / "rootfs.squashfs"),
+                        "--moss-rootfs",
+                        str(Path(td) / "moss.ext4"),
+                        "--kernel",
+                        str(Path(td) / "moss.elf"),
+                        "--dry-run",
+                    ]
+                )
+            self.assertEqual(rc_zo, 0)
+            zo_plan = json.loads(buf_zo.getvalue())
+            self.assertIn("curie_fuzz_only=0,2", " ".join(zo_plan["linux_zfs_cmd"]))
+            self.assertIn("curie_fuzz_only=0,2", " ".join(zo_plan["moss_zfs_cmd"]))
+
+            bundle_cm = Path(td) / "repro-cm"
+            ns_cm = ccm.build_parser().parse_args(["--mode", "storage", "--target", "raidz1", "--seed", "5", "--repro-bundle", str(bundle_cm), "--archive-always"])
+            ccm._write_repro_bundle(bundle_cm, ns_cm, {"mode": "storage", "passed": True}, True)
+            self.assertTrue((bundle_cm / "manifest.json").is_file())
+            self.assertTrue((bundle_cm / "replay.sh").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

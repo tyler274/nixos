@@ -425,7 +425,13 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="M8 KVM VMM guest oracle: boots QEMU with +svm and runs static /dev/kvm VMM probe (or skips if /dev/kvm absent)",
     )
+    ap.add_argument(
+        "--nested-vmm-test",
+        action="store_true",
+        help="M8.5 Nested VMM oracle: boots L0 QEMU with +svm + nested=1, launches L2 KVM guest from L1 (Linux or --kernel <moss>)",
+    )
     ap.add_argument("--kvm-vmm-guest", default=os.environ.get("CURIE_KVM_VMM_GUEST"))
+    ap.add_argument("--kvm-vmm-moss-rootfs", default=os.environ.get("CURIE_KVM_VMM_MOSS_ROOTFS"))
     ap.add_argument("--gdb", action="store_true", help="Attach GDB server (-gdb/-S) even with --moss-pcie-test")
     ap.add_argument("--gdb-port", type=int, default=1234)
     ap.add_argument("--no-wait", action="store_true", help="Start guest immediately without QEMU -S freeze")
@@ -484,17 +490,28 @@ def main(argv: Sequence[str] | None = None) -> int:
     stage_ro_moss_rootfs = False
     cpu_features: str | None = None
 
-    if args.kvm_vmm_test:
+    if args.kvm_vmm_test or args.nested_vmm_test:
         cpu_features = "+svm"
+        if args.nested_vmm_test and "curie_kvm_nested=1" not in boot_args:
+            boot_args = f"{boot_args} curie_kvm_nested=1".strip()
         if args.kernel:
             kernel = Path(args.kernel)
+            if args.nested_vmm_test:
+                if rw_rootfs_path is None and args.kvm_vmm_moss_rootfs:
+                    rw_rootfs_path = Path(args.kvm_vmm_moss_rootfs)
+                    stage_ro_moss_rootfs = True
+                for tok in ("init=/sbin/init", "--automount=/dev,devfs", "--automount=/proc,procfs"):
+                    if tok not in boot_args:
+                        boot_args = f"{boot_args} {tok}".strip()
         else:
             if not args.kvm_vmm_guest:
-                ap.error("--kvm-vmm-guest (or CURIE_KVM_VMM_GUEST) is required for --kvm-vmm-test without --kernel")
+                ap.error("--kvm-vmm-guest (or CURIE_KVM_VMM_GUEST) is required without --kernel")
             guest_dir = Path(args.kvm_vmm_guest)
             kernel = guest_dir / "vmlinux"
             if initrd_path is None:
                 initrd_path = guest_dir / "initrd"
+            if args.nested_vmm_test:
+                boot_args = f"{boot_args} kvm_amd.nested=1 kvm_intel.nested=1".strip()
     elif args.gpu_input_oracle:
         virtio_gpu = True
         if args.linux_oracle or not args.kernel:
@@ -536,6 +553,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         or args.gpu_input_oracle
         or args.moss_zfs_boot_test
         or args.kvm_vmm_test
+        or args.nested_vmm_test
     ) and not args.gdb
 
     temp_dir: tempfile.TemporaryDirectory[str] | None = None
@@ -617,7 +635,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         gdb_hint = build_gdb_attach_hint(kernel, gdb_script, args.gdb_port)
 
         if args.dry_run:
-            if args.kvm_vmm_test and smoke_mode:
+            if args.nested_vmm_test and smoke_mode:
+                mode_name = "nested-vmm-test"
+            elif args.kvm_vmm_test and smoke_mode:
                 mode_name = "kvm-vmm-test"
             elif args.gpu_input_oracle and smoke_mode:
                 mode_name = "gpu-input-oracle-linux" if (args.linux_oracle or not args.kernel) else "gpu-input-oracle-moss"
@@ -683,6 +703,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                         fh.write("\n" + report)
                     sys.stderr.write(report)
             sys.stderr.write(f"==> curie-qemu-debug exit={rc} elapsed={elapsed:.3f}s\n")
+            if rc == 0 and args.nested_vmm_test:
+                serial_text = log_path.read_text(encoding="utf-8", errors="replace")
+                if "KVM_NESTED_VMM_PASS" not in serial_text and "KVM_NESTED_VMM_SKIP" not in serial_text:
+                    sys.stderr.write("curie-qemu-debug: --nested-vmm-test set but neither KVM_NESTED_VMM_PASS nor KVM_NESTED_VMM_SKIP observed\n")
+                    return 1
             if rc == 0 and args.kvm_vmm_test:
                 serial_text = log_path.read_text(encoding="utf-8", errors="replace")
                 if "KVM_VMM_PASS" not in serial_text and "KVM_VMM_SKIP" not in serial_text:
