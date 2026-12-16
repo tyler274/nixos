@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "target_kernel": {
+    "sysname": "Moss",
+    "release": "6.12.0"
+  },
+  "linux_oracle": {
+    "sysname": "Linux",
+    "release": "6.18.67",
+    "boot_to_pid1_ms": 575.154,
+    "getpid_ns": 230.31,
+    "pipe_ctx_switch_us": 9.86,
+    "fork_exec_us": 566.61,
+    "mmap_pagefault_us": 4.43,
+    "tmpfs_io_mb_s": 3929.7,
+    "fsync_us": 1.5,
+    "cyclictest": {
+      "p50_us": 77,
+      "p99_us": 2399,
+      "p999_us": 2633
+    },
+    "segv_checkpoint": {
+      "moss_supported": false,
+      "latency_ns": 4158.28
+    }
+  },
+  "baseline": {
+    "boot_to_pid1_ms": 173.998,
+    "getpid_ns": 9427.83,
+    "pipe_ctx_switch_us": 349.5,
+    "fork_exec_us": 5684.02,
+    "mmap_pagefault_us": 23.19,
+    "tmpfs_io_mb_s": 412.38,
+    "fsync_us": 28.57,
+    "cyclictest": {
+      "p50_us": 45,
+      "p99_us": 2750,
+      "p999_us": 2968
+    },
+    "segv_checkpoint": {
+      "moss_supported": true,
+      "latency_ns": 13525.98
+    }
+  }
+}

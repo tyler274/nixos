@@ -1,0 +1,102 @@
+"""Offline unit tests for curie_perf_bench and perf-ratchet.json."""
+
+from contextlib import redirect_stdout
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+import curie_perf_bench as cpb
+
+
+class PerfBenchTests(unittest.TestCase):
+    def test_parse_and_ratchet_pass_and_regression(self):
+        sample = (
+            'CURIE_PERF_BENCH_JSON={"sysname":"Moss","release":"6.12.0",'
+            '"boot_to_pid1_ms":45.0,"getpid_ns":180.0,"pipe_ctx_switch_us":4.5,'
+            '"fork_exec_us":150.0,"mmap_pagefault_us":2.0,"tmpfs_io_mb_s":1200.0,'
+            '"fsync_us":10.0,"cyclictest":{"p50_us":5,"p99_us":40,"p999_us":80},'
+            '"segv_checkpoint":{"moss_supported":true,"latency_ns":950.0}}\n'
+        )
+        rep = cpb.parse_perf_bench_json(sample)
+        self.assertIsNotNone(rep)
+        assert rep is not None
+        ratchet = cpb.build_ratchet_payload(rep, rep)
+        ok_res = cpb.check_ratchet(rep, ratchet, tolerance=3.0)
+        self.assertTrue(ok_res["passed"])
+
+        regressed = dict(rep)
+        regressed["getpid_ns"] = 2000.0
+        regressed["tmpfs_io_mb_s"] = 50.0
+        bad_res = cpb.check_ratchet(regressed, ratchet, tolerance=3.0)
+        self.assertFalse(bad_res["passed"])
+        self.assertEqual(len(bad_res["regressions"]), 2)
+
+        # Fail-closed on missing metrics
+        self.assertFalse(cpb.check_ratchet({}, ratchet, tolerance=3.0)["passed"])
+
+        # Fail-closed on segv_checkpoint moss_supported drop or latency regression
+        segv_drop = dict(rep)
+        segv_drop["segv_checkpoint"] = {"moss_supported": False, "latency_ns": 950.0}
+        self.assertFalse(cpb.check_ratchet(segv_drop, ratchet, tolerance=3.0)["passed"])
+
+        segv_slow = dict(rep)
+        segv_slow["segv_checkpoint"] = {"moss_supported": True, "latency_ns": 100000.0}
+        self.assertFalse(cpb.check_ratchet(segv_slow, ratchet, tolerance=3.0)["passed"])
+
+    def test_cli_dry_run_and_validation(self):
+        with self.assertRaises(SystemExit):
+            cpb.main(["--diff", "--dry-run"])
+        with self.assertRaises(SystemExit):
+            cpb.main(["--tolerance", "0", "--dry-run"])
+
+        with tempfile.TemporaryDirectory() as td:
+            guest = Path(td) / "guest"
+            guest.mkdir()
+            rc_missing_ratchet = cpb.main(
+                [
+                    "--guest-dir",
+                    str(guest),
+                    "--moss-rootfs",
+                    str(Path(td) / "moss.ext4"),
+                    "--kernel",
+                    str(Path(td) / "moss.elf"),
+                    "--ratchet",
+                    str(Path(td) / "does-not-exist.json"),
+                ]
+            )
+            self.assertEqual(rc_missing_ratchet, 2)
+
+        with tempfile.TemporaryDirectory() as td:
+            guest = Path(td) / "guest"
+            guest.mkdir()
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = cpb.main(
+                    [
+                        "--guest-dir",
+                        str(guest),
+                        "--moss-rootfs",
+                        str(Path(td) / "moss.ext4"),
+                        "--kernel",
+                        str(Path(td) / "moss.elf"),
+                        "--diff",
+                        "--dry-run",
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            plan = json.loads(buf.getvalue())
+            self.assertTrue(plan["dry_run"])
+            self.assertIn("linux_cmd", plan)
+            self.assertIn("moss_cmd", plan)
+
+    def test_repo_perf_ratchet_json_valid(self):
+        rat_path = Path(__file__).resolve().with_name("perf-ratchet.json")
+        data = json.loads(rat_path.read_text(encoding="utf-8"))
+        self.assertEqual(data.get("schema_version"), 1)
+        self.assertIn("baseline", data)
+
+
+if __name__ == "__main__":
+    unittest.main()
