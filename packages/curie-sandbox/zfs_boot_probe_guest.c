@@ -11,6 +11,8 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/mount.h>
+#include <sys/stat.h>
 #include <sys/vfs.h>
 #include <unistd.h>
 
@@ -56,6 +58,39 @@ int main(void) {
 
     printf("MOSS_ZFS_VFS_PASS magic=0x%lx entries=%d hello=%s\n",
            (unsigned long)sfs.f_type, count, buf[0] ? buf : "(missing)");
+
+    int rw_mode = 0;
+    mkdir("/proc", 0555);
+    mount("proc", "/proc", "proc", 0, NULL);
+    FILE *cmdfp = fopen("/proc/cmdline", "r");
+    if (cmdfp) {
+        char cmdbuf[1024];
+        if (fgets(cmdbuf, sizeof(cmdbuf), cmdfp) && strstr(cmdbuf, "curie_zfs_rw=1") != NULL) {
+            rw_mode = 1;
+        }
+        fclose(cmdfp);
+    }
+    if (rw_mode) {
+        int wfd = open("/zfs/curie_rw_probe.txt", O_CREAT | O_WRONLY | O_TRUNC, 0644);
+        if (wfd < 0) {
+            fprintf(stderr, "MOSS_ZFS_RW_FAIL open errno=%d\n", errno);
+            printf("CURIE_FC_EXIT=1\n");
+            fflush(stdout);
+            return 1;
+        }
+        const char *msg = "MOSS_ZFS_RW_OK\n";
+        ssize_t wn = write(wfd, msg, strlen(msg));
+        int fs_rc = fsync(wfd);
+        close(wfd);
+        if (wn != (ssize_t)strlen(msg) || fs_rc != 0) {
+            fprintf(stderr, "MOSS_ZFS_RW_FAIL write/fsync errno=%d\n", errno);
+            printf("CURIE_FC_EXIT=1\n");
+            fflush(stdout);
+            return 1;
+        }
+        printf("MOSS_ZFS_RW_PASS\n");
+    }
+
     printf("CURIE_FC_EXIT=0\n");
     fflush(stdout);
     return 0;

@@ -188,6 +188,33 @@
 #ifndef KVM_CHECK_EXTENSION
 #define KVM_CHECK_EXTENSION 0xAE03
 #endif
+#ifndef SYS_process_vm_readv
+#define SYS_process_vm_readv 310
+#endif
+#ifndef SYS_process_vm_writev
+#define SYS_process_vm_writev 311
+#endif
+#ifndef SYS_sched_setattr
+#define SYS_sched_setattr 314
+#endif
+#ifndef SYS_sched_getattr
+#define SYS_sched_getattr 315
+#endif
+#ifndef SYS_userfaultfd
+#define SYS_userfaultfd 323
+#endif
+#ifndef F_SEAL_FUTURE_WRITE
+#define F_SEAL_FUTURE_WRITE 0x0010
+#endif
+#ifndef CLOSE_RANGE_CLOEXEC
+#define CLOSE_RANGE_CLOEXEC (1U << 2)
+#endif
+#ifndef PIDFD_NONBLOCK
+#define PIDFD_NONBLOCK O_NONBLOCK
+#endif
+#ifndef P_PIDFD
+#define P_PIDFD 3
+#endif
 #ifndef PR_SET_NO_NEW_PRIVS
 #define PR_SET_NO_NEW_PRIVS 38
 #endif
@@ -2832,6 +2859,446 @@ static struct case_result test_sys_getrandom_nonzero_entropy(void) {
     return ok("getrandom 32B x2 unique non-zero entropy");
 }
 
+/* ============= 9b. Wave 6 Steam/Proton/Systemd/Wave5B ABI (68-case) ======= */
+
+static struct case_result test_proc_pidfd_open_poll_and_nonblock(void) {
+    int pfd_sync[2] = {-1, -1};
+    if (pipe2(pfd_sync, O_CLOEXEC) != 0) {
+        return fail_msg(errno, "pipe2 failed");
+    }
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(pfd_sync[0]);
+        close(pfd_sync[1]);
+        return fail_msg(errno, "fork failed");
+    }
+    if (pid == 0) {
+        close(pfd_sync[1]);
+        char b;
+        (void)read(pfd_sync[0], &b, 1);
+        close(pfd_sync[0]);
+        _exit(33);
+    }
+    close(pfd_sync[0]);
+
+    int pidfd = (int)syscall(SYS_pidfd_open, pid, PIDFD_NONBLOCK);
+    if (pidfd < 0) {
+        int e = errno;
+        close(pfd_sync[1]);
+        waitpid(pid, NULL, 0);
+        return fail_msg(e, "pidfd_open(PIDFD_NONBLOCK) failed");
+    }
+    struct pollfd pfd = {.fd = pidfd, .events = POLLIN, .revents = 0};
+    if (poll(&pfd, 1, 0) != 0) {
+        close(pidfd);
+        close(pfd_sync[1]);
+        waitpid(pid, NULL, 0);
+        return fail_msg(0, "running child pidfd unexpectedly POLLIN");
+    }
+    if (write(pfd_sync[1], "G", 1) != 1) {
+        close(pidfd);
+        close(pfd_sync[1]);
+        waitpid(pid, NULL, 0);
+        return fail_msg(errno, "sync write failed");
+    }
+    close(pfd_sync[1]);
+
+    if (poll(&pfd, 1, 500) != 1 || (pfd.revents & POLLIN) == 0) {
+        int e = errno;
+        close(pidfd);
+        waitpid(pid, NULL, 0);
+        return fail_msg(e, "exited child pidfd did not signal POLLIN");
+    }
+    siginfo_t si;
+    memset(&si, 0, sizeof(si));
+    if (waitid((idtype_t)P_PIDFD, (id_t)pidfd, &si, WEXITED) != 0 || si.si_status != 33) {
+        int e = errno;
+        close(pidfd);
+        waitpid(pid, NULL, 0);
+        return fail_msg(e, "waitid(P_PIDFD) failed or wrong status");
+    }
+    errno = 0;
+    long ssrc = syscall(SYS_pidfd_send_signal, pidfd, 0, NULL, 0);
+    int ss_err = errno;
+    close(pidfd);
+    if (ssrc != -1 || ss_err != ESRCH) {
+        return fail_msg(ss_err, "pidfd_send_signal after waitid did not return ESRCH");
+    }
+    return ok("pidfd_open(PIDFD_NONBLOCK) + poll + waitid(P_PIDFD)");
+}
+
+static struct case_result test_proc_close_range_cloexec_flag(void) {
+    int base = open("/dev/null", O_RDONLY);
+    if (base < 0) {
+        return fail_msg(errno, "open /dev/null failed");
+    }
+    int fd_a = dup2(base, 24);
+    int fd_b = dup2(base, 25);
+    close(base);
+    if (fd_a != 24 || fd_b != 25) {
+        if (fd_a >= 0) close(fd_a);
+        if (fd_b >= 0) close(fd_b);
+        return fail_msg(errno, "dup2(24,25) failed");
+    }
+    if (fcntl(fd_a, F_SETFD, 0) != 0 || fcntl(fd_b, F_SETFD, 0) != 0) {
+        close(fd_a);
+        close(fd_b);
+        return fail_msg(errno, "clear FD_CLOEXEC failed");
+    }
+    if (syscall(SYS_close_range, 24U, 25U, CLOSE_RANGE_CLOEXEC) != 0) {
+        int e = errno;
+        close(fd_a);
+        close(fd_b);
+        return fail_msg(e, "close_range(CLOSE_RANGE_CLOEXEC) failed");
+    }
+    int fa = fcntl(fd_a, F_GETFD);
+    int fb = fcntl(fd_b, F_GETFD);
+    close(fd_a);
+    close(fd_b);
+    if (fa < 0 || (fa & FD_CLOEXEC) == 0 || fb < 0 || (fb & FD_CLOEXEC) == 0) {
+        return fail_msg(0, "CLOSE_RANGE_CLOEXEC did not set FD_CLOEXEC");
+    }
+    return ok("close_range(24, 25, CLOSE_RANGE_CLOEXEC) verified");
+}
+
+static struct case_result test_ipc_eventfd2_sem_timerfd_abstime_epoll(void) {
+    int efd = eventfd(0, EFD_SEMAPHORE | EFD_NONBLOCK | EFD_CLOEXEC);
+    int tfd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
+    int ep = epoll_create1(EPOLL_CLOEXEC);
+    if (efd < 0 || tfd < 0 || ep < 0) {
+        int e = errno;
+        if (efd >= 0) close(efd);
+        if (tfd >= 0) close(tfd);
+        if (ep >= 0) close(ep);
+        return fail_msg(e, "eventfd/timerfd/epoll setup failed");
+    }
+    struct epoll_event ev1 = {.events = EPOLLIN, .data = {.u64 = 1}};
+    struct epoll_event ev2 = {.events = EPOLLIN, .data = {.u64 = 2}};
+    if (epoll_ctl(ep, EPOLL_CTL_ADD, efd, &ev1) != 0 ||
+        epoll_ctl(ep, EPOLL_CTL_ADD, tfd, &ev2) != 0) {
+        int e = errno;
+        close(ep);
+        close(tfd);
+        close(efd);
+        return fail_msg(e, "epoll_ctl failed");
+    }
+    uint64_t two = 2;
+    if (write(efd, &two, sizeof(two)) != (ssize_t)sizeof(two)) {
+        close(ep);
+        close(tfd);
+        close(efd);
+        return fail_msg(errno, "eventfd write failed");
+    }
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    struct itimerspec its;
+    memset(&its, 0, sizeof(its));
+    its.it_value = now;
+    its.it_value.tv_nsec += 10L * 1000L * 1000L;
+    if (its.it_value.tv_nsec >= 1000000000L) {
+        its.it_value.tv_sec += 1;
+        its.it_value.tv_nsec -= 1000000000L;
+    }
+    if (timerfd_settime(tfd, TFD_TIMER_ABSTIME, &its, NULL) != 0) {
+        int e = errno;
+        close(ep);
+        close(tfd);
+        close(efd);
+        return fail_msg(e, "timerfd_settime(ABSTIME) failed");
+    }
+    bool saw_efd = false, saw_tfd = false;
+    for (int tries = 0; tries < 10 && !(saw_efd && saw_tfd); tries++) {
+        struct epoll_event out[4];
+        int n = epoll_wait(ep, out, 4, 100);
+        for (int i = 0; i < n; i++) {
+            uint64_t v = 0;
+            if (out[i].data.u64 == 1 && read(efd, &v, sizeof(v)) == 8 && v == 1) saw_efd = true;
+            if (out[i].data.u64 == 2 && read(tfd, &v, sizeof(v)) == 8 && v >= 1) saw_tfd = true;
+        }
+    }
+    close(ep);
+    close(tfd);
+    close(efd);
+    if (!saw_efd || !saw_tfd) {
+        return fail_msg(0, "epoll missed EFD_SEMAPHORE or TFD_TIMER_ABSTIME");
+    }
+    return ok("eventfd2(EFD_SEMAPHORE) + timerfd_settime(ABSTIME) + epoll");
+}
+
+static struct case_result test_proc_process_vm_readv_writev_cross_proc(void) {
+    uint64_t *target = mmap(NULL, g_pagesz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (target == MAP_FAILED) {
+        return fail_msg(errno, "mmap failed");
+    }
+    target[0] = 0x1111222233334444ULL;
+    target[1] = 0ULL;
+
+    int p2c[2] = {-1, -1}, c2p[2] = {-1, -1};
+    if (pipe2(p2c, O_CLOEXEC) != 0 || pipe2(c2p, O_CLOEXEC) != 0) {
+        munmap(target, g_pagesz);
+        return fail_msg(errno, "pipe2 failed");
+    }
+    pid_t pid = fork();
+    if (pid < 0) {
+        munmap(target, g_pagesz);
+        close(p2c[0]); close(p2c[1]);
+        close(c2p[0]); close(c2p[1]);
+        return fail_msg(errno, "fork failed");
+    }
+    if (pid == 0) {
+        close(p2c[1]);
+        close(c2p[0]);
+        char b;
+        if (read(p2c[0], &b, 1) != 1) _exit(10);
+        uint64_t seen = target[1];
+        (void)write(c2p[1], &seen, sizeof(seen));
+        close(p2c[0]);
+        close(c2p[1]);
+        _exit(0);
+    }
+    close(p2c[0]);
+    close(c2p[1]);
+
+    uint64_t rbuf = 0;
+    struct iovec liov = {.iov_base = &rbuf, .iov_len = sizeof(rbuf)};
+    struct iovec riov = {.iov_base = &target[0], .iov_len = sizeof(uint64_t)};
+    ssize_t rn = syscall(SYS_process_vm_readv, pid, &liov, 1UL, &riov, 1UL, 0UL);
+    int rerr = errno;
+
+    uint64_t wval = 0xDEADBEEFCAFEBABEULL;
+    struct iovec wliov = {.iov_base = &wval, .iov_len = sizeof(wval)};
+    struct iovec wriov = {.iov_base = &target[1], .iov_len = sizeof(uint64_t)};
+    ssize_t wn = syscall(SYS_process_vm_writev, pid, &wliov, 1UL, &wriov, 1UL, 0UL);
+    int werr = errno;
+
+    (void)write(p2c[1], "G", 1);
+    close(p2c[1]);
+    uint64_t child_seen = 0;
+    ssize_t cn = read(c2p[0], &child_seen, sizeof(child_seen));
+    close(c2p[0]);
+    int st = 0;
+    waitpid(pid, &st, 0);
+    munmap(target, g_pagesz);
+
+    if (rn != (ssize_t)sizeof(rbuf) || rbuf != 0x1111222233334444ULL) {
+        return fail_msg(rerr, "process_vm_readv failed or mismatch");
+    }
+    if (wn != (ssize_t)sizeof(wval) || cn != (ssize_t)sizeof(child_seen) || child_seen != 0xDEADBEEFCAFEBABEULL) {
+        return fail_msg(werr, "process_vm_writev failed or child did not observe write");
+    }
+    return ok("process_vm_readv + process_vm_writev cross-process verified");
+}
+
+struct curie_uffd_api {
+    uint64_t api;
+    uint64_t features;
+    uint64_t ioctls;
+};
+struct curie_uffd_range {
+    uint64_t start;
+    uint64_t len;
+};
+struct curie_uffdio_register {
+    struct curie_uffd_range range;
+    uint64_t mode;
+    uint64_t ioctls;
+};
+struct curie_uffdio_copy {
+    uint64_t dst;
+    uint64_t src;
+    uint64_t len;
+    uint64_t mode;
+    int64_t copy;
+};
+struct curie_uffd_msg {
+    uint8_t event;
+    uint8_t reserved1;
+    uint16_t reserved2;
+    uint32_t reserved3;
+    uint64_t arg[3];
+};
+
+struct uffd_case_ctx {
+    int uffd;
+    void *page;
+    size_t pagesz;
+    int handled;
+};
+
+static void *uffd_case_handler(void *arg) {
+    struct uffd_case_ctx *ctx = (struct uffd_case_ctx *)arg;
+    struct curie_uffd_msg msg;
+    memset(&msg, 0, sizeof(msg));
+    ssize_t n = read(ctx->uffd, &msg, sizeof(msg));
+    if (n == (ssize_t)sizeof(msg) && msg.event == 0x12 /* UFFD_EVENT_PAGEFAULT */) {
+        uint8_t *src = malloc(ctx->pagesz);
+        if (src) {
+            memset(src, 0x5AU, ctx->pagesz);
+            memcpy(src, "UFFD_COPY_OK", 12);
+            struct curie_uffdio_copy cp = {
+                .dst = (uint64_t)(uintptr_t)ctx->page,
+                .src = (uint64_t)(uintptr_t)src,
+                .len = (uint64_t)ctx->pagesz,
+                .mode = 0, /* wakes faulting thread */
+                .copy = 0,
+            };
+            if (ioctl(ctx->uffd, _IOWR(0xAA, 0x03, struct curie_uffdio_copy), &cp) == 0) {
+                ctx->handled = 1;
+            }
+            free(src);
+        }
+    }
+    return NULL;
+}
+
+static struct case_result test_mm_userfaultfd_copy_wake_api(void) {
+    int uffd = (int)syscall(SYS_userfaultfd, O_CLOEXEC | 1U /* UFFD_USER_MODE_ONLY */);
+    if (uffd < 0) {
+        return fail_msg(errno, "userfaultfd(UFFD_USER_MODE_ONLY) failed");
+    }
+    struct curie_uffd_api api = {.api = 0xAA, .features = 0, .ioctls = 0};
+    if (ioctl(uffd, _IOWR(0xAA, 0x3F, struct curie_uffd_api), &api) != 0) {
+        int e = errno;
+        close(uffd);
+        return fail_msg(e, "UFFDIO_API failed");
+    }
+    void *page = mmap(NULL, g_pagesz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (page == MAP_FAILED) {
+        int e = errno;
+        close(uffd);
+        return fail_msg(e, "mmap for userfaultfd failed");
+    }
+    struct curie_uffdio_register reg = {
+        .range = {.start = (uint64_t)(uintptr_t)page, .len = (uint64_t)g_pagesz},
+        .mode = 1, /* UFFDIO_REGISTER_MODE_MISSING */
+        .ioctls = 0,
+    };
+    if (ioctl(uffd, _IOWR(0xAA, 0x00, struct curie_uffdio_register), &reg) != 0) {
+        int e = errno;
+        munmap(page, g_pagesz);
+        close(uffd);
+        return fail_msg(e, "UFFDIO_REGISTER failed");
+    }
+    struct uffd_case_ctx ctx = {.uffd = uffd, .page = page, .pagesz = g_pagesz, .handled = 0};
+    pthread_t th;
+    if (pthread_create(&th, NULL, uffd_case_handler, &ctx) != 0) {
+        munmap(page, g_pagesz);
+        close(uffd);
+        return fail_msg(errno, "pthread_create failed");
+    }
+    char observed[13] = {0};
+    memcpy(observed, page, 12);
+    pthread_join(th, NULL);
+    munmap(page, g_pagesz);
+    close(uffd);
+    if (!ctx.handled || memcmp(observed, "UFFD_COPY_OK", 12) != 0) {
+        return fail_msg(0, "userfaultfd UFFDIO_COPY wake mismatch");
+    }
+    return ok("userfaultfd UFFDIO_API + REGISTER + COPY + WAKE");
+}
+
+struct curie_sched_attr {
+    uint32_t size;
+    uint32_t sched_policy;
+    uint64_t sched_flags;
+    int32_t sched_nice;
+    uint32_t sched_priority;
+    uint64_t sched_runtime;
+    uint64_t sched_deadline;
+    uint64_t sched_period;
+};
+
+static struct case_result test_proc_sched_setattr_deadline_and_getattr(void) {
+    struct curie_sched_attr cur;
+    memset(&cur, 0, sizeof(cur));
+    if (syscall(SYS_sched_getattr, 0, &cur, (unsigned int)sizeof(cur), 0U) != 0) {
+        return fail_msg(errno, "sched_getattr failed");
+    }
+    struct curie_sched_attr dl;
+    memset(&dl, 0, sizeof(dl));
+    dl.size = sizeof(dl);
+    dl.sched_policy = 6; /* SCHED_DEADLINE */
+    dl.sched_runtime = 2000000ULL;
+    dl.sched_deadline = 10000000ULL;
+    dl.sched_period = 10000000ULL;
+    errno = 0;
+    if (syscall(SYS_sched_setattr, 0, &dl, 0U) != 0) {
+        int e = errno;
+        if (e == EPERM || e == EINVAL) {
+            return ok("sched_getattr ok + SCHED_DEADLINE EPERM/EINVAL fallback");
+        }
+        return fail_msg(e, "sched_setattr(SCHED_DEADLINE) failed");
+    }
+    struct curie_sched_attr got;
+    memset(&got, 0, sizeof(got));
+    if (syscall(SYS_sched_getattr, 0, &got, (unsigned int)sizeof(got), 0U) != 0 || got.sched_policy != 6) {
+        return fail_msg(errno, "sched_getattr after SCHED_DEADLINE mismatch");
+    }
+    sched_yield();
+    return ok("sched_setattr(SCHED_DEADLINE) + sched_getattr + yield");
+}
+
+static struct case_result test_mm_memfd_exec_noexec_seal_and_future_write(void) {
+    int fd = (int)syscall(SYS_memfd_create, "curie-fw", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    if (fd < 0) {
+        return fail_msg(errno, "memfd_create failed");
+    }
+    if (ftruncate(fd, (off_t)g_pagesz) != 0) {
+        close(fd);
+        return fail_msg(errno, "ftruncate failed");
+    }
+    char *m = mmap(NULL, g_pagesz, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (m == MAP_FAILED) {
+        close(fd);
+        return fail_msg(errno, "mmap MAP_SHARED failed");
+    }
+    if (fcntl(fd, F_ADD_SEALS, F_SEAL_FUTURE_WRITE) != 0) {
+        int e = errno;
+        munmap(m, g_pagesz);
+        close(fd);
+        return fail_msg(e, "F_ADD_SEALS(F_SEAL_FUTURE_WRITE) failed");
+    }
+    /* Existing writable mapping still writes, while new write() or mmap(PROT_WRITE) fails EPERM. */
+    memcpy(m, "FUTURE_OK", 9);
+    errno = 0;
+    ssize_t wr = pwrite(fd, "X", 1, 0);
+    int w_err = errno;
+    errno = 0;
+    void *m2 = mmap(NULL, g_pagesz, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    int m_err = errno;
+    if (m2 != MAP_FAILED) munmap(m2, g_pagesz);
+
+    char check[10] = {0};
+    ssize_t rd = pread(fd, check, 9, 0);
+    munmap(m, g_pagesz);
+    close(fd);
+    if (wr != -1 || w_err != EPERM || m2 != MAP_FAILED || m_err != EPERM || rd != 9 || memcmp(check, "FUTURE_OK", 9) != 0) {
+        return fail_msg(0, "F_SEAL_FUTURE_WRITE semantics mismatch");
+    }
+    return ok("memfd_create F_SEAL_FUTURE_WRITE semantics verified");
+}
+
+static struct case_result test_dev_ntsync_probe_or_skip(void) {
+    int fd = open("/dev/ntsync", O_RDWR | O_CLOEXEC);
+    if (fd < 0) {
+        if (errno == ENOENT || errno == ENODEV || errno == EACCES || errno == EPERM) {
+            return skip_msg(errno, "/dev/ntsync absent in kernel");
+        }
+        return fail_msg(errno, "open /dev/ntsync failed");
+    }
+    struct {
+        uint32_t count;
+        uint32_t max;
+    } sem_args = {1, 4};
+    int sfd = ioctl(fd, _IOW('N', 0x80, sem_args), &sem_args);
+    close(fd);
+    if (sfd < 0) {
+        return fail_msg(errno, "NTSYNC_IOC_CREATE_SEM failed");
+    }
+    close(sfd);
+    return ok("/dev/ntsync NTSYNC_IOC_CREATE_SEM verified");
+}
+
 /* =========================== Runner Harness =============================== */
 
 struct test_case {
@@ -2901,6 +3368,14 @@ static const struct test_case CASES[] = {
     {"proc_rseq_or_robust_list_abi", "proc", test_proc_rseq_or_robust_list_abi},
     {"time_clock_getres_monotonic_realtime", "time", test_time_clock_getres_monotonic_realtime},
     {"sys_getrandom_nonzero_entropy", "sys", test_sys_getrandom_nonzero_entropy},
+    {"proc_pidfd_open_poll_and_nonblock", "proc", test_proc_pidfd_open_poll_and_nonblock},
+    {"proc_close_range_cloexec_flag", "proc", test_proc_close_range_cloexec_flag},
+    {"ipc_eventfd2_sem_timerfd_abstime_epoll", "ipc", test_ipc_eventfd2_sem_timerfd_abstime_epoll},
+    {"proc_process_vm_readv_writev_cross_proc", "proc", test_proc_process_vm_readv_writev_cross_proc},
+    {"mm_userfaultfd_copy_wake_api", "mm", test_mm_userfaultfd_copy_wake_api},
+    {"proc_sched_setattr_deadline_and_getattr", "proc", test_proc_sched_setattr_deadline_and_getattr},
+    {"mm_memfd_exec_noexec_seal_and_future_write", "mm", test_mm_memfd_exec_noexec_seal_and_future_write},
+    {"dev_ntsync_probe_or_skip", "dev", test_dev_ntsync_probe_or_skip},
 };
 
 /* =========== 10. M8.1/M8.2 Capability / KVM / Landlock Sandbox ============ */

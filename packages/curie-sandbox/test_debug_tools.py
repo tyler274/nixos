@@ -412,6 +412,16 @@ class QemuDebugTests(unittest.TestCase):
             finally:
                 zimg.chmod(0o644)
 
+            # 3. --zfs-rw appends curie_zfs_rw=1 and plans verify-image
+            buf3 = io.StringIO()
+            with redirect_stdout(buf3):
+                rc3 = cqd.main(["--kernel", str(kernel), "--moss-zfs-boot-test", "--zfs-rw", "--dry-run"])
+            self.assertEqual(rc3, 0)
+            plan3 = json.loads(buf3.getvalue())
+            self.assertTrue(plan3["zfs_rw"])
+            self.assertEqual(plan3["zfs_verify_image"][1], "verify-image")
+            self.assertTrue(any("curie_zfs_rw=1" in t for t in plan3["command"]))
+
 
 class GdbMossHelperTests(unittest.TestCase):
     def test_canonical_and_pf_error_decoding(self):
