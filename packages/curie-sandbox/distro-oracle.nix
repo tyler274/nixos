@@ -109,6 +109,7 @@ let
             name_to_rel[Path(target).name.split(".ko", 1)[0]] = target
 
         roots = ["virtio_mmio", "virtio_blk", "ext4"]
+        opt_roots = ["overlay"]
         visited: set[str] = set()
         order: list[str] = []
 
@@ -123,6 +124,9 @@ let
         for r in roots:
             assert r in name_to_rel, f"required module missing in modules.dep: {r}"
             dfs(name_to_rel[r])
+        for r in opt_roots:
+            if r in name_to_rel:
+                dfs(name_to_rel[r])
 
         names: list[str] = []
         for rel in order:
@@ -151,8 +155,22 @@ let
     ln -s ${initrd} $out/initrd
   '';
 
+  # Dynamically linked glibc profile probe (`debian`, `fedora`, `bazzite`, `cachyos`)
+  profileProbeBin = pkgs.stdenv.mkDerivation {
+    pname = "curie-distro-profile-probe";
+    version = "0.1.0";
+    dontUnpack = true;
+    buildPhase = ''
+      $CC -O2 -Wall -Wextra -Werror -pthread ${./distro_profile_probe.c} -o curie-distro-profile-probe
+    '';
+    installPhase = ''
+      mkdir -p $out/bin
+      cp curie-distro-profile-probe $out/bin/curie-distro-profile-probe
+    '';
+  };
+
   # Pure Nix-built, zero-network self-contained glibc + bash + coreutils + gnugrep + gnused
-  # rootfs directory for offline & CI verification of `.#curie-distro-oracle`.
+  # + dynamically-linked curie-distro-profile-probe rootfs directory for offline & CI verification.
   sampleTools = pkgs.buildEnv {
     name = "curie-distro-sample-tools";
     paths = [
@@ -160,6 +178,7 @@ let
       pkgs.coreutils
       pkgs.gnugrep
       pkgs.gnused
+      profileProbeBin
     ];
     ignoreCollisions = true;
   };
@@ -210,5 +229,6 @@ in
 {
   curie-distro-oracle = runner;
   curie-distro-oracle-guest = guest;
+  curie-distro-oracle-profile-probe = profileProbeBin;
   curie-distro-oracle-sample-rootfs = sampleRootfs;
 }
