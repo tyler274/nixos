@@ -8,16 +8,21 @@
   "linux_oracle": {
     "sysname": "Linux",
     "release": "6.18.67",
-    "passed": 20,
-    "total": 20
+    "passed": 28,
+    "total": 28
   },
-  "passed": 11,
-  "total": 20,
+  "passed": 16,
+  "total": 28,
   "cases": {
+    "arch_x86_64_v4_avx512_userspace": "pass",
+    "fs_dup3_cloexec_and_einval": "pass",
     "fs_hardlink_unlink_nlink": "fail",
+    "fs_open_append_and_trunc": "pass",
     "fs_open_excl_stat_ftruncate": "pass",
     "fs_rename_atomic_replace": "pass",
+    "fs_symlink_dangling_and_eloop": "pass",
     "fs_symlink_lstat_readlink_dir": "pass",
+    "fs_umask_chmod_fchmod_modes": "fail",
     "ipc_epoll_pipe_eventfd": "fail",
     "ipc_pipe2_cloexec_nonblock": "fail",
     "ipc_signalfd_sigusr1": "pass",
@@ -32,6 +37,9 @@
     "proc_execve_cloexec_inheritance": "fail",
     "proc_fork_wait4_exit_status": "pass",
     "proc_futex_wait_wake_and_eagain": "pass",
+    "proc_getrlimit_setrlimit_nofile": "pass",
+    "proc_pidfd_open_and_send_signal": "fail",
+    "proc_prctl_name_and_no_new_privs": "fail",
     "sig_default_sigsegv_terminates_child": "pass",
     "sig_sigaction_siginfo_altstack_rt_sigreturn": "fail"
   }

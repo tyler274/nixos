@@ -26,6 +26,7 @@
 #include <sys/eventfd.h>
 #include <sys/mman.h>
 #include <sys/mount.h>
+#include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/signalfd.h>
 #include <sys/socket.h>
@@ -36,6 +37,23 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#if defined(__x86_64__)
+#include <cpuid.h>
+#include <immintrin.h>
+#endif
+
+#ifndef SYS_pidfd_open
+#define SYS_pidfd_open 434
+#endif
+#ifndef SYS_pidfd_send_signal
+#define SYS_pidfd_send_signal 424
+#endif
+#ifndef PR_SET_NO_NEW_PRIVS
+#define PR_SET_NO_NEW_PRIVS 38
+#endif
+#ifndef PR_GET_NO_NEW_PRIVS
+#define PR_GET_NO_NEW_PRIVS 39
+#endif
 
 #ifndef F_ADD_SEALS
 #define F_ADD_SEALS 1033
@@ -882,6 +900,302 @@ static struct case_result test_fs_symlink_lstat_readlink_dir(void) {
     return ok("mkdir + symlink + lstat/readlink/stat + readdir + rmdir");
 }
 
+/* ============= 6. M7.2 POSIX VFS, kselftest & x86-64-v4 Expansion ========= */
+
+static struct case_result test_fs_umask_chmod_fchmod_modes(void) {
+    const char *p = "/tmp/abi_mode_test";
+    unlink(p);
+    mode_t old = umask(0027);
+    int fd = open(p, O_CREAT | O_EXCL | O_RDWR, 0666);
+    umask(old);
+    if (fd < 0) {
+        return fail_msg(errno, "open failed");
+    }
+    struct stat st;
+    if (fstat(fd, &st) != 0 || (st.st_mode & 0777) != 0640) {
+        int e = errno;
+        close(fd);
+        unlink(p);
+        return fail_msg(e, "umask(0027) on 0666 did not produce 0640");
+    }
+    if (chmod(p, 0755) != 0 || stat(p, &st) != 0 || (st.st_mode & 0777) != 0755) {
+        int e = errno;
+        close(fd);
+        unlink(p);
+        return fail_msg(e, "chmod(0755) mismatch");
+    }
+    if (fchmod(fd, 0600) != 0 || fstat(fd, &st) != 0 || (st.st_mode & 0777) != 0600) {
+        int e = errno;
+        close(fd);
+        unlink(p);
+        return fail_msg(e, "fchmod(0600) mismatch");
+    }
+    close(fd);
+    unlink(p);
+    return ok("umask(0027)->0640 + chmod(0755) + fchmod(0600)");
+}
+
+static struct case_result test_fs_open_append_and_trunc(void) {
+    const char *p = "/tmp/abi_append_trunc";
+    unlink(p);
+    int fd = open(p, O_CREAT | O_RDWR | O_APPEND, 0644);
+    if (fd < 0) {
+        return fail_msg(errno, "open O_APPEND failed");
+    }
+    if (write(fd, "AAA", 3) != 3) {
+        int e = errno;
+        close(fd);
+        unlink(p);
+        return fail_msg(e, "initial write failed");
+    }
+    if (lseek(fd, 0, SEEK_SET) != 0 || write(fd, "BBB", 3) != 3) {
+        int e = errno;
+        close(fd);
+        unlink(p);
+        return fail_msg(e, "lseek+O_APPEND write failed");
+    }
+    char buf[8] = {0};
+    if (pread(fd, buf, 6, 0) != 6 || memcmp(buf, "AAABBB", 6) != 0) {
+        int e = errno;
+        close(fd);
+        unlink(p);
+        return fail_msg(e, "O_APPEND did not force writes to EOF");
+    }
+    close(fd);
+
+    int tfd = open(p, O_WRONLY | O_TRUNC);
+    if (tfd < 0) {
+        int e = errno;
+        unlink(p);
+        return fail_msg(e, "open O_TRUNC failed");
+    }
+    struct stat st;
+    int rc = fstat(tfd, &st);
+    close(tfd);
+    unlink(p);
+    if (rc != 0 || st.st_size != 0) {
+        return fail_msg(errno, "O_TRUNC did not zero size");
+    }
+    return ok("O_APPEND EOF enforcement + O_TRUNC");
+}
+
+static struct case_result test_fs_dup3_cloexec_and_einval(void) {
+    const char *p = "/tmp/abi_dup3_test";
+    unlink(p);
+    int fd = open(p, O_CREAT | O_RDWR | O_TRUNC, 0644);
+    if (fd < 0) {
+        return fail_msg(errno, "open failed");
+    }
+    errno = 0;
+    if (dup3(fd, fd, 0) != -1 || errno != EINVAL) {
+        int e = errno;
+        close(fd);
+        unlink(p);
+        return fail_msg(e, "dup3(fd, fd, 0) did not return EINVAL");
+    }
+    int target = fd + 10;
+    int d = dup3(fd, target, O_CLOEXEC);
+    if (d != target) {
+        int e = errno;
+        close(fd);
+        unlink(p);
+        return fail_msg(e, "dup3(O_CLOEXEC) failed");
+    }
+    int flags = fcntl(d, F_GETFD);
+    if ((flags & FD_CLOEXEC) == 0) {
+        close(d);
+        close(fd);
+        unlink(p);
+        return fail_msg(0, "dup3 did not set FD_CLOEXEC");
+    }
+    if (write(fd, "12", 2) != 2 || write(d, "34", 2) != 2) {
+        int e = errno;
+        close(d);
+        close(fd);
+        unlink(p);
+        return fail_msg(e, "shared offset writes failed");
+    }
+    char buf[8] = {0};
+    ssize_t n = pread(d, buf, 4, 0);
+    close(d);
+    close(fd);
+    unlink(p);
+    if (n != 4 || memcmp(buf, "1234", 4) != 0) {
+        return fail_msg(errno, "dup3 shared file description mismatch");
+    }
+    return ok("dup3 EINVAL + O_CLOEXEC + shared offset");
+}
+
+static struct case_result test_fs_symlink_dangling_and_eloop(void) {
+    const char *dang = "/tmp/abi_dangling_sym";
+    const char *loop_a = "/tmp/abi_loop_a";
+    const char *loop_b = "/tmp/abi_loop_b";
+    unlink(dang);
+    unlink(loop_a);
+    unlink(loop_b);
+
+    if (symlink("/tmp/abi_nonexistent_target_xyz", dang) != 0) {
+        return fail_msg(errno, "symlink dangling failed");
+    }
+    struct stat st;
+    if (lstat(dang, &st) != 0 || !S_ISLNK(st.st_mode)) {
+        int e = errno;
+        unlink(dang);
+        return fail_msg(e, "lstat on dangling symlink failed");
+    }
+    errno = 0;
+    if (stat(dang, &st) == 0 || errno != ENOENT) {
+        int e = errno;
+        unlink(dang);
+        return fail_msg(e, "stat on dangling symlink did not return ENOENT");
+    }
+    unlink(dang);
+
+    if (symlink(loop_b, loop_a) != 0 || symlink(loop_a, loop_b) != 0) {
+        int e = errno;
+        unlink(loop_a);
+        unlink(loop_b);
+        return fail_msg(e, "symlink loop setup failed");
+    }
+    errno = 0;
+    int rc = stat(loop_a, &st);
+    int e = errno;
+    unlink(loop_a);
+    unlink(loop_b);
+    if (rc == 0 || e != ELOOP) {
+        return fail_msg(e, "stat on symlink cycle did not return ELOOP");
+    }
+    return ok("dangling symlink ENOENT + symlink cycle ELOOP");
+}
+
+static struct case_result test_proc_pidfd_open_and_send_signal(void) {
+    pid_t child = fork();
+    if (child < 0) {
+        return fail_msg(errno, "fork failed");
+    }
+    if (child == 0) {
+        for (;;) {
+            struct timespec nap = {0, 20 * 1000 * 1000};
+            nanosleep(&nap, NULL);
+        }
+        _exit(0);
+    }
+
+    int pfd = (int)syscall(SYS_pidfd_open, child, 0);
+    if (pfd < 0) {
+        int e = errno;
+        kill(child, SIGKILL);
+        waitpid(child, NULL, 0);
+        return fail_msg(e, "pidfd_open failed");
+    }
+    long ssrc = syscall(SYS_pidfd_send_signal, pfd, SIGTERM, NULL, 0);
+    int sse = errno;
+    close(pfd);
+    if (ssrc != 0) {
+        kill(child, SIGKILL);
+        waitpid(child, NULL, 0);
+        return fail_msg(sse, "pidfd_send_signal(SIGTERM) failed");
+    }
+    int st = 0;
+    pid_t w = waitpid(child, &st, 0);
+    if (w != child || !WIFSIGNALED(st) || WTERMSIG(st) != SIGTERM) {
+        return fail_msg(errno, "child did not terminate with SIGTERM");
+    }
+    return ok("pidfd_open + pidfd_send_signal(SIGTERM)");
+}
+
+static struct case_result test_proc_prctl_name_and_no_new_privs(void) {
+    const char *want = "curie-abi-test";
+    if (prctl(PR_SET_NAME, (unsigned long)want, 0, 0, 0) != 0) {
+        return fail_msg(errno, "prctl(PR_SET_NAME) failed");
+    }
+    char got[32] = {0};
+    if (prctl(PR_GET_NAME, (unsigned long)got, 0, 0, 0) != 0 || strcmp(got, want) != 0) {
+        return fail_msg(errno, "prctl(PR_GET_NAME) mismatch");
+    }
+    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) {
+        return fail_msg(errno, "prctl(PR_SET_NO_NEW_PRIVS) failed");
+    }
+    int nnp = prctl(PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0);
+    if (nnp != 1) {
+        return fail_msg(errno, "prctl(PR_GET_NO_NEW_PRIVS) != 1");
+    }
+    return ok("prctl PR_SET/GET_NAME + NO_NEW_PRIVS");
+}
+
+static struct case_result test_proc_getrlimit_setrlimit_nofile(void) {
+    struct rlimit rl;
+    if (getrlimit(RLIMIT_NOFILE, &rl) != 0 || rl.rlim_cur < 32) {
+        return fail_msg(errno, "getrlimit(RLIMIT_NOFILE) failed");
+    }
+    struct rlimit next = rl;
+    next.rlim_cur = 64;
+    if (next.rlim_max < 64) {
+        next.rlim_cur = next.rlim_max;
+    }
+    if (setrlimit(RLIMIT_NOFILE, &next) != 0) {
+        return fail_msg(errno, "setrlimit(RLIMIT_NOFILE) failed");
+    }
+    struct rlimit check;
+    if (getrlimit(RLIMIT_NOFILE, &check) != 0 || check.rlim_cur != next.rlim_cur) {
+        return fail_msg(errno, "setrlimit readback mismatch");
+    }
+    return ok("getrlimit/setrlimit RLIMIT_NOFILE");
+}
+
+#if defined(__x86_64__)
+__attribute__((target("avx512f"), noinline))
+static bool verify_avx512_userspace_v4(void) {
+    uint64_t a[8], b[8], out[8];
+    for (int i = 0; i < 8; i++) {
+        a[i] = 0x0102030405060708ULL * (uint64_t)(i + 1);
+        b[i] = 0x00BAB10C00000010ULL + (uint64_t)i;
+        out[i] = 0;
+    }
+    __m512i va = _mm512_loadu_si512((const void *)a);
+    __m512i vb = _mm512_loadu_si512((const void *)b);
+    __m512i vc = _mm512_add_epi64(va, vb);
+    _mm512_storeu_si512((void *)out, vc);
+    for (int i = 0; i < 8; i++) {
+        if (out[i] != a[i] + b[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+#endif
+
+static struct case_result test_arch_x86_64_v4_avx512_userspace(void) {
+#if defined(__x86_64__)
+    unsigned int max_basic = __get_cpuid_max(0, NULL);
+    unsigned int eax = 0, ebx = 0, ecx = 0, edx = 0;
+    bool osxsave = false, avx512f = false;
+    if (max_basic >= 1) {
+        __cpuid(1, eax, ebx, ecx, edx);
+        osxsave = (ecx & (1u << 27)) != 0;
+    }
+    if (max_basic >= 7) {
+        __cpuid_count(7, 0, eax, ebx, ecx, edx);
+        avx512f = (ebx & (1u << 16)) != 0;
+    }
+    if (osxsave && avx512f) {
+        uint32_t lo = 0, hi = 0;
+        __asm__ volatile ("xgetbv" : "=a"(lo), "=d"(hi) : "c"(0));
+        uint64_t xcr0 = ((uint64_t)hi << 32) | lo;
+        if ((xcr0 & 0xE6ULL) == 0xE6ULL) {
+            if (!verify_avx512_userspace_v4()) {
+                return fail_msg(0, "AVX-512F ZMM arithmetic mismatch");
+            }
+            return ok("x86-64-v4 AVX-512F 512-bit ZMM verified");
+        }
+        return fail_msg(0, "AVX-512F advertised in CPUID but XCR0 lacks ZMM bits");
+    }
+    return ok("scalar fallback (AVX-512F not advertised)");
+#else
+    return ok("non-x86_64");
+#endif
+}
+
 /* =========================== Runner Harness =============================== */
 
 struct test_case {
@@ -905,12 +1219,20 @@ static const struct test_case CASES[] = {
     {"proc_execve_cloexec_inheritance", "proc", test_proc_execve_cloexec_inheritance},
     {"proc_clone_pthread_shared_memory", "proc", test_proc_clone_pthread_shared_memory},
     {"proc_futex_wait_wake_and_eagain", "proc", test_proc_futex_wait_wake_and_eagain},
+    {"proc_pidfd_open_and_send_signal", "proc", test_proc_pidfd_open_and_send_signal},
+    {"proc_prctl_name_and_no_new_privs", "proc", test_proc_prctl_name_and_no_new_privs},
+    {"proc_getrlimit_setrlimit_nofile", "proc", test_proc_getrlimit_setrlimit_nofile},
     {"sig_sigaction_siginfo_altstack_rt_sigreturn", "signal", test_sig_sigaction_siginfo_altstack_rt_sigreturn},
     {"sig_default_sigsegv_terminates_child", "signal", test_sig_default_sigsegv_terminates_child},
     {"fs_open_excl_stat_ftruncate", "fs", test_fs_open_excl_stat_ftruncate},
     {"fs_hardlink_unlink_nlink", "fs", test_fs_hardlink_unlink_nlink},
     {"fs_rename_atomic_replace", "fs", test_fs_rename_atomic_replace},
     {"fs_symlink_lstat_readlink_dir", "fs", test_fs_symlink_lstat_readlink_dir},
+    {"fs_umask_chmod_fchmod_modes", "fs", test_fs_umask_chmod_fchmod_modes},
+    {"fs_open_append_and_trunc", "fs", test_fs_open_append_and_trunc},
+    {"fs_dup3_cloexec_and_einval", "fs", test_fs_dup3_cloexec_and_einval},
+    {"fs_symlink_dangling_and_eloop", "fs", test_fs_symlink_dangling_and_eloop},
+    {"arch_x86_64_v4_avx512_userspace", "arch", test_arch_x86_64_v4_avx512_userspace},
 };
 
 static int run_exec_sentinel(int keep_fd, int close_fd) {
