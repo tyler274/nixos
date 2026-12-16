@@ -161,12 +161,13 @@
       # starlark 0.5.0 huge-range tests on i686; see the file.
       starlarkFixOverlay = import ./overlays/starlark-fixes.nix;
 
-      # rsync 3.5.0 partial-retry hook on i686; see the file.
-      rsyncFixOverlay = import ./overlays/rsync-fixes.nix;
-
       # Fixes tests/backtrace-data.c maps_lookup for packed PT_LOAD DSOs
       # (ElyLD/lld/mold) when glibc itself is linked without -z separate-code.
       elfutilsFixOverlay = import ./overlays/elfutils-fixes.nix;
+
+      # Keeps mingw PE/COFF cross-compilers in Wine on mingw ld.bfd while native
+      # Linux ELF Wine binaries/libs stay on ElyLD.
+      wineFixOverlay = import ./overlays/wine-fixes.nix;
 
       # Hides /etc/ld-nix.so.preload for Mozilla/Chromium/Electron launchers
       # so they keep libc malloc when environment.memoryAllocator is set.
@@ -218,8 +219,8 @@
                   nodejsFixOverlay
                   nixFixOverlay
                   starlarkFixOverlay
-                  rsyncFixOverlay
                   elfutilsFixOverlay
+                  wineFixOverlay
                 ]
                 ++ [
                   inputs.elymalloc.overlays.default

@@ -26,6 +26,17 @@ let
   };
 in
 {
+  # libjpeg-turbo 3.2.1: djpeg12-shared-3x2-float-prog-cmp (1/332 CTest) compares
+  # 12-bit floating-point progressive DCT output against a bit-exact reference;
+  # GCC 16 at -march=znver5 contracts float multiply-adds via FMA, causing a
+  # 1-LSB rounding difference. Disabling FP contraction keeps -march=znver5 and
+  # all 332/332 tests enabled and passing.
+  libjpeg_turbo = prev.libjpeg_turbo.overrideAttrs (old: {
+    env = (old.env or { }) // {
+      NIX_CFLAGS_COMPILE = ((old.env.NIX_CFLAGS_COMPILE or "") + " -ffp-contract=off");
+    };
+  });
+
   # linalg cholesky_invert test: expects a 0.0 residual, gets ~2.6e-13 with
   # FMA-contracted code.
   gsl = prev.gsl.overrideAttrs (old: { doCheck = false; });

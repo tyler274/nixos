@@ -17,9 +17,9 @@
 #   max-jobs 8 / cores 16                  leave headroom on the 9950X3D
 #                                           (32 threads) for the desktop
 #                                           session while building
-#   substituters cache.nixos.org           skip narinfo queries to caches
-#                                           that can never hit a znver5
-#                                           build (see default.nix)
+#   substituters cache.nixos.org +         skip narinfo queries to caches
+#     cache.nixos-cuda.org                 that can never hit; keep the
+#                                          CUDA cache for cachedPackages
 #   narinfo-cache-negative-ttl 86400       cache "not in this cache" for
 #                                           24h instead of the 1h default,
 #                                           so repeated fix-and-rebuild
@@ -41,6 +41,6 @@ sudo nixos-rebuild boot --flake /etc/nixos#Cyrene \
   --option extra-system-features gccarch-znver5 \
   --option keep-going true \
   --option max-jobs 8 --option cores 16 \
-  --option substituters https://cache.nixos.org \
+  --option substituters "https://cache.nixos.org https://cache.nixos-cuda.org" \
   --option narinfo-cache-negative-ttl 86400 \
   --log-format internal-json -v "$@" |& sudo nom --json

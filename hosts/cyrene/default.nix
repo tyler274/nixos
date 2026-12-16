@@ -37,7 +37,73 @@
   # Paused: builds come from the binary cache. See ./world-rebuild.nix.
   # Before re-enabling, also consider turning nix.gc.automatic off: GC sweeps
   # unrooted build progress between --keep-going attempts.
-  cyrene.worldRebuild.enable = false;
+  cyrene.worldRebuild = {
+    enable = false;
+    # Multi-hour leaf packages substituted from stock x86_64-linux binary
+    # caches during world rebuilds so the full Cyrene OS + desktop rebuilds
+    # in hours rather than days. Set to `[]` for a 100% from-source rebuild.
+    cachedPackages = [
+      # Browsers, web engines, Electron
+      "chromium"
+      "firefox"
+      "electron-source"
+      "webkitgtk_4_1"
+      "webkitgtk_6_0"
+      "spidermonkey_140"
+      "flaresolverr"
+      # CUDA / ML / AI giants
+      "ollama-cuda"
+      "onnxruntime"
+      "python3Packages.onnxruntime"
+      "python3Packages.torch"
+      "python3Packages.torchvision"
+      "python3Packages.triton"
+      "opencv"
+      # Massive desktop / creative / slicing / editor leaf apps
+      "blender"
+      "libreoffice-qt-stable"
+      "krita"
+      "orca-slicer"
+      "calibre"
+      "zed-editor"
+      "signal-desktop"
+      "bitwarden-desktop"
+      "mullvad-vpn"
+      "obs-studio"
+      "wine"
+      "wine64"
+      "shadps4"
+      "shadps4-qtlauncher"
+      "imhex"
+      "fractal"
+      "matrix-conduit"
+      "duckdb"
+      "metasploit"
+      "androidsdk"
+      "android-studio-full"
+      # Multi-hour language-VM / compiler leaf toolchains (.NET VMR, GHC, JDK, V8)
+      "deno"
+      "dotnet-sdk_10"
+      "jellyfin"
+      "jackett"
+      "xivlauncher"
+      "ghidra"
+      "armitage"
+      "nix-output-monitor"
+      "nixfmt"
+      "shellcheck"
+      "pandoc"
+      "noto-fonts-color-emoji"
+      "jre21_minimal"
+      "openjdk8"
+      "openjdk11"
+      "openjdk17"
+      "openjdk17_headless"
+      "openjdk21"
+      "openjdk21_headless"
+      "openjdk25"
+    ];
+  };
 
   networking = {
     hostName = "Cyrene";
