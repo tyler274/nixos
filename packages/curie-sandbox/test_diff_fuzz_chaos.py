@@ -190,6 +190,20 @@ class ChaosMonkeyTests(unittest.TestCase):
             self.assertTrue((bundle_cm / "manifest.json").is_file())
             self.assertTrue((bundle_cm / "replay.sh").is_file())
 
+            buf_zr = io.StringIO()
+            with redirect_stdout(buf_zr):
+                rc_zr = ccm.main(["--mode", "zfs-raidz", "--seed", "11", "--fault", "sector-flip", "--dry-run"])
+            self.assertEqual(rc_zr, 0)
+            p_zr = json.loads(buf_zr.getvalue())
+            self.assertEqual(p_zr["mode"], "zfs-raidz")
+            self.assertEqual(p_zr["fault"], "sector-flip")
+
+            bundle_zr = Path(td) / "repro-zr"
+            ns_zr = ccm.build_parser().parse_args(["--mode", "zfs-raidz", "--seed", "11", "--repro-bundle", str(bundle_zr), "--archive-always"])
+            ccm._write_repro_bundle(bundle_zr, ns_zr, {"mode": "zfs-raidz", "passed": True}, True)
+            m_zr = json.loads((bundle_zr / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(m_zr["mode"], "zfs-raidz")
+
 
 if __name__ == "__main__":
     unittest.main()

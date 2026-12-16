@@ -86,6 +86,8 @@ def _write_repro_bundle(
     replay_cmd: list[str] = ["curie-chaos-monkey", "--mode", args.mode, "--seed", str(args.seed)]
     if args.mode == "storage":
         replay_cmd.extend(["--target", args.target, "--fault", args.fault])
+    elif args.mode == "zfs-raidz":
+        replay_cmd.extend(["--fault", args.fault])
     else:
         replay_cmd.extend(["--rounds", str(args.rounds)])
     if args.kernel:
@@ -97,7 +99,7 @@ def _write_repro_bundle(
         "mode": args.mode,
         "seed": args.seed,
         "target": args.target if args.mode == "storage" else None,
-        "fault": args.fault if args.mode == "storage" else None,
+        "fault": args.fault if args.mode in ("storage", "zfs-raidz") else None,
         "rounds": args.rounds if args.mode == "rt-faults" else None,
         "passed": passed,
         "kernel": str(Path(args.kernel).resolve()) if args.kernel else None,
@@ -247,6 +249,107 @@ def _run_storage_mode(args: argparse.Namespace) -> int:
         return 0 if overall_ok else 1
 
 
+def _run_zfs_raidz_mode(args: argparse.Namespace) -> int:
+    fault_kind = "raidz1-disk-loss" if args.fault == "auto" else args.fault
+    if args.dry_run:
+        print(
+            json.dumps(
+                {
+                    "dry_run": True,
+                    "mode": "zfs-raidz",
+                    "seed": args.seed,
+                    "fault": fault_kind,
+                    "zfs_oracle_bin": args.zfs_oracle_bin,
+                    "kernel": str(Path(args.kernel).resolve()) if args.kernel else None,
+                },
+                indent=2,
+            )
+        )
+        return 0
+
+    with tempfile.TemporaryDirectory(prefix="curie-chaos-zfs-raidz.") as td:
+        work = Path(td)
+        sub_out = subprocess.DEVNULL if args.quiet else None
+        gen_dir = work / "raidz1-gen"
+        subprocess.run(
+            [args.zfs_oracle_bin, "generate", "--suite", "m5b", "--out", str(gen_dir)],
+            check=True,
+            stdout=sub_out,
+            stderr=sub_out,
+        )
+        disks = [gen_dir / f"raidz1-d{i}.img" for i in range(3)]
+        if fault_kind == "sector-flip":
+            rng = random.Random(args.seed)
+            victim = disks[rng.randrange(0, len(disks))]
+            off = inject_sector_bitflip(victim, args.seed)
+            verify_subcmd = "verify"
+        elif fault_kind == "l0-corrupt":
+            rng = random.Random(args.seed)
+            victim = disks[rng.randrange(0, len(disks))]
+            off = inject_l0_nvlist_corrupt(victim, args.seed)
+            verify_subcmd = "verify-image"
+        else:
+            victim = inject_raidz1_disk_loss(disks, args.seed)
+            off = 0
+            verify_subcmd = "verify-image"
+
+        rep_path = work / "raidz1-verify.json"
+        v_cmd = [
+            args.zfs_oracle_bin,
+            verify_subcmd,
+            str(disks[0]),
+            "--extra-disk",
+            str(disks[1]),
+            "--extra-disk",
+            str(disks[2]),
+            "--pool-name",
+            "m5b_raidz1",
+            "--out",
+            str(rep_path),
+        ]
+        v_rc = subprocess.call(v_cmd, stdout=sub_out, stderr=sub_out)
+        rep = json.loads(rep_path.read_text(encoding="utf-8")) if rep_path.is_file() else {}
+        manifest = json.loads((gen_dir / "manifest.json").read_text(encoding="utf-8"))
+        expected_files: dict[str, str] = {}
+        for pool_entry in manifest.get("pools") or []:
+            if pool_entry.get("name") == "m5b_raidz1":
+                for f in pool_entry.get("files") or []:
+                    if f.get("type") == "file":
+                        expected_files[f["path"]] = f["sha256"]
+        actual_files = {
+            f["path"]: f.get("sha256")
+            for f in (rep.get("files") or [])
+            if f.get("type") == "file"
+        }
+        sha_exact = bool(expected_files) and all(
+            actual_files.get(p) == digest for p, digest in expected_files.items()
+        )
+        zdb_clean = rep.get("zdb_bbcc", {}).get("checksum_errors", 1) == 0
+        survived = sha_exact and zdb_clean
+        payload = {
+            "mode": "zfs-raidz",
+            "seed": args.seed,
+            "fault": fault_kind,
+            "victim": victim.name,
+            "offset": off,
+            "verify_subcmd": verify_subcmd,
+            "verify_rc": v_rc,
+            "expected_files": len(expected_files),
+            "matched_files": sum(1 for p, d in expected_files.items() if actual_files.get(p) == d),
+            "sha_exact": sha_exact,
+            "zdb_checksum_errors": rep.get("zdb_bbcc", {}).get("checksum_errors"),
+            "passed": survived,
+        }
+        out_text = json.dumps(payload, indent=2)
+        if args.out:
+            Path(args.out).write_text(out_text + "\n", encoding="utf-8")
+        else:
+            print(out_text)
+        if args.repro_bundle and (not survived or args.archive_always):
+            _write_repro_bundle(Path(args.repro_bundle), args, payload, survived)
+        return 0 if survived else 1
+
+
 def _run_rt_faults_mode(args: argparse.Namespace) -> int:
     boot_args = f"console=ttyS0 reboot=k panic=1 pci=off i8042.noaux i8042.nomux i8042.dumbkbd curie_chaos_seed={args.seed} curie_chaos_rounds={args.rounds}"
     if args.kernel:
@@ -320,7 +423,7 @@ def _run_rt_faults_mode(args: argparse.Namespace) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="curie-chaos-monkey", description="Storage & RT-Faults Chaos Monkey")
-    ap.add_argument("--mode", choices=("storage", "rt-faults"), default="storage")
+    ap.add_argument("--mode", choices=("storage", "zfs-raidz", "rt-faults"), default="storage")
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--rounds", type=int, default=8, help="Number of RT fault rounds for --mode rt-faults")
     ap.add_argument("--target", choices=("plain", "raidz1", "both"), default="plain")
@@ -345,6 +448,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = ap.parse_args(argv)
     if args.mode == "storage":
         return _run_storage_mode(args)
+    if args.mode == "zfs-raidz":
+        return _run_zfs_raidz_mode(args)
     return _run_rt_faults_mode(args)
 
 
