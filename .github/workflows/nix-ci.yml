@@ -45,6 +45,26 @@ jobs:
         run: python3 -B -m unittest discover -s hosts/cyrene/zfs -p 'test_docker_zfs_cleanup.py' -v
       - name: Test Curie ZFS CoW sandbox and Firecracker runner
         run: python3 -B -m unittest discover -s packages/curie-sandbox -p 'test_*.py' -v
+      - name: Smoke-test curie-moss-dev-mcp stdio JSON-RPC
+        run: |
+          python3 - <<'PY'
+          import json, subprocess, sys, tempfile
+          from pathlib import Path
+
+          with tempfile.TemporaryDirectory() as td:
+              rep = Path(td) / "perf-report.json"
+              rep.write_text(json.dumps({"passed": True, "linux": {"getpid_ns": 150.0}}), encoding="utf-8")
+              reqs = "\n".join([
+                  json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
+                  json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+                  json.dumps({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "inspect_perf_report", "arguments": {"report_path": str(rep)}}}),
+              ]) + "\n"
+              proc = subprocess.run([sys.executable, "packages/curie-sandbox/moss_dev_mcp.py"], input=reqs, text=True, capture_output=True, check=True)
+              resps = [json.loads(line) for line in proc.stdout.strip().splitlines()]
+              assert len(resps) == 3 and not resps[2]["result"]["isError"]
+              assert json.loads(resps[2]["result"]["content"][0]["text"])["passed"] is True
+          print("OK curie-moss-dev-mcp stdio smoke")
+          PY
       - name: Test Cyrene Sprout OVMF harness safety and manifest generation
         run: python3 -B -m unittest discover -s tests -p 'test_cyrene_sprout_ovmf.py' -v
       - name: Validate agent skill frontmatter
@@ -132,6 +152,8 @@ jobs:
           set -euo pipefail
           runner=$(nix build --no-link --print-out-paths .#curie-firecracker)
           "$runner/bin/curie-firecracker" --timeout 30 --log /tmp/curie-fc-smoke.log
+      - name: Run curie-abi-oracle --desktop-runtime-test (Linux oracle)
+        run: nix run .#curie-abi-oracle -- --desktop-runtime-test --linux-oracle --quiet
       - name: Upload Firecracker serial log
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
