@@ -67,6 +67,7 @@ def build_qemu_debug_command(
     trace_interrupts: bool = False,
     trace_log: Path | None = None,
     serial_mode: str = "mon:stdio",
+    cpu_features: str | None = None,
 ) -> list[str]:
     machine_spec = "q35,kernel-irqchip=split" if iommu in ("amd", "intel") else "q35"
     cmd = [
@@ -90,9 +91,11 @@ def build_qemu_debug_command(
     if gdb_port is not None:
         cmd.extend(["-gdb", f"tcp:127.0.0.1:{gdb_port}"])
     if use_kvm:
-        cmd.extend(["-enable-kvm", "-cpu", "host"])
+        cpu_spec = f"host,{cpu_features}" if cpu_features else "host"
+        cmd.extend(["-enable-kvm", "-cpu", cpu_spec])
     else:
-        cmd.extend(["-accel", "tcg", "-cpu", "max"])
+        cpu_spec = f"max,{cpu_features}" if cpu_features else "max"
+        cmd.extend(["-accel", "tcg", "-cpu", cpu_spec])
     if iommu == "amd":
         cmd.extend(["-device", "amd-iommu,intremap=on,device-iotlb=on"])
     elif iommu == "intel":
@@ -411,6 +414,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ap.add_argument("--gpu-input-guest", default=os.environ.get("CURIE_GPU_INPUT_GUEST"))
     ap.add_argument("--gpu-input-moss-rootfs", default=os.environ.get("CURIE_GPU_INPUT_MOSS_ROOTFS"))
+    ap.add_argument(
+        "--kvm-vmm-test",
+        action="store_true",
+        help="M8 KVM VMM guest oracle: boots QEMU with +svm and runs static /dev/kvm VMM probe (or skips if /dev/kvm absent)",
+    )
+    ap.add_argument("--kvm-vmm-guest", default=os.environ.get("CURIE_KVM_VMM_GUEST"))
     ap.add_argument("--gdb", action="store_true", help="Attach GDB server (-gdb/-S) even with --moss-pcie-test")
     ap.add_argument("--gdb-port", type=int, default=1234)
     ap.add_argument("--no-wait", action="store_true", help="Start guest immediately without QEMU -S freeze")
@@ -467,8 +476,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     initrd_path = Path(args.initrd) if args.initrd else None
     rw_rootfs_path = Path(args.rw_rootfs) if args.rw_rootfs else None
     stage_ro_moss_rootfs = False
+    cpu_features: str | None = None
 
-    if args.gpu_input_oracle:
+    if args.kvm_vmm_test:
+        cpu_features = "+svm"
+        if args.kernel:
+            kernel = Path(args.kernel)
+        else:
+            if not args.kvm_vmm_guest:
+                ap.error("--kvm-vmm-guest (or CURIE_KVM_VMM_GUEST) is required for --kvm-vmm-test without --kernel")
+            guest_dir = Path(args.kvm_vmm_guest)
+            kernel = guest_dir / "vmlinux"
+            if initrd_path is None:
+                initrd_path = guest_dir / "initrd"
+    elif args.gpu_input_oracle:
         virtio_gpu = True
         if args.linux_oracle or not args.kernel:
             if not args.gpu_input_guest:
@@ -486,7 +507,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 boot_args = f"{boot_args} --drm-uinput-smoke".strip()
     else:
         if not args.kernel:
-            ap.error("--kernel is required unless --gpu-input-oracle --linux-oracle is passed")
+            ap.error("--kernel is required unless --gpu-input-oracle --linux-oracle or --kvm-vmm-test is passed")
         kernel = Path(args.kernel)
 
     if args.moss_zfs_boot_test:
@@ -507,6 +528,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         or args.moss_nvme_gpu_test
         or args.gpu_input_oracle
         or args.moss_zfs_boot_test
+        or args.kvm_vmm_test
     ) and not args.gdb
 
     temp_dir: tempfile.TemporaryDirectory[str] | None = None
@@ -583,11 +605,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             trace_interrupts=args.trace_interrupts,
             trace_log=Path(args.trace_log) if args.trace_log else None,
             serial_mode="stdio" if smoke_mode else "mon:stdio",
+            cpu_features=cpu_features,
         )
         gdb_hint = build_gdb_attach_hint(kernel, gdb_script, args.gdb_port)
 
         if args.dry_run:
-            if args.gpu_input_oracle and smoke_mode:
+            if args.kvm_vmm_test and smoke_mode:
+                mode_name = "kvm-vmm-test"
+            elif args.gpu_input_oracle and smoke_mode:
                 mode_name = "gpu-input-oracle-linux" if (args.linux_oracle or not args.kernel) else "gpu-input-oracle-moss"
             elif args.moss_zfs_boot_test and smoke_mode:
                 mode_name = "moss-zfs-boot-smoke"
@@ -651,6 +676,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                         fh.write("\n" + report)
                     sys.stderr.write(report)
             sys.stderr.write(f"==> curie-qemu-debug exit={rc} elapsed={elapsed:.3f}s\n")
+            if rc == 0 and args.kvm_vmm_test:
+                serial_text = log_path.read_text(encoding="utf-8", errors="replace")
+                if "KVM_VMM_PASS" not in serial_text and "KVM_VMM_SKIP" not in serial_text:
+                    sys.stderr.write("curie-qemu-debug: --kvm-vmm-test set but neither KVM_VMM_PASS nor KVM_VMM_SKIP observed\n")
+                    return 1
             if rc == 0 and args.moss_zfs_boot_test and args.zfs_rw:
                 serial_text = log_path.read_text(encoding="utf-8", errors="replace")
                 if "MOSS_ZFS_RW_PASS" not in serial_text:

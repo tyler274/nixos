@@ -541,12 +541,14 @@ def handle_generate(req: dict) -> int:
 
 
 def handle_verify(req: dict) -> int:
-    pool_img = EXCHANGE / "pool.img"
-    if not pool_img.is_file():
-        print("FAIL: missing /exchange/pool.img", file=sys.stderr)
-        return 2
+    disk_count = max(1, int(req.get("disk_count", 1)))
+    disk_imgs = [EXCHANGE / "pool.img"] + [EXCHANGE / f"pool-{idx}.img" for idx in range(1, disk_count)]
+    for img in disk_imgs:
+        if not img.is_file():
+            print(f"FAIL: missing {img}", file=sys.stderr)
+            return 2
 
-    zdb_l_proc = run(["zdb", "-lu", str(pool_img)], check=False)
+    zdb_l_proc = run(["zdb", "-lu", str(disk_imgs[0])], check=False)
     labels = host_mod.parse_zdb_labels(zdb_l_proc.stdout)
     pool_name = req.get("pool_name") or labels.get("pool_name")
     if not pool_name:
@@ -559,13 +561,13 @@ def handle_verify(req: dict) -> int:
         (EXCHANGE / "verify-report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
         return 1
 
-    loop_dev = attach_loop(pool_img)
+    loop_devs = [attach_loop(img) for img in disk_imgs]
     mnt = MNT_ROOT / "verify"
     mnt.mkdir(parents=True, exist_ok=True)
     imported = False
     readonly = bool(req.get("readonly", False))
     try:
-        imp_cmd = ["zpool", "import", "-f", "-d", loop_dev, "-R", str(mnt)]
+        imp_cmd = ["zpool", "import", "-f", "-d", "/dev", "-R", str(mnt)]
         if readonly:
             imp_cmd.extend(["-o", "readonly=on"])
         imp_cmd.append(pool_name)
@@ -616,6 +618,7 @@ def handle_verify(req: dict) -> int:
         report = {
             "verified": verified,
             "pool_name": pool_name,
+            "disk_count": len(disk_imgs),
             "labels": labels,
             "zdb_bbcc": bbcc_parsed,
             "zdb_bbcc_rc": zdb_bbcc.returncode,
@@ -629,7 +632,8 @@ def handle_verify(req: dict) -> int:
     finally:
         if imported:
             run(["zpool", "export", pool_name], check=False)
-        detach_loop(loop_dev)
+        for ld in loop_devs:
+            detach_loop(ld)
 
 
 def main() -> int:

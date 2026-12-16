@@ -492,6 +492,28 @@ class GdbMossHelperTests(unittest.TestCase):
         self.assertFalse(bad_res.canonical)
         self.assertFalse(bad_res.mapped)
 
+    def test_qemu_debug_kvm_vmm_test_dry_run(self):
+        with tempfile.TemporaryDirectory() as td:
+            guest_dir = Path(td) / "kvm-vmm-guest"
+            guest_dir.mkdir()
+            (guest_dir / "vmlinux").write_bytes(b"vmlinux")
+            (guest_dir / "initrd").write_bytes(b"initrd")
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = cqd.main(
+                    [
+                        "--kvm-vmm-test",
+                        "--kvm-vmm-guest",
+                        str(guest_dir),
+                        "--dry-run",
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            plan = json.loads(buf.getvalue())
+            self.assertEqual(plan["mode"], "kvm-vmm-test")
+            self.assertIn("host,+svm", plan["command"])
+            self.assertIn("-enable-kvm", plan["command"])
+
 
 if __name__ == "__main__":
     unittest.main()
