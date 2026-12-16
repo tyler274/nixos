@@ -58,6 +58,8 @@ Two complementary mechanisms eliminate disk duplication across concurrent agent 
 - **Storage & RT-Faults Chaos Monkey (`.#curie-chaos-monkey`, `M7.5c`, `packages/curie-sandbox/chaos-monkey.nix`)**:
   - `--mode storage`: injects seeded `L0` VDEV label corruption, random sector bit-flips, or single-disk `m5b_raidz1` losses on real OpenZFS `2.4.5`, verifying survival/detection via `curie-zfs-oracle verify-image` and optional Moss QEMU ZFS boot (`--kernel <moss.elf>`).
   - `--mode rt-faults`: drives seeded `SIGSEGV`/bad-pointer/checkpoint/fail-closed fault storms (`PR_MOSS_SET_FAULT_POLICY` on Moss, graceful `SA_SIGINFO|SA_ONSTACK` fallback on Linux) alongside a background `clock_nanosleep` latency probe and `/proc/kdebug` check.
+- **Differential Performance Benchmark Suite (`.#curie-perf-bench`, `M7.6c`, `packages/curie-sandbox/perf-bench.nix`)**:
+  - Runs static `perf_bench_guest` inside Firecracker Linux and/or Firecracker Moss (`--diff --kernel <moss.elf>`), measuring `boot_to_pid1_ms`, `getpid_ns`, `pipe_ctx_switch_us`, `fork_exec_us`, `mmap_pagefault_us`, `tmpfs_io_mb_s`, `fsync_us`, `cyclictest` (`p50`/`p99`/`p999`), and `segv_checkpoint` latency, and checking regression bounds against `packages/curie-sandbox/perf-ratchet.json` (`--update-ratchet`).
 - **Deterministic exit codes**: `0..123` (guest sentinel), `124` (timeout, missing sentinel, or unmatched `--expect-pattern`), `125` (missing `/dev/kvm` or hypervisor binary).
 - **QEMU `--gdb` fallback & PCIe hardware harness (`curie-qemu-debug`, `gdb_moss.py`, `curie-symbolize`)**:
   - Passing `--gdb` to `curie-firecracker` launches `qemu-system-x86_64` with the same kernel, initrd, SquashFS drive (`virtio_pci`), and boot args (`-S` on `127.0.0.1:1234`).
