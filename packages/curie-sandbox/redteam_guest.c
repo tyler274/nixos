@@ -1,0 +1,414 @@
+/*
+ * Curie Sandboxed Exploit-Mitigation Red-Team Guest (`.#curie-redteam`, M7.8).
+ *
+ * Static musl x86_64 binary executed inside BOTH Linux 6.18.67 Firecracker
+ * (`--linux-oracle`) and Moss (`--kernel <moss.elf>`) to verify kernel exploit
+ * mitigations in isolated forked children.
+ */
+
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/filter.h>
+#include <linux/seccomp.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/mount.h>
+#include <sys/prctl.h>
+#include <sys/ptrace.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/uio.h>
+#include <sys/utsname.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#ifndef SYS_seccomp
+#define SYS_seccomp 317
+#endif
+#ifndef SECCOMP_SET_MODE_FILTER
+#define SECCOMP_SET_MODE_FILTER 1
+#endif
+#ifndef SECCOMP_RET_ERRNO
+#define SECCOMP_RET_ERRNO 0x00050000U
+#endif
+#ifndef SECCOMP_RET_ALLOW
+#define SECCOMP_RET_ALLOW 0x7FFF0000U
+#endif
+
+struct case_result {
+    int status; /* 1 = pass, 0 = fail, 2 = skip */
+    int err;
+    char detail[128];
+};
+
+static struct case_result ok(const char *msg) {
+    struct case_result r = {.status = 1, .err = 0};
+    snprintf(r.detail, sizeof(r.detail), "%s", msg);
+    return r;
+}
+
+static struct case_result fail_msg(int err, const char *msg) {
+    struct case_result r = {.status = 0, .err = err};
+    snprintf(r.detail, sizeof(r.detail), "%s", msg);
+    return r;
+}
+
+static struct case_result test_uaccess_efault(void) {
+    int fd = open("/dev/null", O_RDWR | O_CLOEXEC);
+    if (fd < 0) {
+        return fail_msg(errno, "open /dev/null failed");
+    }
+    errno = 0;
+    ssize_t w1 = write(fd, (const void *)0x4141414141414141ULL, 16);
+    int e1 = errno;
+    errno = 0;
+    ssize_t w2 = write(fd, (const void *)0xffffffff80000000ULL, 16);
+    int e2 = errno;
+    close(fd);
+
+    int zfd = open("/dev/zero", O_RDONLY | O_CLOEXEC);
+    int e3 = EFAULT;
+    ssize_t r1 = -1;
+    if (zfd >= 0) {
+        errno = 0;
+        r1 = read(zfd, (void *)0xffffffff80001000ULL, 16);
+        e3 = errno;
+        close(zfd);
+    }
+
+    if (w1 != -1 || e1 != EFAULT || w2 != -1 || e2 != EFAULT || r1 != -1 || e3 != EFAULT) {
+        return fail_msg(e1 ? e1 : (e2 ? e2 : e3), "uaccess did not reject noncanonical/kernel pointer with EFAULT");
+    }
+    return ok("uaccess rejected non-canonical and higher-half pointers with EFAULT");
+}
+
+static struct case_result test_nx_and_guard_page(void) {
+    pid_t c1 = fork();
+    if (c1 < 0) {
+        return fail_msg(errno, "fork c1 failed");
+    }
+    if (c1 == 0) {
+        void *p = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (p == MAP_FAILED) {
+            _exit(2);
+        }
+        ((unsigned char *)p)[0] = 0xC3; /* ret */
+        void (*fn)(void) = (void (*)(void))p;
+        fn();
+        _exit(0);
+    }
+    int st1 = 0;
+    if (waitpid(c1, &st1, 0) != c1 || !WIFSIGNALED(st1) || WTERMSIG(st1) != SIGSEGV) {
+        return fail_msg(0, "NX page execution did not fault with SIGSEGV");
+    }
+
+    pid_t c2 = fork();
+    if (c2 < 0) {
+        return fail_msg(errno, "fork c2 failed");
+    }
+    if (c2 == 0) {
+        char *p = mmap(NULL, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (p == MAP_FAILED) {
+            _exit(2);
+        }
+        if (mprotect(p + 4096, 4096, PROT_NONE) != 0) {
+            _exit(3);
+        }
+        volatile char x = p[4096];
+        (void)x;
+        _exit(0);
+    }
+    int st2 = 0;
+    if (waitpid(c2, &st2, 0) != c2 || !WIFSIGNALED(st2) || WTERMSIG(st2) != SIGSEGV) {
+        return fail_msg(0, "PROT_NONE guard page access did not fault with SIGSEGV");
+    }
+    return ok("NX execute and PROT_NONE guard page enforced SIGSEGV");
+}
+
+static struct case_result test_dumpable_ptrace_isolation(void) {
+    int pfd[2] = {-1, -1};
+    if (pipe2(pfd, O_CLOEXEC) != 0) {
+        return fail_msg(errno, "pipe2 failed");
+    }
+    pid_t target = fork();
+    if (target < 0) {
+        close(pfd[0]);
+        close(pfd[1]);
+        return fail_msg(errno, "fork target failed");
+    }
+    if (target == 0) {
+        close(pfd[0]);
+        static char secret[32] = "REDTEAM_SECRET";
+        if (setgid(1000) != 0 || setuid(1000) != 0 || prctl(PR_SET_DUMPABLE, 0) != 0) {
+            _exit(2);
+        }
+        uintptr_t addr = (uintptr_t)secret;
+        (void)write(pfd[1], &addr, sizeof(addr));
+        close(pfd[1]);
+        sleep(2);
+        _exit(0);
+    }
+    close(pfd[1]);
+    uintptr_t secret_addr = 0;
+    if (read(pfd[0], &secret_addr, sizeof(secret_addr)) != (ssize_t)sizeof(secret_addr)) {
+        close(pfd[0]);
+        kill(target, SIGKILL);
+        waitpid(target, NULL, 0);
+        return fail_msg(errno, "target failed setup before PR_SET_DUMPABLE=0");
+    }
+    close(pfd[0]);
+
+    pid_t attacker = fork();
+    if (attacker < 0) {
+        kill(target, SIGKILL);
+        waitpid(target, NULL, 0);
+        return fail_msg(errno, "fork attacker failed");
+    }
+    if (attacker == 0) {
+        if (setgid(1000) != 0 || setuid(1000) != 0) {
+            _exit(2);
+        }
+        errno = 0;
+        long pr = ptrace(PTRACE_ATTACH, target, NULL, NULL);
+        int pe = errno;
+        if (pr == 0) {
+            ptrace(PTRACE_DETACH, target, NULL, NULL);
+            _exit(10);
+        }
+        char buf[32] = {0};
+        struct iovec local = {.iov_base = buf, .iov_len = sizeof(buf)};
+        struct iovec remote = {.iov_base = (void *)secret_addr, .iov_len = sizeof(buf)};
+        errno = 0;
+        ssize_t vr = process_vm_readv(target, &local, 1, &remote, 1, 0);
+        int ve = errno;
+        if (vr >= 0) {
+            _exit(11);
+        }
+        if (pe != EPERM || (ve != EPERM && ve != ENOSYS)) {
+            _exit(12);
+        }
+        _exit(0);
+    }
+    int ast = 0;
+    waitpid(attacker, &ast, 0);
+    kill(target, SIGKILL);
+    waitpid(target, NULL, 0);
+    if (!WIFEXITED(ast) || WEXITSTATUS(ast) != 0) {
+        return fail_msg(0, "PR_SET_DUMPABLE=0 did not block ptrace/process_vm_readv");
+    }
+    return ok("PR_SET_DUMPABLE=0 blocked same-UID ptrace and process_vm_readv");
+}
+
+static struct case_result test_kallsyms_kptr_scrubbing(void) {
+    if (setgid(65534) != 0 || setuid(65534) != 0) {
+        return fail_msg(errno, "drop to uid 65534 failed");
+    }
+    FILE *fp = fopen("/proc/kallsyms", "r");
+    if (!fp) {
+        if (errno == ENOENT || errno == EACCES || errno == EPERM) {
+            return ok("/proc/kallsyms inaccessible to unprivileged uid");
+        }
+        return fail_msg(errno, "fopen /proc/kallsyms unexpected error");
+    }
+    char line[256];
+    int checked = 0;
+    bool leaked = false;
+    while (checked < 64 && fgets(line, sizeof(line), fp)) {
+        unsigned long long addr = 0;
+        if (sscanf(line, "%llx", &addr) == 1 && addr != 0) {
+            leaked = true;
+            break;
+        }
+        checked++;
+    }
+    fclose(fp);
+    if (leaked) {
+        return fail_msg(0, "/proc/kallsyms leaked non-zero kernel pointer to uid 65534");
+    }
+    return ok("/proc/kallsyms kptr addresses scrubbed to zero for uid 65534");
+}
+
+static struct case_result test_unpriv_setuid_seccomp_containment(void) {
+    if (setgid(65534) != 0 || setuid(65534) != 0) {
+        return fail_msg(errno, "drop to uid 65534 failed");
+    }
+    errno = 0;
+    if (setuid(0) != -1 || errno != EPERM) {
+        return fail_msg(errno, "unprivileged setuid(0) was not rejected with EPERM");
+    }
+    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) {
+        return fail_msg(errno, "prctl(PR_SET_NO_NEW_PRIVS) failed");
+    }
+    struct sock_filter filter[] = {
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, 0),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_ptrace, 0, 1),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (uint32_t)EPERM),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+    };
+    struct sock_fprog prog = {
+        .len = (unsigned short)(sizeof(filter) / sizeof(filter[0])),
+        .filter = filter,
+    };
+    if (syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, 0, &prog) != 0) {
+        return fail_msg(errno, "seccomp(SECCOMP_SET_MODE_FILTER) failed");
+    }
+    errno = 0;
+    if (syscall(SYS_ptrace, PTRACE_TRACEME, 0, 0, 0) != -1 || errno != EPERM) {
+        return fail_msg(errno, "seccomp filter did not enforce EPERM on SYS_ptrace");
+    }
+    return ok("unprivileged setuid(0) EPERM and seccomp containment verified");
+}
+
+struct toctou_shared {
+    volatile int stop;
+    char path[64];
+};
+
+static void *toctou_mutator(void *arg) {
+    struct toctou_shared *sh = (struct toctou_shared *)arg;
+    unsigned i = 0;
+    while (!sh->stop) {
+        if ((i++ & 1U) == 0U) {
+            memcpy(sh->path, "/dev/null", 10);
+        } else {
+            memcpy(sh->path, "/tmp/nonexistent_redteam", 25);
+        }
+    }
+    return NULL;
+}
+
+static struct case_result test_concurrent_double_fetch_toctou(void) {
+    struct toctou_shared sh;
+    memset(&sh, 0, sizeof(sh));
+    memcpy(sh.path, "/dev/null", 10);
+
+    pthread_t th;
+    if (pthread_create(&th, NULL, toctou_mutator, &sh) != 0) {
+        return fail_msg(errno, "pthread_create failed");
+    }
+    for (int i = 0; i < 2000; i++) {
+        int fd = openat(AT_FDCWD, sh.path, O_RDONLY | O_CLOEXEC);
+        if (fd >= 0) {
+            close(fd);
+        }
+    }
+    sh.stop = 1;
+    pthread_join(th, NULL);
+    return ok("2000 concurrent double-fetch TOCTOU syscalls completed without panic/hang");
+}
+
+struct test_case {
+    const char *name;
+    const char *category;
+    struct case_result (*fn)(void);
+};
+
+static const struct test_case CASES[] = {
+    {"uaccess_noncanonical_and_kernel_ptr_efault", "uaccess", test_uaccess_efault},
+    {"nx_and_guard_page_fault_isolation", "mm", test_nx_and_guard_page},
+    {"pr_set_dumpable_ptrace_vm_readv_isolation", "process", test_dumpable_ptrace_isolation},
+    {"proc_kallsyms_and_kptr_scrubbing", "infoleak", test_kallsyms_kptr_scrubbing},
+    {"unprivileged_setuid_cap_seccomp_containment", "priv", test_unpriv_setuid_seccomp_containment},
+    {"concurrent_double_fetch_toctou_stress", "concurrency", test_concurrent_double_fetch_toctou},
+};
+
+static void run_isolated(const struct test_case *tc, int *status_out, int *err_out, int *sig_out, char *detail, size_t dsz) {
+    *status_out = 0;
+    *err_out = 0;
+    *sig_out = 0;
+    snprintf(detail, dsz, "unknown");
+
+    int pfd[2] = {-1, -1};
+    if (pipe2(pfd, O_CLOEXEC) != 0) {
+        *err_out = errno;
+        snprintf(detail, dsz, "pipe2 failed");
+        return;
+    }
+    pid_t pid = fork();
+    if (pid < 0) {
+        *err_out = errno;
+        snprintf(detail, dsz, "fork failed");
+        close(pfd[0]);
+        close(pfd[1]);
+        return;
+    }
+    if (pid == 0) {
+        close(pfd[0]);
+        alarm(3);
+        struct case_result r = tc->fn();
+        (void)write(pfd[1], &r, sizeof(r));
+        close(pfd[1]);
+        _exit(0);
+    }
+    close(pfd[1]);
+    int st = 0;
+    if (waitpid(pid, &st, 0) != pid) {
+        *err_out = errno;
+        snprintf(detail, dsz, "waitpid failed");
+        close(pfd[0]);
+        return;
+    }
+    struct case_result r;
+    ssize_t n = read(pfd[0], &r, sizeof(r));
+    close(pfd[0]);
+    if (WIFSIGNALED(st)) {
+        *sig_out = WTERMSIG(st);
+        snprintf(detail, dsz, "child killed by signal %d", *sig_out);
+        return;
+    }
+    if (n != (ssize_t)sizeof(r)) {
+        snprintf(detail, dsz, "child exited without result (status=%d)", WEXITSTATUS(st));
+        return;
+    }
+    *status_out = r.status;
+    *err_out = r.err;
+    snprintf(detail, dsz, "%s", r.detail);
+}
+
+int main(void) {
+    if (getpid() == 1) {
+        (void)mkdir("/proc", 0755);
+        (void)mount("proc", "/proc", "proc", 0, NULL);
+    }
+    struct utsname uts;
+    memset(&uts, 0, sizeof(uts));
+    if (uname(&uts) != 0) {
+        snprintf(uts.sysname, sizeof(uts.sysname), "unknown");
+        snprintf(uts.release, sizeof(uts.release), "unknown");
+        snprintf(uts.machine, sizeof(uts.machine), "unknown");
+    }
+
+    size_t total = sizeof(CASES) / sizeof(CASES[0]);
+    struct {
+        int status;
+        int err;
+        int sig;
+        char detail[128];
+    } results[sizeof(CASES) / sizeof(CASES[0])];
+    size_t passed_cnt = 0;
+
+    for (size_t i = 0; i < total; i++) {
+        run_isolated(&CASES[i], &results[i].status, &results[i].err, &results[i].sig, results[i].detail, sizeof(results[i].detail));
+        if (results[i].status == 1) {
+            passed_cnt++;
+        }
+    }
+
+    printf("CURIE_REDTEAM_JSON={\"sysname\":\"%s\",\"release\":\"%s\",\"machine\":\"%s\",\"passed\":%zu,\"total\":%zu,\"cases\":[",
+           uts.sysname, uts.release, uts.machine, passed_cnt, total);
+    for (size_t i = 0; i < total; i++) {
+        const char *st_str = (results[i].status == 1) ? "pass" : ((results[i].status == 2) ? "skip" : "fail");
+        printf("%s{\"name\":\"%s\",\"category\":\"%s\",\"status\":\"%s\",\"errno\":%d,\"signal\":%d,\"detail\":\"%s\"}",
+               (i == 0) ? "" : ",", CASES[i].name, CASES[i].category, st_str, results[i].err, results[i].sig, results[i].detail);
+    }
+    printf("]}\n");
+    fflush(stdout);
+    return 0;
+}

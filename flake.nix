@@ -287,6 +287,7 @@
         curieRtBench = curieRtBench.curie-rt-bench;
         curieQemuDebug = curieQemuDebugWrapped;
         curiePerfBench = curiePerfBench.curie-perf-bench;
+        curieRedteam = curieRedteam.curie-redteam;
       };
       curieDiffFuzz = import ./packages/curie-sandbox/diff-fuzz.nix {
         lib = nixpkgs.lib;
@@ -308,6 +309,11 @@
         pkgs = pinnedPkgs;
         curieFirecracker = curieSandbox.curie-firecracker;
       };
+      curieRedteam = import ./packages/curie-sandbox/redteam-sandbox.nix {
+        lib = nixpkgs.lib;
+        pkgs = pinnedPkgs;
+        curieFirecracker = curieSandbox.curie-firecracker;
+      };
       curieMossDevMcp = import ./packages/curie-sandbox/moss-dev-mcp.nix {
         lib = nixpkgs.lib;
         pkgs = pinnedPkgs;
@@ -315,6 +321,7 @@
         curiePerfBench = curiePerfBench.curie-perf-bench;
         curieQemuDebug = curieQemuDebugWrapped;
         curieZfsOracle = curieZfsOracle.curie-zfs-oracle;
+        curieRedteam = curieRedteam.curie-redteam;
       };
       cyreneSproutVerification = import ./tests/cyrene-sprout-eval.nix {
         pkgs = pinnedPkgs;
@@ -396,6 +403,12 @@
           curie-perf-bench-guest-bin
           curie-perf-bench-moss-rootfs
           ;
+        inherit (curieRedteam)
+          curie-redteam
+          curie-redteam-guest
+          curie-redteam-guest-bin
+          curie-redteam-moss-rootfs
+          ;
         inherit (curieMossDevMcp)
           curie-moss-dev-mcp
           ;
@@ -472,6 +485,10 @@
         curie-perf-bench = {
           type = "app";
           program = "${curiePerfBench.curie-perf-bench}/bin/curie-perf-bench";
+        };
+        curie-redteam = {
+          type = "app";
+          program = "${curieRedteam.curie-redteam}/bin/curie-redteam";
         };
         curie-moss-dev-mcp = {
           type = "app";

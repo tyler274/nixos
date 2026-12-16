@@ -58,10 +58,11 @@ jobs:
                   json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
                   json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
                   json.dumps({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "inspect_perf_report", "arguments": {"report_path": str(rep)}}}),
+                  json.dumps({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "run_redteam_suite", "arguments": {"repro_bundle": "/tmp/ci-redteam-repro", "dry_run": True}}}),
               ]) + "\n"
               proc = subprocess.run([sys.executable, "packages/curie-sandbox/moss_dev_mcp.py"], input=reqs, text=True, capture_output=True, check=True)
               resps = [json.loads(line) for line in proc.stdout.strip().splitlines()]
-              assert len(resps) == 3 and not resps[2]["result"]["isError"]
+              assert len(resps) == 4 and not resps[2]["result"]["isError"]
               assert json.loads(resps[2]["result"]["content"][0]["text"])["passed"] is True
           print("OK curie-moss-dev-mcp stdio smoke")
           PY

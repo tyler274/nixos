@@ -76,6 +76,7 @@ def _bin_map(env: dict[str, str] | None = None) -> dict[str, str]:
         "perf_bench": e.get("CURIE_PERF_BENCH_BIN", "curie-perf-bench"),
         "qemu_debug": e.get("CURIE_QEMU_DEBUG_BIN", "curie-qemu-debug"),
         "zfs_oracle": e.get("CURIE_ZFS_ORACLE_BIN", "curie-zfs-oracle"),
+        "redteam": e.get("CURIE_REDTEAM_BIN", "curie-redteam"),
     }
 
 
@@ -208,6 +209,20 @@ def tool_definitions() -> list[dict[str, Any]]:
                     "report_path": {"type": "string"},
                 },
                 "required": ["report_path"],
+                "additionalProperties": False,
+            },
+        },
+        {
+            "name": "run_redteam_suite",
+            "description": "Run curie-redteam exploit-mitigation suite (Linux oracle or differential Moss vs Linux + security-ratchet).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "kernel": {"type": "string", "description": "Optional Moss kernel ELF path"},
+                    "repro_bundle": {"type": "string", "description": "Optional repro bundle directory"},
+                    "archive_always": {"type": "boolean", "default": False},
+                    "dry_run": {"type": "boolean", "default": False},
+                },
                 "additionalProperties": False,
             },
         },
@@ -389,6 +404,25 @@ def dispatch_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
             "regressions": (ratchet.get("regressions") or []) if isinstance(ratchet, dict) else [],
             "report": data,
         }
+
+    if name == "run_redteam_suite":
+        _check_allowed_keys(arguments, {"kernel", "repro_bundle", "archive_always", "dry_run"})
+        dry_run = _require_bool(arguments, "dry_run", False)
+        archive_always = _require_bool(arguments, "archive_always", False)
+        cmd = [bins["redteam"], "--quiet"]
+        if "kernel" in arguments and arguments["kernel"] is not None:
+            k = validate_safe_path(arguments["kernel"], must_exist=not dry_run)
+            cmd.extend(["--diff", "--kernel", str(k)])
+        else:
+            cmd.append("--linux-oracle")
+        if "repro_bundle" in arguments and arguments["repro_bundle"] is not None:
+            rb = validate_safe_path(arguments["repro_bundle"], must_exist=False)
+            cmd.extend(["--repro-bundle", str(rb)])
+        if archive_always:
+            cmd.append("--archive-always")
+        if dry_run:
+            cmd.append("--dry-run")
+        return _run_tool_cmd(cmd)
 
     raise ValidationError(f"Unknown tool: {name!r}")
 
