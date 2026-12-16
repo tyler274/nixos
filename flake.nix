@@ -85,9 +85,10 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     # Model proxy that keeps the Claude and ChatGPT sign-ins for the agent
-    # sandbox and Cursor (hosts/cyrene/coda-sandbox.nix).
+    # sandbox and Cursor (hosts/cyrene/coda-sandbox.nix). tyler274/ungate is
+    # the fork with orchidfiles/ungate merged in.
     ungate = {
-      url = "git+ssh://git@github.com/tyler274/ungate-coda";
+      url = "github:tyler274/ungate";
       inputs.nixpkgs.follows = "nixpkgs";
     };
   };
