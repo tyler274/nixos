@@ -8,26 +8,28 @@
   "linux_oracle": {
     "sysname": "Linux",
     "release": "6.18.67",
-    "passed": 15,
-    "total": 16
+    "passed": 17,
+    "total": 18
   },
-  "passed": 13,
-  "total": 16,
+  "passed": 18,
+  "total": 18,
   "cases": {
+    "cloexec_execve_fd_leak_prevented": "pass",
     "concurrent_double_fetch_toctou_stress": "pass",
-    "futex_unaligned_uaddr_einval": "fail",
+    "futex_unaligned_uaddr_einval": "pass",
+    "iovec_count_and_size_overflow_einval": "pass",
     "kmsg_syslog_kptr_leak_blocked": "pass",
     "kvm_invalid_memslot_and_kptr_uaccess": "pass",
     "memfd_seal_write_shrink_enforced": "pass",
     "nx_and_guard_page_fault_isolation": "pass",
     "perf_event_syswide_and_cross_pid_denied": "pass",
-    "pr_set_dumpable_ptrace_vm_readv_isolation": "fail",
+    "pr_set_dumpable_ptrace_vm_readv_isolation": "pass",
     "prctl_speculation_ctrl_and_vuln_hygiene": "pass",
     "proc_kallsyms_and_kptr_scrubbing": "pass",
     "proc_maps_stat_no_kernel_addr_leak": "pass",
     "seccomp_x32_and_upper_nr_abi_confusion": "pass",
     "shm_tmpfs_zero_fill_no_stale_data": "pass",
-    "uaccess_noncanonical_and_kernel_ptr_efault": "fail",
+    "uaccess_noncanonical_and_kernel_ptr_efault": "pass",
     "unprivileged_setuid_cap_seccomp_containment": "pass",
     "userns_root_uid_map_and_cross_pid_denied": "pass"
   }
