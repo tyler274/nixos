@@ -178,10 +178,21 @@ jobs:
         run: nix run .#curie-abi-oracle -- --desktop-runtime-test --linux-oracle --quiet
       - name: Run curie-redteam --linux-oracle --race-torture
         run: nix run .#curie-redteam -- --linux-oracle --race-torture --quiet
-      - name: Run curie-redteam --linux-oracle (20-probe) & ratchet sanity
+      - name: Check curie-redteam Linux readiness (26 cases) and ratchet sanity
         run: |
-          nix run .#curie-redteam -- --linux-oracle --quiet
+          set -euo pipefail
+          runner=$(nix build --no-link --print-out-paths .#curie-redteam)
+          python3 -B packages/curie-sandbox/curie_cyrene_readiness.py \
+            --skip-abi --skip-cap --skip-distro --skip-rt --include-redteam \
+            --redteam-bin "$runner/bin/curie-redteam" \
+            --markdown-summary "$RUNNER_TEMP/curie-redteam.md"
           nix shell nixpkgs#python3 -c python3 -W error -m unittest discover -s packages/curie-sandbox -p test_redteam.py
+      - name: Publish Linux conformance counts
+        if: always()
+        run: |
+          if test -f "$RUNNER_TEMP/curie-redteam.md"; then
+            cat "$RUNNER_TEMP/curie-redteam.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Run curie-distro-matrix --linux-oracle
         run: nix run .#curie-distro-matrix -- --linux-oracle --quiet
       - name: Run curie-chaos-monkey --mode zfs-raidz dry-run & unit smoke

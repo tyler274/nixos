@@ -314,14 +314,14 @@ def tool_definitions() -> list[dict[str, Any]]:
         },
         {
             "name": "run_cyrene_readiness",
-            "description": "Run curie-cyrene-readiness dashboard (quick or m10_gate preset).",
+            "description": "Run curie-cyrene-readiness dashboard (quick, redteam conformance only, or m10_gate).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "kernel": {"type": "string", "description": "Optional Moss kernel ELF path (required for m10_gate)"},
                     "preset": {
                         "type": "string",
-                        "enum": ["quick", "m10_gate"],
+                        "enum": ["quick", "redteam", "m10_gate"],
                         "default": "quick",
                     },
                     "markdown_summary": {"type": "string", "description": "Optional path to write Markdown readiness summary"},
@@ -765,11 +765,13 @@ def dispatch_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         _check_allowed_keys(arguments, {"kernel", "preset", "markdown_summary", "dry_run"})
         dry_run = _require_bool(arguments, "dry_run", False)
         preset = arguments.get("preset", "quick")
-        if not isinstance(preset, str) or preset not in ("quick", "m10_gate"):
+        if not isinstance(preset, str) or preset not in ("quick", "redteam", "m10_gate"):
             raise ValidationError(f"Unsupported preset: {preset!r}")
         cmd = [bins["cyrene_readiness"], "--quiet"]
         if preset == "m10_gate":
             cmd.append("--cyrene-m10-gate")
+        elif preset == "redteam":
+            cmd.extend(["--skip-abi", "--skip-cap", "--skip-distro", "--skip-rt", "--include-redteam"])
         if "kernel" in arguments and arguments["kernel"] is not None:
             k = validate_safe_path(arguments["kernel"], must_exist=not dry_run)
             cmd.extend(["--kernel", str(k)])

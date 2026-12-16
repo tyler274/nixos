@@ -580,6 +580,25 @@ class MossDevMcpTests(unittest.TestCase):
             self.assertIn("--kernel", called_cmd)
             self.assertIn("--dry-run", called_cmd)
 
+    def test_redteam_readiness_preset(self):
+        import curie_cyrene_readiness as ccr
+
+        for kernel in (None, "/tmp/moss.elf"):
+            args = {"preset": "redteam", "dry_run": True}
+            if kernel:
+                args["kernel"] = kernel
+            with mock.patch.object(mcp, "_run_tool_cmd", return_value={}) as run:
+                resp = mcp.handle_jsonrpc_request({
+                    "jsonrpc": "2.0", "id": 132, "method": "tools/call",
+                    "params": {"name": "run_cyrene_readiness", "arguments": args},
+                })
+            self.assertFalse(resp["result"]["isError"])
+            with redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(ccr.main(run.call_args.args[0][1:]), 0)
+            commands = json.loads(out.getvalue())["commands"]
+            self.assertEqual(set(commands), {"redteam"})
+            self.assertIn("--diff" if kernel else "--linux-oracle", commands["redteam"])
+
     def test_run_diff_fuzz_and_chaos_monkey_validation_and_dispatch(self):
         for bad_args in (
             {"extra": 1},

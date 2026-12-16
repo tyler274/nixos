@@ -6,8 +6,10 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 import curie_cyrene_readiness as ccr
+import curie_redteam as crt
 
 
 class CurieCyreneReadinessTests(unittest.TestCase):
@@ -93,6 +95,47 @@ class CurieCyreneReadinessTests(unittest.TestCase):
         self.assertEqual(summary["score"]["abi_oracle"]["passed"], 51)
         self.assertEqual(summary["score"]["desktop_runtime"]["passed"], 3)
         self.assertEqual(summary["score"]["distro_matrix"]["gaps"], 2)
+
+    def test_redteam_readiness_coverage_and_gaps(self):
+        ratchet = json.loads(Path(__file__).with_name("security-ratchet.json").read_text(encoding="utf-8"))
+        moss = {"passed": ratchet["passed"], "total": ratchet["total"], "cases": [
+            {"name": name, "status": status} for name, status in ratchet["cases"].items()
+        ]}
+        linux = {"passed": 25, "total": 26, "cases": [
+            {"name": name, "status": "pass" if i else "skip"} for i, name in enumerate(ratchet["cases"])
+        ]}
+
+        def run(report, is_moss=False):
+            args = ["--skip-abi", "--skip-cap", "--skip-distro", "--skip-rt", "--include-redteam"]
+            if is_moss:
+                args.extend(["--kernel", "moss.elf"])
+            proc = mock.Mock(returncode=0, stdout=json.dumps(report), stderr="")
+            with mock.patch.object(ccr.subprocess, "run", return_value=proc) as runner, redirect_stdout(io.StringIO()) as out:
+                rc = ccr.main(args)
+            runner.assert_called_once()
+            self.assertIn("--diff" if is_moss else "--linux-oracle", runner.call_args.args[0])
+            summary = json.loads(out.getvalue())
+            self.assertEqual(rc, 0 if summary["overall_passed"] else 1)
+            return summary
+
+        report = {"passed": True, "linux": linux}
+        summary = run(report)
+        self.assertTrue(summary["overall_passed"])
+        self.assertIn("25/26, skipped=1", ccr.render_markdown_summary(summary))
+        for cases in ([], linux["cases"][:-1], linux["cases"][1:] + linux["cases"][1:2]):
+            bad = {**linux, "cases": cases}
+            self.assertFalse(run({**report, "linux": bad})["overall_passed"])
+        self.assertFalse(run({"linux": linux})["overall_passed"])
+        self.assertFalse(run({**report, "linux": {**linux, "passed": 26}})["overall_passed"])
+
+        diff = crt.compare_with_ratchet(moss, ratchet, linux)
+        report.update(moss=moss, diff=diff, passed=diff["passed"])
+        summary = run(report, is_moss=True)
+        self.assertTrue(summary["overall_passed"])
+        required = ratchet["passed"]
+        self.assertIn(f"known gaps={ratchet['total'] - required}, required={required}", ccr.render_markdown_summary(summary))
+        self.assertFalse(run({**report, "diff": {}}, is_moss=True)["overall_passed"])
+        self.assertFalse(run({**report, "moss": {}}, is_moss=True)["overall_passed"])
 
     def test_include_desktop_runtime_dry_run(self):
         buf = io.StringIO()
