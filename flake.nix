@@ -286,11 +286,15 @@
         curieDistroOracle = curieDistroOracle.curie-distro-oracle;
         curieRtBench = curieRtBench.curie-rt-bench;
         curieQemuDebug = curieQemuDebugWrapped;
+        curiePerfBench = curiePerfBench.curie-perf-bench;
       };
       curieDiffFuzz = import ./packages/curie-sandbox/diff-fuzz.nix {
         lib = nixpkgs.lib;
         pkgs = pinnedPkgs;
         curieFirecracker = curieSandbox.curie-firecracker;
+        curieZfsOracle = curieZfsOracle.curie-zfs-oracle;
+        curieZfsOracleGuest = curieZfsOracle.curie-zfs-oracle-guest;
+        curieQemuDebug = curieQemuDebugWrapped;
       };
       curieChaosMonkey = import ./packages/curie-sandbox/chaos-monkey.nix {
         lib = nixpkgs.lib;

@@ -70,6 +70,32 @@ class DiffFuzzTests(unittest.TestCase):
             self.assertIn("linux_cmd", plan)
             self.assertIn("moss_cmd", plan)
 
+            zfs_guest = Path(td) / "zfs-guest"
+            zfs_guest.mkdir()
+            buf_z = io.StringIO()
+            with redirect_stdout(buf_z):
+                rc_z = cdf.main(
+                    [
+                        "--zfs",
+                        "--diff",
+                        "--zfs-guest-dir",
+                        str(zfs_guest),
+                        "--zfs-oracle-rootfs",
+                        str(Path(td) / "rootfs.squashfs"),
+                        "--moss-rootfs",
+                        str(Path(td) / "moss.ext4"),
+                        "--kernel",
+                        str(Path(td) / "moss.elf"),
+                        "--dry-run",
+                    ]
+                )
+            self.assertEqual(rc_z, 0)
+            zplan = json.loads(buf_z.getvalue())
+            self.assertEqual(zplan["mode"], "zfs")
+            self.assertIn("linux_zfs_cmd", zplan)
+            self.assertIn("moss_zfs_cmd", zplan)
+            self.assertIn("verify_image_cmd", zplan)
+
 
 class ChaosMonkeyTests(unittest.TestCase):
     def test_fault_injectors_and_rt_json_parser(self):
