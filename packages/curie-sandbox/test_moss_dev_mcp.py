@@ -39,6 +39,8 @@ class MossDevMcpTests(unittest.TestCase):
                 "diff_perf_reports",
                 "diff_repro_bundles",
                 "run_cyrene_readiness",
+                "run_diff_fuzz",
+                "run_chaos_monkey",
             },
         )
         for tool in list_resp["result"]["tools"]:
@@ -577,6 +579,88 @@ class MossDevMcpTests(unittest.TestCase):
             self.assertIn("--cyrene-m10-gate", called_cmd)
             self.assertIn("--kernel", called_cmd)
             self.assertIn("--dry-run", called_cmd)
+
+    def test_run_diff_fuzz_and_chaos_monkey_validation_and_dispatch(self):
+        for bad_args in (
+            {"extra": 1},
+            {"ops": 0, "dry_run": True},
+            {"ops": 129, "dry_run": True},
+            {"ops": True, "dry_run": True},
+            {"seed": -1, "dry_run": True},
+            {"zfs": "yes", "dry_run": True},
+            {"kernel": "/var/lib/sbctl/keys/db.key", "dry_run": True},
+        ):
+            bad_resp = mcp.handle_jsonrpc_request(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 140,
+                    "method": "tools/call",
+                    "params": {"name": "run_diff_fuzz", "arguments": bad_args},
+                }
+            )
+            assert bad_resp is not None
+            self.assertTrue(bad_resp["result"]["isError"], f"expected error for {bad_args}")
+
+        for bad_args in (
+            {"extra": 1},
+            {"mode": "invalid", "dry_run": True},
+            {"seed": -1, "dry_run": True},
+            {"seed": False, "dry_run": True},
+            {"kernel": "../escape.elf", "dry_run": True},
+        ):
+            bad_resp = mcp.handle_jsonrpc_request(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 141,
+                    "method": "tools/call",
+                    "params": {"name": "run_chaos_monkey", "arguments": bad_args},
+                }
+            )
+            assert bad_resp is not None
+            self.assertTrue(bad_resp["result"]["isError"], f"expected error for {bad_args}")
+
+        with mock.patch("moss_dev_mcp._run_tool_cmd", return_value={"returncode": 0, "command": [], "json": {"dry_run": True}}) as mrun:
+            ok_fuzz = mcp.handle_jsonrpc_request(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 142,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "run_diff_fuzz",
+                        "arguments": {"kernel": "/tmp/moss.elf", "zfs": True, "ops": 16, "seed": 7, "dry_run": True},
+                    },
+                }
+            )
+            assert ok_fuzz is not None
+            self.assertFalse(ok_fuzz["result"]["isError"])
+            fuzz_cmd = mrun.call_args[0][0]
+            self.assertIn("--zfs", fuzz_cmd)
+            self.assertIn("--diff", fuzz_cmd)
+            self.assertIn("--ops", fuzz_cmd)
+            self.assertIn("16", fuzz_cmd)
+            self.assertIn("--seed", fuzz_cmd)
+            self.assertIn("7", fuzz_cmd)
+            self.assertIn("--dry-run", fuzz_cmd)
+
+            ok_chaos = mcp.handle_jsonrpc_request(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 143,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "run_chaos_monkey",
+                        "arguments": {"mode": "zfs-raidz", "seed": 9, "dry_run": True},
+                    },
+                }
+            )
+            assert ok_chaos is not None
+            self.assertFalse(ok_chaos["result"]["isError"])
+            chaos_cmd = mrun.call_args[0][0]
+            self.assertIn("--mode", chaos_cmd)
+            self.assertIn("zfs-raidz", chaos_cmd)
+            self.assertIn("--seed", chaos_cmd)
+            self.assertIn("9", chaos_cmd)
+            self.assertIn("--dry-run", chaos_cmd)
 
 
 if __name__ == "__main__":

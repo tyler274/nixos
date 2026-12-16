@@ -79,6 +79,8 @@ def _bin_map(env: dict[str, str] | None = None) -> dict[str, str]:
         "zfs_oracle": e.get("CURIE_ZFS_ORACLE_BIN", "curie-zfs-oracle"),
         "redteam": e.get("CURIE_REDTEAM_BIN", "curie-redteam"),
         "cyrene_readiness": e.get("CURIE_CYRENE_READINESS_BIN", "curie-cyrene-readiness"),
+        "diff_fuzz": e.get("CURIE_DIFF_FUZZ_BIN", "curie-diff-fuzz"),
+        "chaos_monkey": e.get("CURIE_CHAOS_MONKEY_BIN", "curie-chaos-monkey"),
     }
 
 
@@ -328,6 +330,39 @@ def tool_definitions() -> list[dict[str, Any]]:
                 "additionalProperties": False,
             },
         },
+        {
+            "name": "run_diff_fuzz",
+            "description": "Run curie-diff-fuzz deterministic differential syscall/VFS fuzzer (Linux oracle or Moss vs Linux).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "kernel": {"type": "string", "description": "Optional Moss kernel ELF path"},
+                    "zfs": {"type": "boolean", "default": False},
+                    "ops": {"type": "integer", "minimum": 1, "maximum": 128, "default": 32},
+                    "seed": {"type": "integer", "minimum": 0, "maximum": 4294967295, "default": 1},
+                    "dry_run": {"type": "boolean", "default": False},
+                },
+                "additionalProperties": False,
+            },
+        },
+        {
+            "name": "run_chaos_monkey",
+            "description": "Run curie-chaos-monkey fault-injection harness (storage, rt-faults, or zfs-raidz).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "mode": {
+                        "type": "string",
+                        "enum": ["storage", "rt-faults", "zfs-raidz"],
+                        "default": "storage",
+                    },
+                    "kernel": {"type": "string", "description": "Optional Moss kernel ELF path"},
+                    "seed": {"type": "integer", "minimum": 0, "maximum": 4294967295, "default": 1},
+                    "dry_run": {"type": "boolean", "default": False},
+                },
+                "additionalProperties": False,
+            },
+        },
     ]
 
 
@@ -343,6 +378,17 @@ def _require_bool(arguments: dict[str, Any], key: str, default: bool = False) ->
     val = arguments[key]
     if not isinstance(val, bool):
         raise ValidationError(f"{key} must be a boolean")
+    return val
+
+
+def _require_bounded_int(arguments: dict[str, Any], key: str, default: int, *, min_val: int, max_val: int) -> int:
+    if key not in arguments:
+        return default
+    val = arguments[key]
+    if isinstance(val, bool) or not isinstance(val, int):
+        raise ValidationError(f"{key} must be an integer")
+    if val < min_val or val > max_val:
+        raise ValidationError(f"{key} must be between {min_val} and {max_val}")
     return val
 
 
@@ -732,6 +778,39 @@ def dispatch_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         if "markdown_summary" in arguments and arguments["markdown_summary"] is not None:
             md_p = validate_safe_path(arguments["markdown_summary"], must_exist=False)
             cmd.extend(["--markdown-summary", str(md_p)])
+        if dry_run:
+            cmd.append("--dry-run")
+        return _run_tool_cmd(cmd)
+
+    if name == "run_diff_fuzz":
+        _check_allowed_keys(arguments, {"kernel", "zfs", "ops", "seed", "dry_run"})
+        dry_run = _require_bool(arguments, "dry_run", False)
+        zfs = _require_bool(arguments, "zfs", False)
+        ops = _require_bounded_int(arguments, "ops", 32, min_val=1, max_val=128)
+        seed = _require_bounded_int(arguments, "seed", 1, min_val=0, max_val=4294967295)
+        cmd = [bins["diff_fuzz"], "--seed", str(seed), "--ops", str(ops), "--quiet"]
+        if zfs:
+            cmd.append("--zfs")
+        if "kernel" in arguments and arguments["kernel"] is not None:
+            k = validate_safe_path(arguments["kernel"], must_exist=not dry_run)
+            cmd.extend(["--kernel", str(k), "--diff"])
+        else:
+            cmd.append("--linux-oracle")
+        if dry_run:
+            cmd.append("--dry-run")
+        return _run_tool_cmd(cmd)
+
+    if name == "run_chaos_monkey":
+        _check_allowed_keys(arguments, {"mode", "kernel", "seed", "dry_run"})
+        dry_run = _require_bool(arguments, "dry_run", False)
+        mode = arguments.get("mode", "storage")
+        if not isinstance(mode, str) or mode not in ("storage", "rt-faults", "zfs-raidz"):
+            raise ValidationError(f"Unsupported mode: {mode!r}")
+        seed = _require_bounded_int(arguments, "seed", 1, min_val=0, max_val=4294967295)
+        cmd = [bins["chaos_monkey"], "--mode", mode, "--seed", str(seed), "--quiet"]
+        if "kernel" in arguments and arguments["kernel"] is not None:
+            k = validate_safe_path(arguments["kernel"], must_exist=not dry_run)
+            cmd.extend(["--kernel", str(k)])
         if dry_run:
             cmd.append("--dry-run")
         return _run_tool_cmd(cmd)
