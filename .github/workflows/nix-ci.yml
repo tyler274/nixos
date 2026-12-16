@@ -158,10 +158,12 @@ jobs:
         run: nix run .#curie-abi-oracle -- --desktop-runtime-test --linux-oracle --quiet
       - name: Run curie-redteam --linux-oracle --race-torture
         run: nix run .#curie-redteam -- --linux-oracle --race-torture --quiet
-      - name: Run curie-redteam --linux-oracle (18-probe) & ratchet sanity
+      - name: Run curie-redteam --linux-oracle (20-probe) & ratchet sanity
         run: |
           nix run .#curie-redteam -- --linux-oracle --quiet
           nix shell nixpkgs#python3 -c python3 -W error -m unittest discover -s packages/curie-sandbox -p test_redteam.py
+      - name: Run curie-distro-matrix --linux-oracle
+        run: nix run .#curie-distro-matrix -- --linux-oracle --quiet
       - name: Upload Firecracker serial log
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
