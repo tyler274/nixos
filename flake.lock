@@ -634,17 +634,17 @@
         ]
       },
       "locked": {
-        "lastModified": 1797226877,
-        "narHash": "sha256-/VBdDKbF590/YO/yACenBlaPgDY1dohzLG9xR1PMBPo=",
-        "ref": "refs/heads/main",
-        "rev": "3770e0290ff936f5ad9b133b693d99e980b9134f",
-        "revCount": 157,
-        "type": "git",
-        "url": "ssh://git@github.com/tyler274/ungate-coda"
+        "lastModified": 1797385584,
+        "narHash": "sha256-2clhcRZu9bC0BBWLBGWL28K2Zm6+pUgdrJhZxF0XSUc=",
+        "owner": "tyler274",
+        "repo": "ungate",
+        "rev": "de382558ee9113f17a2ea482fe1ae48e0b047dcc",
+        "type": "github"
       },
       "original": {
-        "type": "git",
-        "url": "ssh://git@github.com/tyler274/ungate-coda"
+        "owner": "tyler274",
+        "repo": "ungate",
+        "type": "github"
       }
     },
     "uv2nix": {
