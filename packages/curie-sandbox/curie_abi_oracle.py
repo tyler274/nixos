@@ -68,10 +68,12 @@ def compare_with_ratchet(
             passing.append(name)
             if expected != "pass":
                 improvements.append(name)
+        elif actual == "skip" and expected == "skip":
+            pass
         else:
-            if expected == "pass":
+            if expected in ("pass", "skip"):
                 detail = actual_obj.get("detail", "missing") if actual_obj else "missing from run"
-                regressions.append(f"{name}: expected pass (ratchet), got {actual} ({detail})")
+                regressions.append(f"{name}: expected {expected} (ratchet), got {actual} ({detail})")
             else:
                 detail = actual_obj.get("detail", actual) if actual_obj else "missing"
                 known_gaps.append(f"{name}: {actual} ({detail})")
@@ -224,6 +226,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--guest-dir", default=os.environ.get("CURIE_ABI_ORACLE_GUEST"))
     ap.add_argument("--moss-rootfs", default=os.environ.get("CURIE_ABI_ORACLE_MOSS_ROOTFS"))
     ap.add_argument("--ratchet", default=os.environ.get("CURIE_ABI_ORACLE_RATCHET"))
+    ap.add_argument("--desktop-ratchet", default=os.environ.get("CURIE_ABI_ORACLE_DESKTOP_RATCHET"))
     ap.add_argument("--update-ratchet", default=None, help="Write updated oracle-ratchet.json if no regressions")
     ap.add_argument("--firecracker-runner", default=os.environ.get("CURIE_FC_RUNNER", "curie-firecracker"))
     ap.add_argument("--vcpus", type=int, default=2)
@@ -298,8 +301,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         if moss_report is not None:
             ratchet_data: dict = {"cases": {}}
-            sub_mode = args.capability_sandbox or args.desktop_runtime_test
-            if not sub_mode and args.ratchet and Path(args.ratchet).is_file():
+            if args.desktop_runtime_test and args.desktop_ratchet and Path(args.desktop_ratchet).is_file():
+                ratchet_data = json.loads(Path(args.desktop_ratchet).read_text(encoding="utf-8"))
+            elif not args.capability_sandbox and not args.desktop_runtime_test and args.ratchet and Path(args.ratchet).is_file():
                 ratchet_data = json.loads(Path(args.ratchet).read_text(encoding="utf-8"))
             diff = compare_with_ratchet(moss_report, ratchet_data, linux_report=linux_report)
             if args.desktop_runtime_test:
@@ -315,7 +319,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "linux": linux_report,
                 "moss": moss_report,
             }
-            if args.update_ratchet and not sub_mode and diff["passed"]:
+            if args.update_ratchet and not args.capability_sandbox and diff["passed"]:
                 out_r = Path(args.update_ratchet)
                 out_r.parent.mkdir(parents=True, exist_ok=True)
                 out_r.write_text(

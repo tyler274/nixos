@@ -170,6 +170,14 @@ class ZfsOracleTests(unittest.TestCase):
             vi_plan = json.loads(buf4.getvalue())
             self.assertTrue(vi_plan["request"]["readonly"])
 
+            buf_rt = io.StringIO()
+            with redirect_stdout(buf_rt):
+                rc_rt = czo.main(["--dry-run", "redteam-audit", "--moss-zfs-bin", "/tmp/moss-zfs"])
+            self.assertEqual(rc_rt, 0)
+            rt_plan = json.loads(buf_rt.getvalue())
+            self.assertEqual(rt_plan["mode"], "redteam-audit")
+            self.assertIn("redteam-audit", rt_plan["command"])
+
             buf5 = io.StringIO()
             with redirect_stdout(buf5):
                 rc5 = czo.main(

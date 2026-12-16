@@ -59,6 +59,15 @@ def build_suite_commands(args: argparse.Namespace) -> dict[str, list[str]]:
         cmds["redteam"] = [args.redteam_bin, *kernel_args, "--quiet"]
     if m10_gate or args.include_race_torture:
         cmds["race_torture"] = [args.redteam_bin, "--race-torture", *kernel_args, "--quiet"]
+    if getattr(args, "include_zfs_redteam", False):
+        if not args.moss_zfs_bin:
+            raise ValueError("--include-zfs-redteam requires --moss-zfs-bin <path> (or MOSS_ZFS_BIN)")
+        cmds["zfs_redteam"] = [
+            args.zfs_oracle_bin,
+            "redteam-audit",
+            "--moss-zfs-bin",
+            str(Path(args.moss_zfs_bin).resolve()),
+        ]
     return cmds
 
 
@@ -190,6 +199,14 @@ def summarize_results(results: dict[str, dict], is_moss: bool) -> dict:
             lin = rep.get("linux") or {}
             score["race_torture"] = {"passed": lin.get("passed"), "total": lin.get("total")}
 
+    if "zfs_redteam" in results:
+        rep = results["zfs_redteam"].get("report") or {}
+        score["zfs_redteam"] = {
+            "passed": rep.get("passed_checks"),
+            "total": rep.get("total_checks"),
+            "ok": results["zfs_redteam"]["passed"],
+        }
+
     suites_passed = sum(1 for r in results.values() if r["passed"])
     score["suites_passed"] = suites_passed
     score["suites_total"] = len(results)
@@ -211,6 +228,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--qemu-debug-bin", default=os.environ.get("CURIE_QEMU_DEBUG_BIN", "curie-qemu-debug"))
     ap.add_argument("--perf-bench-bin", default=os.environ.get("CURIE_PERF_BENCH_BIN", "curie-perf-bench"))
     ap.add_argument("--redteam-bin", default=os.environ.get("CURIE_REDTEAM_BIN", "curie-redteam"))
+    ap.add_argument("--zfs-oracle-bin", default=os.environ.get("CURIE_ZFS_ORACLE_BIN", "curie-zfs-oracle"))
+    ap.add_argument("--moss-zfs-bin", default=os.environ.get("MOSS_ZFS_BIN"))
     ap.add_argument("--skip-abi", action="store_true", help="Skip 68-case ABI oracle")
     ap.add_argument("--skip-cap", action="store_true", help="Skip 4-case capability sandbox oracle")
     ap.add_argument("--skip-distro", action="store_true", help="Skip 4-distro profile matrix")
@@ -223,6 +242,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--include-desktop-runtime", action="store_true", help="Include .#curie-abi-oracle --desktop-runtime-test (Wayland/Container/ntsync/DRM/uinput)")
     ap.add_argument("--include-redteam", action="store_true", help="Include .#curie-redteam exploit-mitigation oracle")
     ap.add_argument("--include-race-torture", action="store_true", help="Include .#curie-redteam --race-torture multi-threaded stress oracle")
+    ap.add_argument("--include-zfs-redteam", action="store_true", help="Include .#curie-zfs-oracle redteam-audit (requires --moss-zfs-bin)")
     ap.add_argument("--cyrene-m10-gate", action="store_true", help="Enable full M10 end-to-end Cyrene readiness gate (ZFS boot+RW, GPU/input, perf-bench, nested-vmm, desktop-runtime, redteam, race-torture)")
     ap.add_argument("--out", default=None, help="Optional path to write full JSON dashboard report")
     ap.add_argument("--quiet", action="store_true", help="Accepted for CLI parity")

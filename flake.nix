@@ -288,6 +288,7 @@
         curieQemuDebug = curieQemuDebugWrapped;
         curiePerfBench = curiePerfBench.curie-perf-bench;
         curieRedteam = curieRedteam.curie-redteam;
+        curieZfsOracle = curieZfsOracle.curie-zfs-oracle;
       };
       curieDiffFuzz = import ./packages/curie-sandbox/diff-fuzz.nix {
         lib = nixpkgs.lib;
