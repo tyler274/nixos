@@ -25,6 +25,7 @@ import symbolize as sym_mod
 
 DEFAULT_BOOT_ARGS = "console=ttyS0 reboot=k panic=1"
 DEFAULT_SENTINEL = "CURIE_FC_EXIT="
+GPU_INPUT_JSON_PREFIX = "CURIE_GPU_INPUT_ORACLE_JSON="
 
 
 def parse_size_bytes(spec: str) -> int:
@@ -208,6 +209,14 @@ def parse_sentinel(serial_text: str, sentinel: str) -> int | None:
     return int(matches[-1]) if matches else None
 
 
+def parse_gpu_input_oracle_json(serial_text: str) -> dict | None:
+    cleaned = serial_text.replace("\r", "")
+    matches = re.findall(r"^" + re.escape(GPU_INPUT_JSON_PREFIX) + r"(\{.*\})$", cleaned, re.MULTILINE)
+    if not matches:
+        return None
+    return json.loads(matches[-1])
+
+
 def run_qemu_smoke(
     cmd: Sequence[str],
     timeout_s: float,
@@ -308,7 +317,7 @@ def build_gdb_attach_hint(kernel: Path, gdb_script: Path, gdb_port: int) -> str:
 
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--kernel", required=True, help="Path to kernel ELF (e.g. moss x86_64 ELF)")
+    ap.add_argument("--kernel", default=None, help="Path to kernel ELF (e.g. moss x86_64 ELF)")
     ap.add_argument("--initrd", help="Optional initramfs path")
     ap.add_argument("--rw-rootfs", help="Optional writable ext4 rootfs image attached via virtio-blk-pci")
     ap.add_argument(
@@ -365,6 +374,23 @@ def build_parser() -> argparse.ArgumentParser:
             "runs automated sentinel/timeout/symbolizer capture unless --gdb is passed"
         ),
     )
+    ap.add_argument(
+        "--gpu-input-oracle",
+        "--moss-drm-uinput-test",
+        dest="gpu_input_oracle",
+        action="store_true",
+        help=(
+            "M6.4c/M6.4d DRM/KMS + uinput/evdev live QEMU q35 + virtio-gpu-pci oracle: "
+            "use with --linux-oracle (Linux 6.18.67) or --kernel <moss.elf>"
+        ),
+    )
+    ap.add_argument(
+        "--linux-oracle",
+        action="store_true",
+        help="Use pinned Linux 6.18.67 guest with --gpu-input-oracle instead of --kernel",
+    )
+    ap.add_argument("--gpu-input-guest", default=os.environ.get("CURIE_GPU_INPUT_GUEST"))
+    ap.add_argument("--gpu-input-moss-rootfs", default=os.environ.get("CURIE_GPU_INPUT_MOSS_ROOTFS"))
     ap.add_argument("--gdb", action="store_true", help="Attach GDB server (-gdb/-S) even with --moss-pcie-test")
     ap.add_argument("--gdb-port", type=int, default=1234)
     ap.add_argument("--no-wait", action="store_true", help="Start guest immediately without QEMU -S freeze")
@@ -418,10 +444,35 @@ def main(argv: Sequence[str] | None = None) -> int:
         if "--nvme-gpu-smoke" not in boot_args:
             boot_args = f"{boot_args} --nvme-gpu-smoke".strip()
 
+    initrd_path = Path(args.initrd) if args.initrd else None
+    rw_rootfs_path = Path(args.rw_rootfs) if args.rw_rootfs else None
+    stage_ro_moss_rootfs = False
+
+    if args.gpu_input_oracle:
+        virtio_gpu = True
+        if args.linux_oracle or not args.kernel:
+            if not args.gpu_input_guest:
+                ap.error("--gpu-input-guest (or CURIE_GPU_INPUT_GUEST) is required for --gpu-input-oracle --linux-oracle")
+            guest_dir = Path(args.gpu_input_guest)
+            kernel = guest_dir / "vmlinux"
+            if initrd_path is None:
+                initrd_path = guest_dir / "initrd"
+        else:
+            kernel = Path(args.kernel)
+            if rw_rootfs_path is None and args.gpu_input_moss_rootfs:
+                rw_rootfs_path = Path(args.gpu_input_moss_rootfs)
+                stage_ro_moss_rootfs = True
+            if "--drm-uinput-smoke" not in boot_args:
+                boot_args = f"{boot_args} --drm-uinput-smoke".strip()
+    else:
+        if not args.kernel:
+            ap.error("--kernel is required unless --gpu-input-oracle --linux-oracle is passed")
+        kernel = Path(args.kernel)
+
     if args.extra_boot_args:
         boot_args = f"{boot_args} {args.extra_boot_args}".strip()
 
-    smoke_mode = (args.moss_pcie_test or args.moss_nvme_gpu_test) and not args.gdb
+    smoke_mode = (args.moss_pcie_test or args.moss_nvme_gpu_test or args.gpu_input_oracle) and not args.gdb
 
     temp_dir: tempfile.TemporaryDirectory[str] | None = None
     try:
@@ -441,7 +492,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             sys.stderr.write(f"curie-qemu-debug: --zfs-disk path does not exist: {zfs_path}\n")
             return 2
 
-        kernel = Path(args.kernel)
+        if stage_ro_moss_rootfs and rw_rootfs_path is not None and not args.dry_run:
+            if not rw_rootfs_path.is_file():
+                sys.stderr.write(f"curie-qemu-debug: --gpu-input-moss-rootfs not found: {rw_rootfs_path}\n")
+                return 2
+            if temp_dir is None:
+                temp_dir = tempfile.TemporaryDirectory(prefix="curie-qemu-debug.")
+            staged_rootfs = Path(temp_dir.name) / "gpu-input-moss-rootfs.ext4"
+            shutil.copyfile(rw_rootfs_path, staged_rootfs)
+            os.chmod(staged_rootfs, 0o600)
+            rw_rootfs_path = staged_rootfs
+
         gdb_script = Path(args.gdb_script)
         cmd = build_qemu_debug_command(
             qemu_bin=args.qemu_bin,
@@ -452,8 +513,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             gdb_port=None if smoke_mode else args.gdb_port,
             wait_for_gdb=not args.no_wait,
             use_kvm=not args.no_kvm,
-            initrd=Path(args.initrd) if args.initrd else None,
-            rw_rootfs=Path(args.rw_rootfs) if args.rw_rootfs else None,
+            initrd=initrd_path,
+            rw_rootfs=rw_rootfs_path,
             ro_drives=[Path(p) for p in args.ro_drive],
             nvme_disk=nvme_path,
             zfs_disk=zfs_path,
@@ -469,7 +530,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         gdb_hint = build_gdb_attach_hint(kernel, gdb_script, args.gdb_port)
 
         if args.dry_run:
-            if args.moss_nvme_gpu_test and smoke_mode:
+            if args.gpu_input_oracle and smoke_mode:
+                mode_name = "gpu-input-oracle-linux" if (args.linux_oracle or not args.kernel) else "gpu-input-oracle-moss"
+            elif args.moss_nvme_gpu_test and smoke_mode:
                 mode_name = "moss-nvme-gpu-smoke"
             elif smoke_mode:
                 mode_name = "moss-pcie-smoke"
