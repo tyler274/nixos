@@ -216,7 +216,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--firecracker-runner", default=os.environ.get("CURIE_FC_RUNNER", "curie-firecracker"))
     ap.add_argument("--vcpus", type=int, default=2)
     ap.add_argument("--mem-mib", type=int, default=512)
-    ap.add_argument("--timeout", type=float, default=45.0)
+    ap.add_argument("--timeout", type=float, default=90.0)
     ap.add_argument("--out", default=None, help="Optional path to write full JSON report")
     ap.add_argument("--quiet", action="store_true", help="Suppress live serial stdout")
     ap.add_argument("--dry-run", action="store_true", help="Print invocation plan JSON and exit 0")

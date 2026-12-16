@@ -1,0 +1,67 @@
+"""Offline unit tests for curie_cyrene_readiness dashboard aggregation and CLI dry-run."""
+
+from contextlib import redirect_stdout
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+import curie_cyrene_readiness as ccr
+
+
+class CurieCyreneReadinessTests(unittest.TestCase):
+    def test_dry_run_linux_and_moss(self):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = ccr.main(["--dry-run"])
+        self.assertEqual(rc, 0)
+        plan = json.loads(buf.getvalue())
+        self.assertTrue(plan["dry_run"])
+        self.assertEqual(plan["target"], "linux-oracle")
+        self.assertEqual(
+            set(plan["commands"].keys()),
+            {"abi_oracle", "capability_sandbox", "distro_matrix", "rt_pi_dl", "rt_segv_recovery", "rt_cpu_features"},
+        )
+
+        with tempfile.TemporaryDirectory() as td:
+            moss = Path(td) / "moss.elf"
+            buf2 = io.StringIO()
+            with redirect_stdout(buf2):
+                rc2 = ccr.main(["--kernel", str(moss), "--skip-rt", "--dry-run"])
+            self.assertEqual(rc2, 0)
+            plan2 = json.loads(buf2.getvalue())
+            self.assertEqual(plan2["target"], "moss")
+            self.assertEqual(set(plan2["commands"].keys()), {"abi_oracle", "capability_sandbox", "distro_matrix"})
+            self.assertIn("--diff", plan2["commands"]["abi_oracle"])
+
+    def test_summarize_results_moss_and_linux(self):
+        moss_results = {
+            "abi_oracle": {
+                "suite": "abi_oracle",
+                "rc": 0,
+                "passed": True,
+                "report": {"passed": True, "diff": {"summary": {"target_passed": 51, "target_total": 60, "linux_passed": 60, "regressions": 0}}},
+            },
+            "capability_sandbox": {
+                "suite": "capability_sandbox",
+                "rc": 0,
+                "passed": True,
+                "report": {"passed": True, "diff": {"summary": {"target_passed": 1, "target_total": 4, "linux_passed": 3}}},
+            },
+            "distro_matrix": {
+                "suite": "distro_matrix",
+                "rc": 0,
+                "passed": True,
+                "report": {"passed": True, "linux": {"passed": 4, "total": 4}, "moss": {"passed": 2, "gaps": 2, "total": 4}},
+            },
+        }
+        summary = ccr.summarize_results(moss_results, is_moss=True)
+        self.assertTrue(summary["overall_passed"])
+        self.assertEqual(summary["score"]["suites_passed"], 3)
+        self.assertEqual(summary["score"]["abi_oracle"]["passed"], 51)
+        self.assertEqual(summary["score"]["distro_matrix"]["gaps"], 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

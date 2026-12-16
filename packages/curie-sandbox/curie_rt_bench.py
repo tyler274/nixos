@@ -16,6 +16,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -152,7 +153,11 @@ def evaluate_cpu_features(
     return failures
 
 
-def build_firecracker_cmd(args: argparse.Namespace, log_path: Path) -> list[str]:
+def build_firecracker_cmd(
+    args: argparse.Namespace,
+    log_path: Path,
+    staged_moss_rootfs: Path | None = None,
+) -> list[str]:
     if args.segv_recovery:
         extra = "curie_rt_mode=segv-recovery"
     elif args.cpu_features:
@@ -204,6 +209,17 @@ def build_firecracker_cmd(args: argparse.Namespace, log_path: Path) -> list[str]
             cmd.extend(["--initrd", str(Path(args.initrd).resolve())])
         if args.rw_rootfs:
             cmd.extend(["--rw-rootfs", str(Path(args.rw_rootfs).resolve())])
+        elif staged_moss_rootfs is not None:
+            cmd.extend(
+                [
+                    "--no-initrd",
+                    "--no-rootfs",
+                    "--rw-rootfs",
+                    str(staged_moss_rootfs.resolve()),
+                    "--boot-args",
+                    "console=ttyS0 init=/sbin/init",
+                ]
+            )
         for ro in args.ro_drive:
             cmd.extend(["--ro-drive", str(Path(ro).resolve())])
         if args.rootfs:
@@ -225,6 +241,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--ro-drive", action="append", default=[], help="Optional read-only SquashFS drive (repeatable)")
     ap.add_argument("--rootfs", default=None, help="Optional single read-only SquashFS rootfs")
     ap.add_argument("--guest-dir", default=os.environ.get("CURIE_RT_BENCH_GUEST"))
+    ap.add_argument("--moss-rootfs", default=os.environ.get("CURIE_RT_BENCH_MOSS_ROOTFS"))
     ap.add_argument("--firecracker-runner", default=os.environ.get("CURIE_FC_RUNNER", "curie-firecracker"))
     ap.add_argument(
         "--segv-recovery",
@@ -272,9 +289,23 @@ def main(argv: Sequence[str] | None = None) -> int:
         ap.error("--segv-recovery and --cpu-features are mutually exclusive")
 
     with tempfile.TemporaryDirectory(prefix="curie-rt-bench.") as td:
-        log_path = Path(args.log).resolve() if args.log else (Path(td) / "serial.log")
+        work = Path(td)
+        log_path = Path(args.log).resolve() if args.log else (work / "serial.log")
+        staged_moss: Path | None = None
+        if (
+            args.kernel
+            and not args.linux_oracle
+            and not args.initrd
+            and not args.rw_rootfs
+            and not args.rootfs
+            and args.moss_rootfs
+        ):
+            staged_moss = work / "rt-bench-moss-rootfs.ext4"
+            if not args.dry_run:
+                shutil.copyfile(Path(args.moss_rootfs), staged_moss)
+                os.chmod(staged_moss, 0o600)
         try:
-            cmd = build_firecracker_cmd(args, log_path)
+            cmd = build_firecracker_cmd(args, log_path, staged_moss_rootfs=staged_moss)
         except ValueError as err:
             sys.stderr.write(f"curie-rt-bench: {err}\n")
             return 2

@@ -26,6 +26,8 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/mount.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -1326,8 +1328,43 @@ int main(int argc, char **argv) {
         }
     }
 
+    if (getpid() == 1) {
+        (void)mkdir("/proc", 0755);
+        (void)mount("proc", "/proc", "proc", 0, NULL);
+        FILE *cmdfp = fopen("/proc/cmdline", "r");
+        if (cmdfp) {
+            char cmdbuf[1024];
+            if (fgets(cmdbuf, sizeof(cmdbuf), cmdfp)) {
+                if (strstr(cmdbuf, "curie_rt_mode=segv-recovery") != NULL) {
+                    segv_recovery_mode = true;
+                } else if (strstr(cmdbuf, "curie_rt_mode=cpu-features") != NULL) {
+                    cpu_features_mode = true;
+                }
+                const char *p;
+                if ((p = strstr(cmdbuf, "curie_rt_loops=")) != NULL) {
+                    loops = (size_t)strtoull(p + 15, NULL, 10);
+                }
+                if ((p = strstr(cmdbuf, "curie_rt_interval_us=")) != NULL) {
+                    interval_us = strtoll(p + 21, NULL, 10);
+                }
+                if ((p = strstr(cmdbuf, "curie_rt_pi_iters=")) != NULL) {
+                    pi_iters = (size_t)strtoull(p + 18, NULL, 10);
+                }
+                if ((p = strstr(cmdbuf, "curie_rt_dl_loops=")) != NULL) {
+                    dl_loops = (size_t)strtoull(p + 18, NULL, 10);
+                }
+            }
+            fclose(cmdfp);
+        }
+    }
+
     if (cpu_features_mode) {
-        return run_cpu_features_mode();
+        int rc = run_cpu_features_mode();
+        if (getpid() == 1) {
+            printf("CURIE_FC_EXIT=%d\n", rc);
+            fflush(stdout);
+        }
+        return rc;
     }
 
     if (segv_recovery_mode) {
@@ -1373,7 +1410,12 @@ int main(int argc, char **argv) {
             r.anti_livelock_sig
         );
         fflush(stdout);
-        return (r.fail_closed_pass && case2_ok && r.anti_livelock_pass && !uffd_failed) ? 0 : 1;
+        int rc = (r.fail_closed_pass && case2_ok && r.anti_livelock_pass && !uffd_failed) ? 0 : 1;
+        if (getpid() == 1) {
+            printf("CURIE_FC_EXIT=%d\n", rc);
+            fflush(stdout);
+        }
+        return rc;
     }
 
     if (loops < 10) loops = 10;
@@ -1411,8 +1453,13 @@ int main(int argc, char **argv) {
     );
     fflush(stdout);
 
+    int rc = 0;
     if (strcmp(pi.status, "fail") == 0 || strcmp(dl.status, "fail") == 0) {
-        return 1;
+        rc = 1;
     }
-    return 0;
+    if (getpid() == 1) {
+        printf("CURIE_FC_EXIT=%d\n", rc);
+        fflush(stdout);
+    }
+    return rc;
 }
