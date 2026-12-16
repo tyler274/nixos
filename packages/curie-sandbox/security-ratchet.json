@@ -8,13 +8,14 @@
   "linux_oracle": {
     "sysname": "Linux",
     "release": "6.18.67",
-    "passed": 10,
-    "total": 11
+    "passed": 11,
+    "total": 12
   },
   "passed": 9,
-  "total": 11,
+  "total": 12,
   "cases": {
     "concurrent_double_fetch_toctou_stress": "pass",
+    "futex_unaligned_uaddr_einval": "fail",
     "kmsg_syslog_kptr_leak_blocked": "pass",
     "kvm_invalid_memslot_and_kptr_uaccess": "pass",
     "memfd_seal_write_shrink_enforced": "pass",
