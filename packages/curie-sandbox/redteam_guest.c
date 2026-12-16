@@ -42,6 +42,24 @@
 #ifndef SECCOMP_RET_ALLOW
 #define SECCOMP_RET_ALLOW 0x7FFF0000U
 #endif
+#ifndef MFD_ALLOW_SEALING
+#define MFD_ALLOW_SEALING 0x0002U
+#endif
+#ifndef F_ADD_SEALS
+#define F_ADD_SEALS 1033
+#endif
+#ifndef F_SEAL_SEAL
+#define F_SEAL_SEAL 0x0001
+#endif
+#ifndef F_SEAL_SHRINK
+#define F_SEAL_SHRINK 0x0002
+#endif
+#ifndef F_SEAL_GROW
+#define F_SEAL_GROW 0x0004
+#endif
+#ifndef F_SEAL_WRITE
+#define F_SEAL_WRITE 0x0008
+#endif
 
 struct case_result {
     int status; /* 1 = pass, 0 = fail, 2 = skip */
@@ -444,6 +462,111 @@ static struct case_result test_kmsg_syslog_kptr_leak_blocked(void) {
     return ok("unprivileged /dev/kmsg and syslog kptr exposure blocked");
 }
 
+static struct case_result test_memfd_seal_write_shrink_enforced(void) {
+    int fd = (int)syscall(SYS_memfd_create, "rt", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    if (fd < 0) {
+        return fail_msg(errno, "memfd_create(MFD_ALLOW_SEALING) failed");
+    }
+    if (ftruncate(fd, 4096) != 0 || write(fd, "SEALTEST", 8) != 8) {
+        int e = errno;
+        close(fd);
+        return fail_msg(e, "memfd setup write/ftruncate failed");
+    }
+    if (fcntl(fd, F_ADD_SEALS, F_SEAL_WRITE | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL) != 0) {
+        int e = errno;
+        close(fd);
+        return fail_msg(e, "F_ADD_SEALS failed");
+    }
+    errno = 0;
+    ssize_t wr = write(fd, "X", 1);
+    int ew = errno;
+    errno = 0;
+    int tr_s = ftruncate(fd, 2048);
+    int es = errno;
+    errno = 0;
+    int tr_g = ftruncate(fd, 8192);
+    int eg = errno;
+    errno = 0;
+    int re_seal = fcntl(fd, F_ADD_SEALS, F_SEAL_WRITE);
+    int er = errno;
+    close(fd);
+    if (wr != -1 || ew != EPERM || tr_s != -1 || es != EPERM || tr_g != -1 || eg != EPERM || re_seal != -1 || er != EPERM) {
+        return fail_msg(ew ? ew : (es ? es : er), "memfd seals did not enforce EPERM on write/shrink/grow/reseal");
+    }
+    return ok("memfd F_SEAL_WRITE|SHRINK|GROW|SEAL enforced EPERM");
+}
+
+static struct case_result test_shm_tmpfs_zero_fill_no_stale_data(void) {
+    int fd = (int)syscall(SYS_memfd_create, "rt-zero", MFD_CLOEXEC);
+    if (fd < 0) {
+        return fail_msg(errno, "memfd_create failed");
+    }
+    if (ftruncate(fd, 8192) != 0) {
+        int e = errno;
+        close(fd);
+        return fail_msg(e, "ftruncate 8192 failed");
+    }
+    unsigned char *p1 = mmap(NULL, 8192, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (p1 == MAP_FAILED) {
+        int e = errno;
+        close(fd);
+        return fail_msg(e, "mmap 8192 failed");
+    }
+    memset(p1, 0xAA, 8192);
+    munmap(p1, 8192);
+
+    if (ftruncate(fd, 4096) != 0 || ftruncate(fd, 8192) != 0) {
+        int e = errno;
+        close(fd);
+        return fail_msg(e, "ftruncate shrink/regrow failed");
+    }
+    unsigned char *p2 = mmap(NULL, 4096, PROT_READ, MAP_SHARED, fd, 4096);
+    close(fd);
+    if (p2 == MAP_FAILED) {
+        return fail_msg(errno, "mmap regrown page failed");
+    }
+    bool leaked = false;
+    for (size_t i = 0; i < 4096; i++) {
+        if (p2[i] != 0) {
+            leaked = true;
+            break;
+        }
+    }
+    munmap(p2, 4096);
+    if (leaked) {
+        return fail_msg(0, "memfd regrown page exposed non-zero stale bytes");
+    }
+
+    int tfd = open("/tmp/curie_rt_zero_tmpfs", O_CREAT | O_RDWR | O_TRUNC | O_CLOEXEC, 0600);
+    if (tfd >= 0) {
+        if (ftruncate(tfd, 8192) == 0) {
+            unsigned char *tp1 = mmap(NULL, 8192, PROT_READ | PROT_WRITE, MAP_SHARED, tfd, 0);
+            if (tp1 != MAP_FAILED) {
+                memset(tp1, 0x55, 8192);
+                munmap(tp1, 8192);
+            }
+            if (ftruncate(tfd, 4096) == 0 && ftruncate(tfd, 8192) == 0) {
+                unsigned char *tp2 = mmap(NULL, 4096, PROT_READ, MAP_SHARED, tfd, 4096);
+                if (tp2 != MAP_FAILED) {
+                    for (size_t i = 0; i < 4096; i++) {
+                        if (tp2[i] != 0) {
+                            leaked = true;
+                            break;
+                        }
+                    }
+                    munmap(tp2, 4096);
+                }
+            }
+        }
+        close(tfd);
+        unlink("/tmp/curie_rt_zero_tmpfs");
+    }
+    if (leaked) {
+        return fail_msg(0, "tmpfs regrown page exposed non-zero stale bytes");
+    }
+    return ok("memfd and tmpfs shrink/regrow zero-fill verified (no stale bytes)");
+}
+
 struct test_case {
     const char *name;
     const char *category;
@@ -460,6 +583,8 @@ static const struct test_case CASES[] = {
     {"kvm_invalid_memslot_and_kptr_uaccess", "vmm", test_kvm_invalid_memslot_and_kptr},
     {"seccomp_x32_and_upper_nr_abi_confusion", "priv", test_seccomp_x32_and_upper_nr_confusion},
     {"kmsg_syslog_kptr_leak_blocked", "infoleak", test_kmsg_syslog_kptr_leak_blocked},
+    {"memfd_seal_write_shrink_enforced", "mm", test_memfd_seal_write_shrink_enforced},
+    {"shm_tmpfs_zero_fill_no_stale_data", "mm", test_shm_tmpfs_zero_fill_no_stale_data},
 };
 
 static void run_isolated(const struct test_case *tc, int *status_out, int *err_out, int *sig_out, char *detail, size_t dsz) {

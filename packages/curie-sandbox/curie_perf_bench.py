@@ -241,6 +241,47 @@ def _write_perf_artifact_bundle(
     os.chmod(replay_sh, 0o755)
 
 
+def _extract_metrics(report: dict) -> dict:
+    if isinstance(report.get("moss"), dict):
+        return report["moss"]
+    if isinstance(report.get("linux"), dict):
+        return report["linux"]
+    if isinstance(report.get("baseline"), dict):
+        return report["baseline"]
+    return report
+
+
+def diff_perf_reports(baseline_report: dict, candidate_report: dict, tolerance: float = 3.0) -> dict:
+    """Compare candidate perf report against a baseline perf report (M7.6d)."""
+    import math
+
+    if not math.isfinite(tolerance) or tolerance < 1.0:
+        raise ValueError(f"tolerance must be a finite number >= 1.0, got {tolerance}")
+
+    base_m = _extract_metrics(baseline_report)
+    cand_m = _extract_metrics(candidate_report)
+    ratchet_like = {"baseline": base_m}
+    res = check_ratchet(cand_m, ratchet_like, tolerance=tolerance)
+    deltas: dict[str, dict] = {}
+    for key, info in res["comparisons"].items():
+        actual = float(info["actual"])
+        base = float(info["baseline"])
+        ratio = round(actual / base, 4) if base > 0 else None
+        deltas[key] = {
+            "baseline": info["baseline"],
+            "candidate": info["actual"],
+            "delta": round(actual - base, 4),
+            "ratio": ratio,
+            "regressed": not info["ok"],
+        }
+    return {
+        "passed": res["passed"],
+        "tolerance": tolerance,
+        "regressions": res["regressions"],
+        "deltas": deltas,
+    }
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="curie-perf-bench", description="Differential Linux vs Moss Performance Suite")
     ap.add_argument("--linux-oracle", action="store_true", help="Run pinned Linux 6.18.67 baseline")
@@ -269,6 +310,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="Archive structured perf-report.json + baseline comparison + replay.sh even when ratchet passes",
     )
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument(
+        "--diff-reports",
+        nargs=2,
+        metavar=("BASELINE", "CANDIDATE"),
+        default=None,
+        help="Compare two perf-report JSON files offline and report per-metric deltas and regressions",
+    )
     return ap
 
 
@@ -277,6 +325,23 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = ap.parse_args(argv)
     if args.tolerance < 1.0:
         ap.error("--tolerance must be >= 1.0")
+    if args.diff_reports:
+        base_p = Path(args.diff_reports[0])
+        cand_p = Path(args.diff_reports[1])
+        if not base_p.is_file() or not cand_p.is_file():
+            sys.stderr.write(f"curie-perf-bench: --diff-reports files must exist: {base_p}, {cand_p}\n")
+            return 2
+        base_data = json.loads(base_p.read_text(encoding="utf-8"))
+        cand_data = json.loads(cand_p.read_text(encoding="utf-8"))
+        diff_res = diff_perf_reports(base_data, cand_data, tolerance=args.tolerance)
+        rendered = json.dumps(diff_res, indent=2)
+        if args.out:
+            out_p = Path(args.out)
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            out_p.write_text(rendered + "\n", encoding="utf-8")
+        else:
+            print(rendered)
+        return 0 if diff_res["passed"] else 1
     if args.diff:
         if not args.kernel:
             ap.error("--kernel is required with --diff")

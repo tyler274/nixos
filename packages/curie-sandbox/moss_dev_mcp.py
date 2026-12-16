@@ -250,6 +250,20 @@ def tool_definitions() -> list[dict[str, Any]]:
                 "additionalProperties": False,
             },
         },
+        {
+            "name": "diff_perf_reports",
+            "description": "Compare two perf-report JSON files (baseline vs candidate) with tolerance bounds.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "baseline_path": {"type": "string"},
+                    "candidate_path": {"type": "string"},
+                    "tolerance": {"type": "number", "minimum": 1.0, "default": 3.0},
+                },
+                "required": ["baseline_path", "candidate_path"],
+                "additionalProperties": False,
+            },
+        },
     ]
 
 
@@ -514,6 +528,31 @@ def dispatch_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
             "stdout_tail": proc.stdout.splitlines()[-25:],
             "stderr_tail": proc.stderr.splitlines()[-10:],
         }
+
+    if name == "diff_perf_reports":
+        _check_allowed_keys(arguments, {"baseline_path", "candidate_path", "tolerance"})
+        bp = validate_safe_path(arguments.get("baseline_path"), must_exist=True)
+        cp = validate_safe_path(arguments.get("candidate_path"), must_exist=True)
+        for p in (bp, cp):
+            if p.stat().st_size > MAX_ARTIFACT_BYTES:
+                raise ValidationError(f"Perf report exceeds {MAX_ARTIFACT_BYTES} bytes: {p.name}")
+        if "tolerance" in arguments:
+            raw_tol = arguments["tolerance"]
+            if isinstance(raw_tol, bool) or not isinstance(raw_tol, (int, float)):
+                raise ValidationError("tolerance must be a finite number >= 1.0")
+            tol = float(raw_tol)
+            if not math.isfinite(tol) or tol < 1.0:
+                raise ValidationError("tolerance must be a finite number >= 1.0")
+        else:
+            tol = 3.0
+        try:
+            bdata = json.loads(bp.read_text(encoding="utf-8"))
+            cdata = json.loads(cp.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as err:
+            raise ValidationError(f"Invalid JSON in perf report: {err}") from err
+        if not isinstance(bdata, dict) or not isinstance(cdata, dict):
+            raise ValidationError("Both perf reports must be JSON objects")
+        return _run_tool_cmd([bins["perf_bench"], "--diff-reports", str(bp), str(cp), "--tolerance", str(tol)])
 
     raise ValidationError(f"Unknown tool: {name!r}")
 
