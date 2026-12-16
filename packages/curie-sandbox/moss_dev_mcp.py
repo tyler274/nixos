@@ -78,6 +78,7 @@ def _bin_map(env: dict[str, str] | None = None) -> dict[str, str]:
         "qemu_debug": e.get("CURIE_QEMU_DEBUG_BIN", "curie-qemu-debug"),
         "zfs_oracle": e.get("CURIE_ZFS_ORACLE_BIN", "curie-zfs-oracle"),
         "redteam": e.get("CURIE_REDTEAM_BIN", "curie-redteam"),
+        "cyrene_readiness": e.get("CURIE_CYRENE_READINESS_BIN", "curie-cyrene-readiness"),
     }
 
 
@@ -306,6 +307,23 @@ def tool_definitions() -> list[dict[str, Any]]:
                     "candidate_dir": {"type": "string"},
                 },
                 "required": ["baseline_dir", "candidate_dir"],
+                "additionalProperties": False,
+            },
+        },
+        {
+            "name": "run_cyrene_readiness",
+            "description": "Run curie-cyrene-readiness dashboard (quick or m10_gate preset).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "kernel": {"type": "string", "description": "Optional Moss kernel ELF path (required for m10_gate)"},
+                    "preset": {
+                        "type": "string",
+                        "enum": ["quick", "m10_gate"],
+                        "default": "quick",
+                    },
+                    "dry_run": {"type": "boolean", "default": False},
+                },
                 "additionalProperties": False,
             },
         },
@@ -695,6 +713,24 @@ def dispatch_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
             "newly_regressing": newly_regressing,
             "persistent_gaps": persistent_gaps,
         }
+
+    if name == "run_cyrene_readiness":
+        _check_allowed_keys(arguments, {"kernel", "preset", "dry_run"})
+        dry_run = _require_bool(arguments, "dry_run", False)
+        preset = arguments.get("preset", "quick")
+        if not isinstance(preset, str) or preset not in ("quick", "m10_gate"):
+            raise ValidationError(f"Unsupported preset: {preset!r}")
+        cmd = [bins["cyrene_readiness"], "--quiet"]
+        if preset == "m10_gate":
+            cmd.append("--cyrene-m10-gate")
+        if "kernel" in arguments and arguments["kernel"] is not None:
+            k = validate_safe_path(arguments["kernel"], must_exist=not dry_run)
+            cmd.extend(["--kernel", str(k)])
+        elif preset == "m10_gate":
+            raise ValidationError("preset='m10_gate' requires kernel")
+        if dry_run:
+            cmd.append("--dry-run")
+        return _run_tool_cmd(cmd)
 
     raise ValidationError(f"Unknown tool: {name!r}")
 

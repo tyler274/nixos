@@ -324,6 +324,7 @@
         curieQemuDebug = curieQemuDebugWrapped;
         curieZfsOracle = curieZfsOracle.curie-zfs-oracle;
         curieRedteam = curieRedteam.curie-redteam;
+        curieCyreneReadiness = curieCyreneReadiness.curie-cyrene-readiness;
       };
       cyreneSproutVerification = import ./tests/cyrene-sprout-eval.nix {
         pkgs = pinnedPkgs;

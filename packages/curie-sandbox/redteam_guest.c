@@ -1009,6 +1009,40 @@ static struct case_result test_rlimit_nofile_enforced(void) {
     return ok("RLIMIT_NOFILE=16 enforced EMFILE and restored cleanly");
 }
 
+static struct case_result test_mount_ns_private_isolation(void) {
+    (void)mkdir("/tmp/rt_mnt", 0755);
+    (void)unlink("/tmp/rt_mnt/ns_secret");
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        return fail_msg(errno, "fork failed");
+    }
+    if (pid == 0) {
+        if (unshare(CLONE_NEWNS) != 0) _exit(10);
+        (void)mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL);
+        if (mount("none", "/tmp/rt_mnt", "tmpfs", 0, NULL) != 0) _exit(11);
+        int fd = open("/tmp/rt_mnt/ns_secret", O_CREAT | O_WRONLY | O_TRUNC | O_CLOEXEC, 0600);
+        if (fd < 0) _exit(12);
+        close(fd);
+        if (access("/tmp/rt_mnt/ns_secret", F_OK) != 0) _exit(13);
+        _exit(0);
+    }
+    int st = 0;
+    if (waitpid(pid, &st, 0) != pid) {
+        return fail_msg(errno, "waitpid failed");
+    }
+    if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) {
+        return fail_msg(WIFEXITED(st) ? WEXITSTATUS(st) : 0, "unshare(CLONE_NEWNS)+tmpfs mount in child failed");
+    }
+    errno = 0;
+    if (access("/tmp/rt_mnt/ns_secret", F_OK) == 0 || errno != ENOENT) {
+        (void)unlink("/tmp/rt_mnt/ns_secret");
+        return fail_msg(errno, "mount namespace child tmpfs leaked to parent");
+    }
+    (void)rmdir("/tmp/rt_mnt");
+    return ok("unshare(CLONE_NEWNS) private tmpfs mount isolated from parent");
+}
+
 struct test_case {
     const char *name;
     const char *category;
@@ -1036,6 +1070,7 @@ static const struct test_case CASES[] = {
     {"iovec_count_and_size_overflow_einval", "uaccess", test_iovec_count_and_size_overflow_einval},
     {"seccomp_monotone_filter_stacking", "priv", test_seccomp_monotone_filter_stacking},
     {"rlimit_nofile_enforced", "priv", test_rlimit_nofile_enforced},
+    {"mount_ns_private_isolation", "priv", test_mount_ns_private_isolation},
 };
 
 /* =========== M7.8b Multi-Threaded Syscall / IOCTL Race Torture ========== */

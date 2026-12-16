@@ -38,6 +38,7 @@ class MossDevMcpTests(unittest.TestCase):
                 "audit_unsafe_tcb",
                 "diff_perf_reports",
                 "diff_repro_bundles",
+                "run_cyrene_readiness",
             },
         )
         for tool in list_resp["result"]["tools"]:
@@ -537,6 +538,43 @@ class MossDevMcpTests(unittest.TestCase):
             called_cmd = mrun.call_args[0][0]
             self.assertIn("redteam-audit", called_cmd)
             self.assertIn("--moss-zfs-bin", called_cmd)
+            self.assertIn("--dry-run", called_cmd)
+
+    def test_run_cyrene_readiness_validation_and_dispatch(self):
+        for bad_args in (
+            {"extra": 1},
+            {"preset": "invalid"},
+            {"preset": "m10_gate", "dry_run": True},
+            {"kernel": "/var/lib/sbctl/keys/db.key", "dry_run": True},
+        ):
+            bad_resp = mcp.handle_jsonrpc_request(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 130,
+                    "method": "tools/call",
+                    "params": {"name": "run_cyrene_readiness", "arguments": bad_args},
+                }
+            )
+            assert bad_resp is not None
+            self.assertTrue(bad_resp["result"]["isError"], f"expected error for {bad_args}")
+
+        with mock.patch("moss_dev_mcp._run_tool_cmd", return_value={"returncode": 0, "command": [], "json": {"dry_run": True}}) as mrun:
+            ok_resp = mcp.handle_jsonrpc_request(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 131,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "run_cyrene_readiness",
+                        "arguments": {"preset": "m10_gate", "kernel": "/tmp/moss.elf", "dry_run": True},
+                    },
+                }
+            )
+            assert ok_resp is not None
+            self.assertFalse(ok_resp["result"]["isError"])
+            called_cmd = mrun.call_args[0][0]
+            self.assertIn("--cyrene-m10-gate", called_cmd)
+            self.assertIn("--kernel", called_cmd)
             self.assertIn("--dry-run", called_cmd)
 
 
