@@ -275,6 +275,17 @@
         pkgs = pinnedPkgs;
         curieFirecracker = curieSandbox.curie-firecracker;
       };
+      curieCyreneReadiness = import ./packages/curie-sandbox/cyrene-readiness.nix {
+        lib = nixpkgs.lib;
+        pkgs = pinnedPkgs;
+        curieAbiOracle = curieAbiOracle.curie-abi-oracle;
+        curieDistroOracle = curieDistroOracle.curie-distro-oracle;
+        curieRtBench = curieRtBench.curie-rt-bench;
+      };
+      curieQemuDebugWrapped = pinnedPkgs.writeShellScriptBin "curie-qemu-debug" ''
+        export CURIE_ZFS_ORACLE_BIN="''${CURIE_ZFS_ORACLE_BIN:-${curieZfsOracle.curie-zfs-oracle}/bin/curie-zfs-oracle}"
+        exec ${curieSandbox.curie-qemu-debug}/bin/curie-qemu-debug "$@"
+      '';
       cyreneSproutVerification = import ./tests/cyrene-sprout-eval.nix {
         pkgs = pinnedPkgs;
         inherit nixpkgs inputs system;
@@ -296,10 +307,10 @@
           curie-firecracker
           curie-firecracker-guest
           curie-firecracker-check
-          curie-qemu-debug
           curie-symbolize
           curie-zfs-sandbox
           ;
+        curie-qemu-debug = curieQemuDebugWrapped;
         inherit (mossNixosGuest)
           moss-nixos-squashfs
           moss-nixos-rootfs
@@ -334,6 +345,9 @@
           curie-distro-oracle-guest
           curie-distro-oracle-sample-rootfs
           ;
+        inherit (curieCyreneReadiness)
+          curie-cyrene-readiness
+          ;
         cyrene-sprout-ovmf-test = cyreneSproutVerification.ovmfTest;
         sprout-nixos-tool-elyld = cyreneSproutVerification.sproutNixosToolElyld;
       };
@@ -358,7 +372,7 @@
         };
         curie-qemu-debug = {
           type = "app";
-          program = "${curieSandbox.curie-qemu-debug}/bin/curie-qemu-debug";
+          program = "${curieQemuDebugWrapped}/bin/curie-qemu-debug";
         };
         curie-symbolize = {
           type = "app";
@@ -391,6 +405,10 @@
         curie-distro-oracle = {
           type = "app";
           program = "${curieDistroOracle.curie-distro-oracle}/bin/curie-distro-oracle";
+        };
+        curie-cyrene-readiness = {
+          type = "app";
+          program = "${curieCyreneReadiness.curie-cyrene-readiness}/bin/curie-cyrene-readiness";
         };
         cyrene-sprout-ovmf-test = {
           type = "app";

@@ -368,6 +368,50 @@ class QemuDebugTests(unittest.TestCase):
             finally:
                 moss_img.chmod(0o644)
 
+    def test_moss_zfs_boot_test_preset_virtio_and_nvme_dry_run(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            kernel = root / "moss.elf"
+            kernel.write_bytes(b"\x7fELF")
+
+            # 1. Default virtio attachment with auto-generated plain.img plan
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = cqd.main(["--kernel", str(kernel), "--moss-zfs-boot-test", "--dry-run"])
+            self.assertEqual(rc, 0)
+            plan = json.loads(buf.getvalue())
+            self.assertEqual(plan["mode"], "moss-zfs-boot-smoke")
+            self.assertIn("zfs_oracle_generate", plan)
+            cmd = plan["command"]
+            self.assertTrue(any("--automount=/zfs,zfs" in t for t in cmd))
+            self.assertIn("virtio-blk-pci,drive=zfs0", cmd)
+
+            # 2. Explicit --zfs-disk + --zfs-bus nvme skips zfs_oracle_generate
+            zimg = root / "plain.img"
+            zimg.write_bytes(b"ZFS")
+            zimg.chmod(0o444)
+            try:
+                buf2 = io.StringIO()
+                with redirect_stdout(buf2):
+                    rc2 = cqd.main(
+                        [
+                            "--kernel",
+                            str(kernel),
+                            "--moss-zfs-boot-test",
+                            "--zfs-disk",
+                            str(zimg),
+                            "--zfs-bus",
+                            "nvme",
+                            "--dry-run",
+                        ]
+                    )
+                self.assertEqual(rc2, 0)
+                plan2 = json.loads(buf2.getvalue())
+                self.assertNotIn("zfs_oracle_generate", plan2)
+                self.assertTrue(any("nvme,drive=zfs0,serial=CURIEZFS0" in t for t in plan2["command"]))
+            finally:
+                zimg.chmod(0o644)
+
 
 class GdbMossHelperTests(unittest.TestCase):
     def test_canonical_and_pf_error_decoding(self):

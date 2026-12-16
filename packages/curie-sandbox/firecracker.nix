@@ -263,6 +263,33 @@ let
         mkfs.ext4 -F -q -d rootfs "$out" 16M
       '';
 
+  zfsBootProbeBin = pkgs.pkgsStatic.stdenv.mkDerivation {
+    pname = "curie-zfs-boot-probe-guest-bin";
+    version = "0.1.0";
+    dontUnpack = true;
+    buildPhase = ''
+      $CC -O2 -Wall -Wextra -Werror -static ${./zfs_boot_probe_guest.c} -o curie-zfs-boot-probe-guest
+    '';
+    installPhase = ''
+      mkdir -p $out/bin
+      cp curie-zfs-boot-probe-guest $out/bin/curie-zfs-boot-probe-guest
+    '';
+  };
+
+  zfsBootMossRootfs =
+    runCommand "curie-zfs-boot-moss-rootfs.ext4"
+      {
+        nativeBuildInputs = [ pkgs.e2fsprogs ];
+      }
+      ''
+        mkdir -p rootfs/bin rootfs/sbin rootfs/dev rootfs/tmp rootfs/proc rootfs/sys rootfs/etc rootfs/zfs
+        chmod 1777 rootfs/tmp
+        cp ${zfsBootProbeBin}/bin/curie-zfs-boot-probe-guest rootfs/sbin/init
+        chmod 0755 rootfs/sbin/init
+        ln -s /sbin/init rootfs/bin/init
+        mkfs.ext4 -F -q -d rootfs "$out" 16M
+      '';
+
   qemuDebug = writeShellScriptBin "curie-qemu-debug" ''
     export PATH="${
       lib.makeBinPath (
@@ -276,6 +303,7 @@ let
     }:$PATH"
     export CURIE_GPU_INPUT_GUEST="''${CURIE_GPU_INPUT_GUEST:-${gpuInputGuest}}"
     export CURIE_GPU_INPUT_MOSS_ROOTFS="''${CURIE_GPU_INPUT_MOSS_ROOTFS:-${gpuInputMossRootfs}}"
+    export CURIE_ZFS_BOOT_MOSS_ROOTFS="''${CURIE_ZFS_BOOT_MOSS_ROOTFS:-${zfsBootMossRootfs}}"
     exec ${python3}/bin/python3 -B ${pyLib}/curie_qemu_debug.py --gdb-script ${pyLib}/gdb_moss.py "$@"
   '';
 
@@ -299,6 +327,7 @@ in
     gpuInputGuest
     gpuInputGuestBin
     gpuInputMossRootfs
+    zfsBootMossRootfs
     symbolizeCli
     zfsSandbox
     ;

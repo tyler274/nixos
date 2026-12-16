@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""Unified Cyrene Readiness & Compatibility Dashboard (`.#curie-cyrene-readiness`).
+
+Aggregates:
+  1. `.#curie-abi-oracle` (60-case POSIX/Linux/Proton/Wayland/pjdfstest ABI)
+  2. `.#curie-abi-oracle --capability-sandbox` (4-case M8.1/M8.2 capability/KVM/Landlock)
+  3. `.#curie-distro-oracle --distro-matrix all` (Debian, Fedora, Bazzite, CachyOS)
+  4. `.#curie-rt-bench` (`pi`/`dl`, `--segv-recovery`, `--cpu-features`)
+into one structured JSON summary report for Linux oracle or `--kernel <moss.elf>`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+from typing import Sequence
+
+
+def build_suite_commands(args: argparse.Namespace) -> dict[str, list[str]]:
+    cmds: dict[str, list[str]] = {}
+    kernel_args = ["--diff", "--kernel", str(Path(args.kernel).resolve())] if args.kernel else ["--linux-oracle"]
+    rt_kernel_args = ["--kernel", str(Path(args.kernel).resolve())] if args.kernel else ["--linux-oracle"]
+
+    if not args.skip_abi:
+        cmds["abi_oracle"] = [args.abi_oracle_bin, *kernel_args, "--quiet"]
+    if not args.skip_cap:
+        cmds["capability_sandbox"] = [args.abi_oracle_bin, "--capability-sandbox", *kernel_args, "--quiet"]
+    if not args.skip_distro:
+        cmds["distro_matrix"] = [args.distro_oracle_bin, "--distro-matrix", "all", *kernel_args, "--quiet"]
+    if not args.skip_rt:
+        cmds["rt_pi_dl"] = [args.rt_bench_bin, *rt_kernel_args, "--require-pi", "--require-deadline", "--quiet"]
+        cmds["rt_segv_recovery"] = [args.rt_bench_bin, *rt_kernel_args, "--segv-recovery", "--quiet"]
+        cmds["rt_cpu_features"] = [args.rt_bench_bin, *rt_kernel_args, "--cpu-features", "--quiet"]
+    return cmds
+
+
+def run_json_suite(name: str, cmd: Sequence[str]) -> dict:
+    proc = subprocess.run(list(cmd), capture_output=True, text=True)
+    payload: dict | None = None
+    if proc.stdout.strip():
+        try:
+            payload = json.loads(proc.stdout)
+        except json.JSONDecodeError:
+            idx = proc.stdout.find("{")
+            if idx >= 0:
+                try:
+                    payload = json.loads(proc.stdout[idx:])
+                except json.JSONDecodeError:
+                    payload = None
+    passed = (proc.returncode == 0) and (payload is not None) and bool(payload.get("passed", True))
+    return {
+        "suite": name,
+        "rc": proc.returncode,
+        "passed": passed,
+        "report": payload,
+        "stderr_tail": proc.stderr.splitlines()[-5:] if proc.stderr else [],
+    }
+
+
+def summarize_results(results: dict[str, dict], is_moss: bool) -> dict:
+    score: dict[str, object] = {}
+
+    if "abi_oracle" in results:
+        rep = results["abi_oracle"].get("report") or {}
+        if is_moss:
+            summ = (rep.get("diff") or {}).get("summary") or {}
+            score["abi_oracle"] = {
+                "passed": summ.get("target_passed"),
+                "total": summ.get("target_total"),
+                "linux_passed": summ.get("linux_passed"),
+                "regressions": summ.get("regressions"),
+            }
+        else:
+            lin = rep.get("linux") or {}
+            score["abi_oracle"] = {"passed": lin.get("passed"), "total": lin.get("total")}
+
+    if "capability_sandbox" in results:
+        rep = results["capability_sandbox"].get("report") or {}
+        if is_moss:
+            summ = (rep.get("diff") or {}).get("summary") or {}
+            score["capability_sandbox"] = {
+                "passed": summ.get("target_passed"),
+                "total": summ.get("target_total"),
+                "linux_passed": summ.get("linux_passed"),
+            }
+        else:
+            lin = rep.get("linux") or {}
+            score["capability_sandbox"] = {"passed": lin.get("passed"), "total": lin.get("total")}
+
+    if "distro_matrix" in results:
+        rep = results["distro_matrix"].get("report") or {}
+        if is_moss:
+            moss_d = rep.get("moss") or {}
+            lin_d = rep.get("linux") or {}
+            score["distro_matrix"] = {
+                "passed": moss_d.get("passed"),
+                "gaps": moss_d.get("gaps"),
+                "total": moss_d.get("total"),
+                "linux_passed": lin_d.get("passed"),
+            }
+        else:
+            lin_d = rep.get("linux") or {}
+            score["distro_matrix"] = {"passed": lin_d.get("passed"), "total": lin_d.get("total")}
+
+    rt_keys = [k for k in ("rt_pi_dl", "rt_segv_recovery", "rt_cpu_features") if k in results]
+    if rt_keys:
+        score["rt_bench"] = {k: results[k]["passed"] for k in rt_keys}
+
+    suites_passed = sum(1 for r in results.values() if r["passed"])
+    score["suites_passed"] = suites_passed
+    score["suites_total"] = len(results)
+    return {
+        "schema_version": 1,
+        "target": "moss" if is_moss else "linux-oracle",
+        "overall_passed": suites_passed == len(results),
+        "score": score,
+        "suites": results,
+    }
+
+
+def build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--kernel", default=None, help="Optional Moss kernel ELF (runs differential/Moss mode)")
+    ap.add_argument("--abi-oracle-bin", default=os.environ.get("CURIE_ABI_ORACLE_BIN", "curie-abi-oracle"))
+    ap.add_argument("--distro-oracle-bin", default=os.environ.get("CURIE_DISTRO_ORACLE_BIN", "curie-distro-oracle"))
+    ap.add_argument("--rt-bench-bin", default=os.environ.get("CURIE_RT_BENCH_BIN", "curie-rt-bench"))
+    ap.add_argument("--skip-abi", action="store_true", help="Skip 60-case ABI oracle")
+    ap.add_argument("--skip-cap", action="store_true", help="Skip 4-case capability sandbox oracle")
+    ap.add_argument("--skip-distro", action="store_true", help="Skip 4-distro profile matrix")
+    ap.add_argument("--skip-rt", action="store_true", help="Skip RT bench / SEGV / CPU features")
+    ap.add_argument("--out", default=None, help="Optional path to write full JSON dashboard report")
+    ap.add_argument("--quiet", action="store_true", help="Accepted for CLI parity")
+    ap.add_argument("--dry-run", action="store_true", help="Print command plan JSON and exit 0")
+    return ap
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    ap = build_parser()
+    args = ap.parse_args(argv)
+    cmds = build_suite_commands(args)
+
+    if args.dry_run:
+        print(
+            json.dumps(
+                {
+                    "dry_run": True,
+                    "target": "moss" if args.kernel else "linux-oracle",
+                    "commands": cmds,
+                },
+                indent=2,
+            )
+        )
+        return 0
+
+    results = {name: run_json_suite(name, cmd) for name, cmd in cmds.items()}
+    summary = summarize_results(results, is_moss=bool(args.kernel))
+    rendered = json.dumps(summary, indent=2) + "\n"
+    if args.out:
+        out_p = Path(args.out)
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        out_p.write_text(rendered, encoding="utf-8")
+    try:
+        os.set_blocking(sys.stdout.fileno(), True)
+    except OSError:
+        pass
+    print(rendered, end="")
+    return 0 if summary["overall_passed"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

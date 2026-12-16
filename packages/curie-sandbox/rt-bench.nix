@@ -182,6 +182,33 @@ let
     comp = "zstd -Xcompression-level 3";
   };
 
+  rtBenchStaticBin = pkgs.pkgsStatic.stdenv.mkDerivation {
+    pname = "curie-rt-bench-guest-static";
+    version = "0.1.0";
+    dontUnpack = true;
+    buildPhase = ''
+      $CC -O2 -Wall -Wextra -Werror -static -pthread ${./rt_bench_guest.c} -o curie-rt-bench-guest -lrt
+    '';
+    installPhase = ''
+      mkdir -p $out/bin
+      cp curie-rt-bench-guest $out/bin/curie-rt-bench-guest
+    '';
+  };
+
+  mossRootfs =
+    pkgs.runCommand "curie-rt-bench-moss-rootfs.ext4"
+      {
+        nativeBuildInputs = [ pkgs.e2fsprogs ];
+      }
+      ''
+        mkdir -p rootfs/bin rootfs/sbin rootfs/dev rootfs/tmp rootfs/proc rootfs/sys rootfs/etc
+        chmod 1777 rootfs/tmp
+        cp ${rtBenchStaticBin}/bin/curie-rt-bench-guest rootfs/sbin/init
+        chmod 0755 rootfs/sbin/init
+        ln -s /sbin/init rootfs/bin/init
+        mkfs.ext4 -F -q -d rootfs "$out" 16M
+      '';
+
   guest = pkgs.runCommand "curie-rt-bench-guest" { } ''
     mkdir -p $out
     ln -s ${kernel.dev}/vmlinux $out/vmlinux
@@ -198,6 +225,7 @@ let
       ]
     }:$PATH"
     export CURIE_RT_BENCH_GUEST="''${CURIE_RT_BENCH_GUEST:-${guest}}"
+    export CURIE_RT_BENCH_MOSS_ROOTFS="''${CURIE_RT_BENCH_MOSS_ROOTFS:-${mossRootfs}}"
     export CURIE_FC_RUNNER="''${CURIE_FC_RUNNER:-${curieFirecracker}/bin/curie-firecracker}"
     exec ${pkgs.python3}/bin/python3 -B ${./curie_rt_bench.py} "$@"
   '';

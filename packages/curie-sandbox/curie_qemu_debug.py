@@ -385,6 +385,21 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     ap.add_argument(
+        "--moss-zfs-boot-test",
+        action="store_true",
+        help=(
+            "ZFS-M3b live QEMU ZFS mount/boot test: attaches --zfs-disk (or generates "
+            "plain.img via curie-zfs-oracle) on --zfs-bus {virtio,nvme}, stages ZFS "
+            "probe rootfs, appends --automount=/zfs,zfs, and runs sentinel capture"
+        ),
+    )
+    ap.add_argument("--zfs-boot-moss-rootfs", default=os.environ.get("CURIE_ZFS_BOOT_MOSS_ROOTFS"))
+    ap.add_argument(
+        "--zfs-oracle-bin",
+        default=os.environ.get("CURIE_ZFS_ORACLE_BIN", "curie-zfs-oracle"),
+        help="Path to curie-zfs-oracle binary for --moss-zfs-boot-test (when --zfs-disk is omitted)",
+    )
+    ap.add_argument(
         "--linux-oracle",
         action="store_true",
         help="Use pinned Linux 6.18.67 guest with --gpu-input-oracle instead of --kernel",
@@ -469,10 +484,23 @@ def main(argv: Sequence[str] | None = None) -> int:
             ap.error("--kernel is required unless --gpu-input-oracle --linux-oracle is passed")
         kernel = Path(args.kernel)
 
+    if args.moss_zfs_boot_test:
+        for tok in ("init=/sbin/init", "--automount=/dev,devfs", "--automount=/zfs,zfs"):
+            if tok not in boot_args:
+                boot_args = f"{boot_args} {tok}".strip()
+        if rw_rootfs_path is None and args.zfs_boot_moss_rootfs:
+            rw_rootfs_path = Path(args.zfs_boot_moss_rootfs)
+            stage_ro_moss_rootfs = True
+
     if args.extra_boot_args:
         boot_args = f"{boot_args} {args.extra_boot_args}".strip()
 
-    smoke_mode = (args.moss_pcie_test or args.moss_nvme_gpu_test or args.gpu_input_oracle) and not args.gdb
+    smoke_mode = (
+        args.moss_pcie_test
+        or args.moss_nvme_gpu_test
+        or args.gpu_input_oracle
+        or args.moss_zfs_boot_test
+    ) and not args.gdb
 
     temp_dir: tempfile.TemporaryDirectory[str] | None = None
     try:
@@ -488,9 +516,31 @@ def main(argv: Sequence[str] | None = None) -> int:
                     fh.truncate(size_bytes)
 
         zfs_path = Path(args.zfs_disk) if args.zfs_disk else None
-        if zfs_path is not None and not args.dry_run and not zfs_path.exists():
-            sys.stderr.write(f"curie-qemu-debug: --zfs-disk path does not exist: {zfs_path}\n")
-            return 2
+        zfs_oracle_cmd: list[str] | None = None
+        if args.moss_zfs_boot_test and zfs_path is None:
+            if temp_dir is None:
+                temp_dir = tempfile.TemporaryDirectory(prefix="curie-qemu-debug.")
+            zfs_out_dir = Path(temp_dir.name) / "zfs-fixtures"
+            zfs_oracle_cmd = [args.zfs_oracle_bin, "generate", "--suite", "m1", "--out", str(zfs_out_dir)]
+            if not args.dry_run:
+                if shutil.which(args.zfs_oracle_bin) is None and not Path(args.zfs_oracle_bin).is_file():
+                    sys.stderr.write(
+                        f"curie-qemu-debug: curie-zfs-oracle binary not found: {args.zfs_oracle_bin} (or pass --zfs-disk)\n"
+                    )
+                    return 125
+                subprocess.run(zfs_oracle_cmd, check=True)
+            zfs_path = zfs_out_dir / "plain.img"
+        elif zfs_path is not None:
+            if not args.dry_run and not zfs_path.exists():
+                sys.stderr.write(f"curie-qemu-debug: --zfs-disk path does not exist: {zfs_path}\n")
+                return 2
+            if not args.dry_run and zfs_path.is_file():
+                if temp_dir is None:
+                    temp_dir = tempfile.TemporaryDirectory(prefix="curie-qemu-debug.")
+                staged_zfs = Path(temp_dir.name) / "zfs0.img"
+                shutil.copyfile(zfs_path, staged_zfs)
+                os.chmod(staged_zfs, 0o600)
+                zfs_path = staged_zfs
 
         if stage_ro_moss_rootfs and rw_rootfs_path is not None and not args.dry_run:
             if not rw_rootfs_path.is_file():
@@ -532,6 +582,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.dry_run:
             if args.gpu_input_oracle and smoke_mode:
                 mode_name = "gpu-input-oracle-linux" if (args.linux_oracle or not args.kernel) else "gpu-input-oracle-moss"
+            elif args.moss_zfs_boot_test and smoke_mode:
+                mode_name = "moss-zfs-boot-smoke"
             elif args.moss_nvme_gpu_test and smoke_mode:
                 mode_name = "moss-nvme-gpu-smoke"
             elif smoke_mode:
@@ -543,6 +595,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "iommu": iommu,
                 "command": cmd,
             }
+            if zfs_oracle_cmd is not None:
+                payload["zfs_oracle_generate"] = zfs_oracle_cmd
             if zfs_path is not None:
                 payload["zfs_disk"] = str(zfs_path.resolve())
                 payload["zfs_bus"] = args.zfs_bus
