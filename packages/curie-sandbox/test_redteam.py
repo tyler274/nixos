@@ -111,6 +111,13 @@ class RedteamTests(unittest.TestCase):
             self.assertFalse(res_fail["passed"])
             self.assertEqual(res_fail["summary"]["regressions"], 1)
 
+    def test_race_torture_keeps_its_own_skip_policy(self):
+        case = "race_mmap_mprotect_munmap_torture"
+        moss = {"passed": 1, "total": 1, "cases": [{"name": case, "status": "pass"}]}
+        linux = {"passed": 0, "total": 1, "cases": [{"name": case, "status": "skip"}]}
+        diff = crt.compare_with_ratchet(moss, {"cases": {case: "pass"}}, linux, race_torture=True)
+        self.assertTrue(diff["passed"])
+
     def test_repo_security_ratchet_valid(self):
         rat_path = Path(__file__).resolve().with_name("security-ratchet.json")
         data = json.loads(rat_path.read_text(encoding="utf-8"))

@@ -101,9 +101,15 @@ class CurieCyreneReadinessTests(unittest.TestCase):
         moss = {"passed": ratchet["passed"], "total": ratchet["total"], "cases": [
             {"name": name, "status": status} for name, status in ratchet["cases"].items()
         ]}
-        linux = {"passed": 25, "total": 26, "cases": [
-            {"name": name, "status": "pass" if i else "skip"} for i, name in enumerate(ratchet["cases"])
-        ]}
+        kvm = "kvm_invalid_memslot_and_kptr_uaccess"
+        other = "noexec_mount_mmap_exec_denied"
+
+        def reference(skipped):
+            return {"passed": 26 - len(skipped), "total": 26, "cases": [
+                {"name": name, "status": "skip" if name in skipped else "pass"} for name in ratchet["cases"]
+            ]}
+
+        linux = reference({kvm})
 
         def run(report, is_moss=False):
             args = ["--skip-abi", "--skip-cap", "--skip-distro", "--skip-rt", "--include-redteam"]
@@ -118,6 +124,18 @@ class CurieCyreneReadinessTests(unittest.TestCase):
             self.assertEqual(rc, 0 if summary["overall_passed"] else 1)
             return summary
 
+        for skipped, allowed in ((set(), True), ({kvm}, True), ({other}, False),
+                                 ({kvm, other}, False), (set(ratchet["cases"]), False)):
+            with self.subTest(skipped=skipped):
+                ref = reference(skipped)
+                diff = crt.compare_with_ratchet(moss, ratchet, ref)
+                envelope = {"passed": True, "linux": ref}
+                self.assertEqual(run(envelope)["overall_passed"], allowed)
+                # Even a stale runner claiming success must not mask invalid Linux skips.
+                envelope.update(moss=moss, diff={**diff, "passed": True})
+                self.assertEqual(run(envelope, is_moss=True)["overall_passed"], allowed)
+                self.assertEqual(diff["passed"], allowed)
+
         report = {"passed": True, "linux": linux}
         summary = run(report)
         self.assertTrue(summary["overall_passed"])
@@ -128,7 +146,7 @@ class CurieCyreneReadinessTests(unittest.TestCase):
         self.assertFalse(run({"linux": linux})["overall_passed"])
         self.assertFalse(run({**report, "linux": {**linux, "passed": 26}})["overall_passed"])
 
-        failed = {**linux, "cases": [{**linux["cases"][0], "status": "fail"}, *linux["cases"][1:]]}
+        failed = {**linux, "cases": [{**c, "status": "fail"} if c["name"] == kvm else c for c in linux["cases"]]}
         self.assertFalse(run({**report, "linux": failed})["overall_passed"])
 
         diff = crt.compare_with_ratchet(moss, ratchet, linux)

@@ -20,7 +20,7 @@ import subprocess
 import sys
 from typing import Sequence
 
-from curie_redteam import compare_with_ratchet
+from curie_redteam import compare_with_ratchet, linux_reference_error
 
 
 def build_suite_commands(args: argparse.Namespace) -> dict[str, list[str]]:
@@ -75,16 +75,21 @@ def build_suite_commands(args: argparse.Namespace) -> dict[str, list[str]]:
 
 
 def check_redteam_coverage(report: dict, *, is_moss: bool) -> str | None:
-    # Check the inventory, not a new pass threshold: Linux can skip cases and
-    # the differential runner already enforces the committed Moss ratchet.
     ratchet = Path(os.environ.get("CURIE_REDTEAM_RATCHET", Path(__file__).with_name("security-ratchet.json")))
     baseline = json.loads(ratchet.read_text(encoding="utf-8"))
     expected = set(baseline["cases"])
+    if len(expected) != 26:
+        return "Expected 26 cases in the security ratchet"
     targets = ("linux", "moss") if is_moss else ("linux",)
     for target in targets:
         result = report.get(target)
         if not isinstance(result, dict) or not isinstance(result.get("cases"), list):
             return f"Missing {target} conformance cases"
+        if target == "linux":
+            error = linux_reference_error(result, expected)
+            if error:
+                return error
+            continue
         cases = result["cases"]
         names = {c["name"] for c in cases if isinstance(c, dict) and isinstance(c.get("name"), str)}
         if not expected or names != expected or len(cases) != len(expected) or result.get("total") != len(expected):
@@ -94,8 +99,6 @@ def check_redteam_coverage(report: dict, *, is_moss: bool) -> str | None:
             return f"Invalid {target} conformance status"
         if result.get("passed") != statuses.count("pass"):
             return f"Inconsistent {target} conformance pass count"
-        if target == "linux" and "fail" in statuses:
-            return "Linux conformance failed"
     if is_moss:
         diff = report.get("diff")
         comparison = compare_with_ratchet(report["moss"], baseline, report["linux"])

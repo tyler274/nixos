@@ -35,10 +35,30 @@ def index_cases(report: dict) -> dict[str, dict]:
     return {c["name"]: c for c in (report.get("cases") or []) if isinstance(c, dict) and "name" in c}
 
 
+def linux_reference_error(report: dict, expected: set[str] | None = None) -> str | None:
+    # The standard Firecracker initrd omits KVM. No other skip is expected.
+    cases = report.get("cases")
+    total = len(expected) if expected else 26
+    if not isinstance(cases, list) or len(cases) != total or report.get("total") != total:
+        return f"Expected {total} Linux conformance cases"
+    names = {c["name"] for c in cases if isinstance(c, dict) and isinstance(c.get("name"), str)}
+    if len(names) != total or (expected is not None and names != expected):
+        return f"Expected {total} distinct Linux conformance cases matching the inventory"
+    skipped = [c["name"] for c in cases if c.get("status") == "skip"]
+    if skipped and skipped != ["kvm_invalid_memslot_and_kptr_uaccess"]:
+        return "Unexpected Linux conformance skips: " + ", ".join(skipped)
+    passed = sum(c.get("status") == "pass" for c in cases)
+    if passed != total - len(skipped) or report.get("passed") != passed:
+        return "Expected all Linux cases to pass except an optional KVM skip"
+    return None
+
+
 def compare_with_ratchet(
     target_report: dict,
     ratchet: dict,
     linux_report: dict | None = None,
+    *,
+    race_torture: bool = False,
 ) -> dict:
     target_cases = index_cases(target_report)
     linux_cases = index_cases(linux_report) if linux_report is not None else None
@@ -46,6 +66,10 @@ def compare_with_ratchet(
 
     linux_failures: list[str] = []
     if linux_cases is not None:
+        if not race_torture:
+            error = linux_reference_error(linux_report, set(ratchet_cases) or None)
+            if error:
+                linux_failures.append(error)
         for name, c in sorted(linux_cases.items()):
             if c.get("status") not in ("pass", "skip"):
                 linux_failures.append(f"{name}: {c.get('detail', 'failed')} (errno={c.get('errno')}, sig={c.get('signal')})")
@@ -333,7 +357,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 }
             elif args.ratchet and Path(args.ratchet).is_file():
                 ratchet_data = json.loads(Path(args.ratchet).read_text(encoding="utf-8"))
-            diff = compare_with_ratchet(moss_report, ratchet_data, linux_report=linux_report)
+            diff = compare_with_ratchet(moss_report, ratchet_data, linux_report=linux_report, race_torture=args.race_torture)
             if args.race_torture and not ratchet_data["cases"]:
                 diff["passed"] = False
             if args.race_torture:
@@ -359,6 +383,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 for n, c in sorted(linux_cases.items())
                 if c.get("status") not in ("pass", "skip")
             ]
+            if not args.race_torture:
+                error = linux_reference_error(linux_report)
+                if error:
+                    linux_failures.append(error)
             envelope = {
                 "mode": "race-torture" if args.race_torture else "linux-oracle",
                 "passed": len(linux_failures) == 0,
