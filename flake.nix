@@ -269,6 +269,11 @@
         pkgs = pinnedPkgs;
         curieFirecracker = curieSandbox.curie-firecracker;
       };
+      curieDistroOracle = import ./packages/curie-sandbox/distro-oracle.nix {
+        lib = nixpkgs.lib;
+        pkgs = pinnedPkgs;
+        curieFirecracker = curieSandbox.curie-firecracker;
+      };
       cyreneSproutVerification = import ./tests/cyrene-sprout-eval.nix {
         pkgs = pinnedPkgs;
         inherit nixpkgs inputs system;
@@ -323,6 +328,11 @@
           curie-abi-oracle-guest-bin
           curie-abi-oracle-moss-rootfs
           ;
+        inherit (curieDistroOracle)
+          curie-distro-oracle
+          curie-distro-oracle-guest
+          curie-distro-oracle-sample-rootfs
+          ;
         cyrene-sprout-ovmf-test = cyreneSproutVerification.ovmfTest;
         sprout-nixos-tool-elyld = cyreneSproutVerification.sproutNixosToolElyld;
       };
@@ -376,6 +386,10 @@
         curie-abi-oracle = {
           type = "app";
           program = "${curieAbiOracle.curie-abi-oracle}/bin/curie-abi-oracle";
+        };
+        curie-distro-oracle = {
+          type = "app";
+          program = "${curieDistroOracle.curie-distro-oracle}/bin/curie-distro-oracle";
         };
         cyrene-sprout-ovmf-test = {
           type = "app";
