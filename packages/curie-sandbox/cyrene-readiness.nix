@@ -7,6 +7,7 @@
   curieRtBench,
   curieQemuDebug,
   curiePerfBench,
+  curieRedteam,
 }:
 
 let
@@ -18,6 +19,7 @@ let
         curieRtBench
         curieQemuDebug
         curiePerfBench
+        curieRedteam
         pkgs.python3
         pkgs.coreutils
       ]
@@ -27,6 +29,7 @@ let
     export CURIE_RT_BENCH_BIN="''${CURIE_RT_BENCH_BIN:-${curieRtBench}/bin/curie-rt-bench}"
     export CURIE_QEMU_DEBUG_BIN="''${CURIE_QEMU_DEBUG_BIN:-${curieQemuDebug}/bin/curie-qemu-debug}"
     export CURIE_PERF_BENCH_BIN="''${CURIE_PERF_BENCH_BIN:-${curiePerfBench}/bin/curie-perf-bench}"
+    export CURIE_REDTEAM_BIN="''${CURIE_REDTEAM_BIN:-${curieRedteam}/bin/curie-redteam}"
     exec ${pkgs.python3}/bin/python3 -B ${./curie_cyrene_readiness.py} "$@"
   '';
 in

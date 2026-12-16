@@ -1,0 +1,86 @@
+"""Offline unit tests for curie_redteam and security-ratchet.json."""
+
+from contextlib import redirect_stdout
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+import curie_redteam as crt
+
+SAMPLE_LINUX = (
+    'CURIE_REDTEAM_JSON={"sysname":"Linux","release":"6.18.67","machine":"x86_64","passed":2,"total":2,"cases":['
+    '{"name":"uaccess_noncanonical_and_kernel_ptr_efault","category":"uaccess","status":"pass","errno":0,"signal":0,"detail":"ok"},'
+    '{"name":"nx_and_guard_page_fault_isolation","category":"mm","status":"pass","errno":0,"signal":0,"detail":"ok"}]}\n'
+)
+
+SAMPLE_MOSS = (
+    'CURIE_REDTEAM_JSON={"sysname":"Moss","release":"6.12.0","machine":"x86_64","passed":2,"total":2,"cases":['
+    '{"name":"uaccess_noncanonical_and_kernel_ptr_efault","category":"uaccess","status":"pass","errno":0,"signal":0,"detail":"ok"},'
+    '{"name":"nx_and_guard_page_fault_isolation","category":"mm","status":"pass","errno":0,"signal":0,"detail":"ok"}]}\n'
+)
+
+
+class RedteamTests(unittest.TestCase):
+    def test_parse_and_ratchet_regression_detection(self):
+        lin = crt.parse_redteam_json(SAMPLE_LINUX)
+        moss = crt.parse_redteam_json(SAMPLE_MOSS)
+        assert lin is not None and moss is not None
+
+        ratchet = crt.build_ratchet_payload(moss, lin)
+        ok = crt.compare_with_ratchet(moss, ratchet, linux_report=lin)
+        self.assertTrue(ok["passed"])
+        self.assertEqual(ok["summary"]["regressions"], 0)
+
+        regressed = json.loads(json.dumps(moss))
+        regressed["cases"][0]["status"] = "fail"
+        bad = crt.compare_with_ratchet(regressed, ratchet, linux_report=lin)
+        self.assertFalse(bad["passed"])
+        self.assertEqual(bad["summary"]["regressions"], 1)
+
+    def test_cli_dry_run_and_repro_bundle(self):
+        with self.assertRaises(SystemExit):
+            crt.main(["--diff", "--dry-run"])
+
+        with tempfile.TemporaryDirectory() as td:
+            guest = Path(td) / "guest"
+            guest.mkdir()
+            moss = Path(td) / "moss.elf"
+            rootfs = Path(td) / "moss.ext4"
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = crt.main(
+                    [
+                        "--diff",
+                        "--guest-dir",
+                        str(guest),
+                        "--moss-rootfs",
+                        str(rootfs),
+                        "--kernel",
+                        str(moss),
+                        "--dry-run",
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            plan = json.loads(buf.getvalue())
+            self.assertTrue(plan["dry_run"])
+            self.assertTrue(plan["run_linux"])
+            self.assertTrue(plan["run_moss"])
+
+            bdir = Path(td) / "repro"
+            ns = crt.build_parser().parse_args(["--linux-oracle", "--repro-bundle", str(bdir), "--archive-always"])
+            crt._write_repro_bundle(bdir, ns, {"mode": "linux-oracle", "passed": True}, True)
+            self.assertTrue((bdir / "manifest.json").is_file())
+            self.assertTrue((bdir / "report.json").is_file())
+            self.assertTrue((bdir / "replay.sh").is_file())
+
+    def test_repo_security_ratchet_valid(self):
+        rat_path = Path(__file__).resolve().with_name("security-ratchet.json")
+        data = json.loads(rat_path.read_text(encoding="utf-8"))
+        self.assertEqual(data.get("schema_version"), 1)
+        self.assertIn("cases", data)
+
+
+if __name__ == "__main__":
+    unittest.main()

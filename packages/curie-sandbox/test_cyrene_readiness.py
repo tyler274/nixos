@@ -114,7 +114,7 @@ class CurieCyreneReadinessTests(unittest.TestCase):
                 rc = ccr.main(["--cyrene-m10-gate", "--kernel", str(moss), "--dry-run"])
             self.assertEqual(rc, 0)
             plan = json.loads(buf.getvalue())
-            for key in ("abi_oracle", "capability_sandbox", "distro_matrix", "rt_pi_dl", "zfs_boot_virtio", "zfs_boot_nvme", "zfs_boot_rw", "gpu_input", "nested_vmm", "perf_bench", "desktop_runtime"):
+            for key in ("abi_oracle", "capability_sandbox", "distro_matrix", "rt_pi_dl", "zfs_boot_virtio", "zfs_boot_nvme", "zfs_boot_rw", "gpu_input", "nested_vmm", "perf_bench", "desktop_runtime", "redteam"):
                 self.assertIn(key, plan["commands"])
 
 

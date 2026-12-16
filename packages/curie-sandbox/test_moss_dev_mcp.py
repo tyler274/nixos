@@ -30,6 +30,7 @@ class MossDevMcpTests(unittest.TestCase):
                 "inspect_repro_bundle",
                 "inspect_mosstrace",
                 "inspect_perf_report",
+                "run_redteam_suite",
             },
         )
 
@@ -254,6 +255,17 @@ class MossDevMcpTests(unittest.TestCase):
             )
             assert bad_resp is not None
             self.assertTrue(bad_resp["result"]["isError"])
+
+            bad_rt = mcp.handle_jsonrpc_request(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 18,
+                    "method": "tools/call",
+                    "params": {"name": "run_redteam_suite", "arguments": {"repro_bundle": "../escape", "dry_run": True}},
+                }
+            )
+            assert bad_rt is not None
+            self.assertTrue(bad_rt["result"]["isError"])
 
 
 if __name__ == "__main__":
