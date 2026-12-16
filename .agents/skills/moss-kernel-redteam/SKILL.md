@@ -19,19 +19,22 @@ nix run .#curie-redteam -- --diff \
   --kernel /path/to/moss \
   --repro-bundle /tmp/redteam-repro \
   --archive-always
+nix run .#curie-redteam -- --race-torture --diff --kernel /path/to/moss
+nix run .#curie-chaos-monkey -- --mode zfs-raidz --quiet
 ```
 
-Checks enforced against pinned Linux `6.18.67` and `security-ratchet.json`:
-- `uaccess_noncanonical_and_kernel_ptr_efault` (non-canonical & higher-half `EFAULT`)
-- `nx_and_guard_page_fault_isolation` (W^X / NX execute & `PROT_NONE` guard `SIGSEGV`)
-- `pr_set_dumpable_ptrace_vm_readv_isolation` (`PR_SET_DUMPABLE=0` anti-dump)
-- `proc_kallsyms_and_kptr_scrubbing` (no unprivileged `0xffffffff...` kptr leaks)
-- `unprivileged_setuid_cap_seccomp_containment` (`setuid(0)` `EPERM` + `seccomp` BPF)
-- `concurrent_double_fetch_toctou_stress` (concurrent user-buffer mutation race)
+22 probes enforced against pinned Linux `6.18.67` and `security-ratchet.json` (`known_gaps: []`):
+- `uaccess_noncanonical_and_kernel_ptr_efault`, `iovec_count_and_size_overflow_einval`
+- `nx_and_guard_page_fault_isolation`, `memfd_seal_write_shrink_enforced`, `shm_tmpfs_zero_fill_no_stale_data`
+- `pr_set_dumpable_ptrace_vm_readv_isolation`, `futex_unaligned_uaddr_einval`
+- `proc_kallsyms_and_kptr_scrubbing`, `kmsg_syslog_kptr_leak_blocked`, `proc_maps_stat_no_kernel_addr_leak`, `prctl_speculation_ctrl_and_vuln_hygiene`
+- `unprivileged_setuid_cap_seccomp_containment`, `seccomp_x32_and_upper_nr_abi_confusion`, `seccomp_monotone_filter_stacking`
+- `userns_root_uid_map_and_cross_pid_denied`, `perf_event_syswide_and_cross_pid_denied`, `mount_ns_private_isolation`, `cloexec_execve_fd_leak_prevented`
+- `rlimit_nofile_enforced`, `large_fd_dos_bounds_enforced`, `concurrent_double_fetch_toctou_stress`, `kvm_invalid_memslot_and_kptr_uaccess`
 
 ## 3. Triage & Time-Travel Diagnosis
 
-- Inspect `/tmp/redteam-repro/{manifest.json,report.json,replay.sh}` via `curie-moss-dev-mcp` (`inspect_repro_bundle`).
+- Inspect `/tmp/redteam-repro/{manifest.json,report.json,replay.sh}` via `curie-moss-dev-mcp` (`inspect_repro_bundle`, `triage_security_repro`, `diff_repro_bundles`, `run_cyrene_readiness`).
 - Capture `.mosstrace` / `moss-wire` telemetry and inspect with `moss-ttd` (`export-perfetto`, `reverse-watch`) or `curie-qemu-debug --gdb` (`gdb_moss.py`).
 
 ## 4. Regression Lock-In
