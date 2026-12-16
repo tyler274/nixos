@@ -1,0 +1,192 @@
+"""Offline unit tests for moss_dev_mcp stdio JSON-RPC 2.0 server and path validation."""
+
+from contextlib import redirect_stdout
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+import moss_dev_mcp as mcp
+
+
+class MossDevMcpTests(unittest.TestCase):
+    def test_initialize_tools_list_and_notification(self):
+        init_resp = mcp.handle_jsonrpc_request({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+        assert init_resp is not None
+        self.assertEqual(init_resp["result"]["serverInfo"]["name"], "curie-moss-dev-mcp")
+        self.assertIsNone(mcp.handle_jsonrpc_request({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+
+        list_resp = mcp.handle_jsonrpc_request({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+        assert list_resp is not None
+        names = {t["name"] for t in list_resp["result"]["tools"]}
+        self.assertEqual(
+            names,
+            {
+                "run_abi_oracle",
+                "run_perf_bench",
+                "run_qemu_debug_probe",
+                "verify_zfs_image",
+                "inspect_repro_bundle",
+                "inspect_mosstrace",
+            },
+        )
+
+    def test_fail_closed_path_validation(self):
+        for bad in ("", "../etc/passwd", "/tmp/a\x00b", "/var/lib/sbctl/keys/db.key", "/tmp/secret.pem", "/tmp/.env"):
+            with self.assertRaises(mcp.ValidationError):
+                mcp.validate_safe_path(bad, must_exist=False)
+
+        resp = mcp.handle_jsonrpc_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {"name": "inspect_repro_bundle", "arguments": {"bundle_dir": "../escape"}},
+            }
+        )
+        assert resp is not None
+        self.assertTrue(resp["result"]["isError"])
+        self.assertIn("ValidationError", resp["result"]["content"][0]["text"])
+
+    def test_inspect_repro_bundle_and_mosstrace(self):
+        with tempfile.TemporaryDirectory() as td:
+            bdir = Path(td) / "bundle"
+            bdir.mkdir()
+            (bdir / "manifest.json").write_text(json.dumps({"seed": 7, "passed": False}), encoding="utf-8")
+            (bdir / "report.json").write_text(json.dumps({"matched": False}), encoding="utf-8")
+            (bdir / "replay.sh").write_text("#!/bin/sh\necho replay\n", encoding="utf-8")
+
+            r_resp = mcp.handle_jsonrpc_request(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 4,
+                    "method": "tools/call",
+                    "params": {"name": "inspect_repro_bundle", "arguments": {"bundle_dir": str(bdir)}},
+                }
+            )
+            assert r_resp is not None
+            self.assertFalse(r_resp["result"]["isError"])
+            payload = json.loads(r_resp["result"]["content"][0]["text"])
+            self.assertEqual(payload["manifest"]["seed"], 7)
+
+            trace_p = Path(td) / "sample.mosstrace"
+            trace_p.write_bytes(b"\x01" * 80)
+            t_resp = mcp.handle_jsonrpc_request(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 5,
+                    "method": "tools/call",
+                    "params": {"name": "inspect_mosstrace", "arguments": {"trace_path": str(trace_p)}},
+                }
+            )
+            assert t_resp is not None
+            self.assertFalse(t_resp["result"]["isError"])
+            t_payload = json.loads(t_resp["result"]["content"][0]["text"])
+            self.assertEqual(t_payload["record_count"], 2)
+            self.assertEqual(t_payload["trailing_bytes"], 0)
+
+    def test_framed_and_newline_stdio_roundtrip(self):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            self.assertEqual(mcp.main(["--list-tools"]), 0)
+        self.assertIn("run_abi_oracle", buf.getvalue())
+
+        req_bytes = json.dumps({"jsonrpc": "2.0", "id": 9, "method": "ping"}).encode("utf-8")
+        framed_in = io.BytesIO(f"Content-Length: {len(req_bytes)}\r\n\r\n".encode("ascii") + req_bytes)
+        msg, framed = mcp._read_message(framed_in)
+        self.assertTrue(framed)
+        assert msg is not None
+        self.assertEqual(msg["method"], "ping")
+
+    def test_symlink_escape_and_hardened_secret_paths(self):
+        for bad in (
+            "/tmp/.env.local",
+            "/proc/self/environ",
+            "/home/user/.ssh/authorized_keys",
+            "/tmp/id_ecdsa",
+            "/tmp/id_dsa",
+        ):
+            with self.assertRaises(mcp.ValidationError):
+                mcp.validate_safe_path(bad, must_exist=False)
+
+        with tempfile.TemporaryDirectory() as td:
+            outside = Path(td) / "outside.txt"
+            outside.write_text("secret", encoding="utf-8")
+            bdir = Path(td) / "bundle"
+            bdir.mkdir()
+            (bdir / "manifest.json").write_text("{}", encoding="utf-8")
+            (bdir / "report.json").write_text("{}", encoding="utf-8")
+            (bdir / "replay.sh").symlink_to(outside)
+
+            resp = mcp.handle_jsonrpc_request(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 10,
+                    "method": "tools/call",
+                    "params": {"name": "inspect_repro_bundle", "arguments": {"bundle_dir": str(bdir)}},
+                }
+            )
+            assert resp is not None
+            self.assertTrue(resp["result"]["isError"])
+            self.assertIn("escapes bundle_dir", resp["result"]["content"][0]["text"])
+
+    def test_jsonrpc_framing_and_malformed_requests(self):
+        for bad_hdr in (
+            b"Content-Length: -1\r\n\r\n{}",
+            f"Content-Length: {mcp.MAX_JSONRPC_BYTES + 1}\r\n\r\n".encode("ascii") + b"{}",
+            b"Content-Length: 10\r\n\r\n{}",
+        ):
+            with self.assertRaises(ValueError):
+                mcp._read_message(io.BytesIO(bad_hdr))
+
+        for bad_req in ([], 42, "hello"):
+            resp = mcp.handle_jsonrpc_request(bad_req)
+            assert resp is not None
+            self.assertEqual(resp["error"]["code"], -32600)
+
+        bad_params = mcp.handle_jsonrpc_request({"jsonrpc": "2.0", "id": 11, "method": "ping", "params": []})
+        assert bad_params is not None
+        self.assertEqual(bad_params["error"]["code"], -32602)
+
+    def test_strict_arg_validation_and_mosstrace_magic(self):
+        for bad_args in (
+            {"tolerance": float("nan"), "dry_run": True},
+            {"tolerance": float("inf"), "dry_run": True},
+            {"tolerance": True, "dry_run": True},
+            {"dry_run": "yes"},
+            {"unknown_flag": 1, "dry_run": True},
+        ):
+            resp = mcp.handle_jsonrpc_request(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 12,
+                    "method": "tools/call",
+                    "params": {"name": "run_perf_bench", "arguments": bad_args},
+                }
+            )
+            assert resp is not None
+            self.assertTrue(resp["result"]["isError"])
+            self.assertIn("ValidationError", resp["result"]["content"][0]["text"])
+
+        with tempfile.TemporaryDirectory() as td:
+            trace_p = Path(td) / "headered.mosstrace"
+            trace_p.write_bytes(b"MOSSTRC1" + (b"\x02" * 80))
+            resp = mcp.handle_jsonrpc_request(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 13,
+                    "method": "tools/call",
+                    "params": {"name": "inspect_mosstrace", "arguments": {"trace_path": str(trace_p)}},
+                }
+            )
+            assert resp is not None
+            self.assertFalse(resp["result"]["isError"])
+            payload = json.loads(resp["result"]["content"][0]["text"])
+            self.assertTrue(payload["has_magic"])
+            self.assertEqual(payload["record_count"], 2)
+            self.assertEqual(payload["trailing_bytes"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
