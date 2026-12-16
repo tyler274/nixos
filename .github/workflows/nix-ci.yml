@@ -70,6 +70,31 @@ jobs:
               assert json.loads(resps[2]["result"]["content"][0]["text"])["passed"] is True
           print("OK curie-moss-dev-mcp stdio smoke")
           PY
+      - name: Smoke-test curie-ttd-check and curie-perf-bench --diff-reports gates
+        run: |
+          python3 -B packages/curie-sandbox/curie_ttd_check.py --self-test --quiet
+          python3 - <<'PY'
+          import json, subprocess, sys, tempfile
+          from pathlib import Path
+
+          base = {"passed": True, "linux": {"boot_to_pid1_ms": 100.0, "getpid_ns": 200.0, "pipe_ctx_switch_us": 10.0, "fork_exec_us": 500.0, "mmap_pagefault_us": 2.0, "tmpfs_io_mb_s": 1000.0, "fsync_us": 5.0, "cyclictest": {"p99_us": 100}, "segv_checkpoint": {"moss_supported": True, "latency_ns": 1000.0}}}
+          cand_ok = json.loads(json.dumps(base))
+          cand_ok["linux"]["getpid_ns"] = 250.0
+          cand_ok["linux"]["tmpfs_io_mb_s"] = 800.0
+          cand_bad = json.loads(json.dumps(base))
+          cand_bad["linux"]["getpid_ns"] = 2000.0
+          with tempfile.TemporaryDirectory() as td:
+              bp = Path(td) / "base.json"
+              okp = Path(td) / "ok.json"
+              badp = Path(td) / "bad.json"
+              bp.write_text(json.dumps(base), encoding="utf-8")
+              okp.write_text(json.dumps(cand_ok), encoding="utf-8")
+              badp.write_text(json.dumps(cand_bad), encoding="utf-8")
+              subprocess.run([sys.executable, "packages/curie-sandbox/curie_perf_bench.py", "--diff-reports", str(bp), str(okp), "--tolerance", "2.0", "--quiet"], check=True)
+              bad = subprocess.run([sys.executable, "packages/curie-sandbox/curie_perf_bench.py", "--diff-reports", str(bp), str(badp), "--tolerance", "2.0", "--quiet"])
+              assert bad.returncode == 1
+          print("OK curie-ttd-check and perf diff-reports threshold gates")
+          PY
       - name: Test Cyrene Sprout OVMF harness safety and manifest generation
         run: python3 -B -m unittest discover -s tests -p 'test_cyrene_sprout_ovmf.py' -v
       - name: Validate agent skill frontmatter
@@ -173,7 +198,9 @@ jobs:
           nix run .#curie-diff-fuzz -- --linux-oracle --quiet
           nix shell nixpkgs#python3 -c python3 -W error -m unittest discover -s packages/curie-sandbox -p test_diff_fuzz_chaos.py
       - name: Run curie-perf-bench --linux-oracle
-        run: nix run .#curie-perf-bench -- --linux-oracle --quiet
+        run: |
+          nix run .#curie-perf-bench -- --linux-oracle --quiet
+          nix run .#curie-ttd-check -- --self-test --quiet
       - name: Upload Firecracker serial log
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

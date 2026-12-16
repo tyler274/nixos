@@ -156,6 +156,50 @@ class PerfBenchTests(unittest.TestCase):
             self.assertFalse(out["passed"])
             self.assertTrue(out["deltas"]["getpid_ns"]["regressed"])
 
+    def test_diff_reports_throughput_and_within_budget(self):
+        base_rep = {
+            "passed": True,
+            "linux": {
+                "boot_to_pid1_ms": 100.0,
+                "getpid_ns": 200.0,
+                "pipe_ctx_switch_us": 10.0,
+                "fork_exec_us": 500.0,
+                "mmap_pagefault_us": 2.0,
+                "tmpfs_io_mb_s": 1000.0,
+                "fsync_us": 5.0,
+                "cyclictest": {"p99_us": 100},
+                "segv_checkpoint": {"moss_supported": True, "latency_ns": 1000.0},
+            },
+        }
+        with tempfile.TemporaryDirectory() as td:
+            bp = Path(td) / "base.json"
+            cp_ok = Path(td) / "cand_ok.json"
+            cp_tp_bad = Path(td) / "cand_tp_bad.json"
+            bp.write_text(json.dumps(base_rep), encoding="utf-8")
+
+            cand_ok = json.loads(json.dumps(base_rep))
+            cand_ok["linux"]["getpid_ns"] = 250.0
+            cand_ok["linux"]["tmpfs_io_mb_s"] = 800.0
+            cp_ok.write_text(json.dumps(cand_ok), encoding="utf-8")
+
+            cand_tp_bad = json.loads(json.dumps(base_rep))
+            cand_tp_bad["linux"]["tmpfs_io_mb_s"] = 100.0
+            cp_tp_bad.write_text(json.dumps(cand_tp_bad), encoding="utf-8")
+
+            buf_ok = io.StringIO()
+            with redirect_stdout(buf_ok):
+                rc_ok = cpb.main(["--diff-reports", str(bp), str(cp_ok), "--tolerance", "2.0"])
+            self.assertEqual(rc_ok, 0)
+            self.assertTrue(json.loads(buf_ok.getvalue())["passed"])
+
+            buf_bad = io.StringIO()
+            with redirect_stdout(buf_bad):
+                rc_bad = cpb.main(["--diff-reports", str(bp), str(cp_tp_bad), "--tolerance", "2.0"])
+            self.assertEqual(rc_bad, 1)
+            out_bad = json.loads(buf_bad.getvalue())
+            self.assertFalse(out_bad["passed"])
+            self.assertTrue(out_bad["deltas"]["tmpfs_io_mb_s"]["regressed"])
+
 
 if __name__ == "__main__":
     unittest.main()

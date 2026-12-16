@@ -328,6 +328,9 @@
         curieDiffFuzz = curieDiffFuzz.curie-diff-fuzz;
         curieChaosMonkey = curieChaosMonkey.curie-chaos-monkey;
       };
+      curieTtdCheck = import ./packages/curie-sandbox/ttd-check.nix {
+        pkgs = pinnedPkgs;
+      };
       cyreneSproutVerification = import ./tests/cyrene-sprout-eval.nix {
         pkgs = pinnedPkgs;
         inherit nixpkgs inputs system;
@@ -418,6 +421,9 @@
         inherit (curieMossDevMcp)
           curie-moss-dev-mcp
           ;
+        inherit (curieTtdCheck)
+          curie-ttd-check
+          ;
         cyrene-sprout-ovmf-test = cyreneSproutVerification.ovmfTest;
         sprout-nixos-tool-elyld = cyreneSproutVerification.sproutNixosToolElyld;
       };
@@ -503,6 +509,10 @@
         curie-moss-dev-mcp = {
           type = "app";
           program = "${curieMossDevMcp.curie-moss-dev-mcp}/bin/curie-moss-dev-mcp";
+        };
+        curie-ttd-check = {
+          type = "app";
+          program = "${curieTtdCheck.curie-ttd-check}/bin/curie-ttd-check";
         };
         cyrene-sprout-ovmf-test = {
           type = "app";
