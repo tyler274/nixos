@@ -546,6 +546,7 @@ class MossDevMcpTests(unittest.TestCase):
             {"preset": "invalid"},
             {"preset": "m10_gate", "dry_run": True},
             {"kernel": "/var/lib/sbctl/keys/db.key", "dry_run": True},
+            {"markdown_summary": "/var/lib/sbctl/out.md", "dry_run": True},
         ):
             bad_resp = mcp.handle_jsonrpc_request(
                 {

@@ -322,6 +322,7 @@ def tool_definitions() -> list[dict[str, Any]]:
                         "enum": ["quick", "m10_gate"],
                         "default": "quick",
                     },
+                    "markdown_summary": {"type": "string", "description": "Optional path to write Markdown readiness summary"},
                     "dry_run": {"type": "boolean", "default": False},
                 },
                 "additionalProperties": False,
@@ -715,7 +716,7 @@ def dispatch_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         }
 
     if name == "run_cyrene_readiness":
-        _check_allowed_keys(arguments, {"kernel", "preset", "dry_run"})
+        _check_allowed_keys(arguments, {"kernel", "preset", "markdown_summary", "dry_run"})
         dry_run = _require_bool(arguments, "dry_run", False)
         preset = arguments.get("preset", "quick")
         if not isinstance(preset, str) or preset not in ("quick", "m10_gate"):
@@ -728,6 +729,9 @@ def dispatch_tool_call(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
             cmd.extend(["--kernel", str(k)])
         elif preset == "m10_gate":
             raise ValidationError("preset='m10_gate' requires kernel")
+        if "markdown_summary" in arguments and arguments["markdown_summary"] is not None:
+            md_p = validate_safe_path(arguments["markdown_summary"], must_exist=False)
+            cmd.extend(["--markdown-summary", str(md_p)])
         if dry_run:
             cmd.append("--dry-run")
         return _run_tool_cmd(cmd)
