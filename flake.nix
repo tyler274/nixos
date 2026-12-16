@@ -26,7 +26,7 @@
     # Sprout UEFI bootloader with declarative NixOS Secure Boot integration
     # (opt-in Cyrene switchover in hosts/cyrene/zfs/sprout.nix, default off).
     sprout = {
-      url = "github:tyler274/sprout/feat/tyl-153-nixos-lanzaboote-parity";
+      url = "github:tyler274/sprout";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     # Enables a certain anime game launcher
