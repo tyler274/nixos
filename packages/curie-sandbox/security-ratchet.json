@@ -11,7 +11,7 @@
     "passed": 25,
     "total": 26
   },
-  "passed": 24,
+  "passed": 26,
   "total": 26,
   "cases": {
     "cloexec_execve_fd_leak_prevented": "pass",
@@ -23,7 +23,7 @@
     "large_fd_dos_bounds_enforced": "pass",
     "memfd_seal_write_shrink_enforced": "pass",
     "mount_ns_private_isolation": "pass",
-    "noexec_mount_mmap_exec_denied": "fail",
+    "noexec_mount_mmap_exec_denied": "pass",
     "nx_and_guard_page_fault_isolation": "pass",
     "perf_event_syswide_and_cross_pid_denied": "pass",
     "pr_set_dumpable_ptrace_vm_readv_isolation": "pass",
@@ -36,7 +36,7 @@
     "seccomp_monotone_filter_stacking": "pass",
     "seccomp_x32_and_upper_nr_abi_confusion": "pass",
     "shm_tmpfs_zero_fill_no_stale_data": "pass",
-    "sigaltstack_bounds_and_invalid_flags": "fail",
+    "sigaltstack_bounds_and_invalid_flags": "pass",
     "uaccess_noncanonical_and_kernel_ptr_efault": "pass",
     "unprivileged_setuid_cap_seccomp_containment": "pass",
     "userns_root_uid_map_and_cross_pid_denied": "pass"
