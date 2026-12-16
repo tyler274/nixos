@@ -1,8 +1,8 @@
 diff --git a/src/libslic3r/CMakeLists.txt b/src/libslic3r/CMakeLists.txt
-index a432007fd..7d5388fd2 100644
+index 230a8c2..1579442 100644
 --- a/src/libslic3r/CMakeLists.txt
 +++ b/src/libslic3r/CMakeLists.txt
-@@ -637,7 +637,6 @@ target_link_libraries(libslic3r
+@@ -765,7 +765,6 @@ target_link_libraries(libslic3r
      qhull
      semver
      TBB::tbb
@@ -11,7 +11,7 @@ index a432007fd..7d5388fd2 100644
      ${CMAKE_DL_LIBS}
      PNG::PNG
 diff --git a/src/libslic3r/JumpPointSearch.cpp b/src/libslic3r/JumpPointSearch.cpp
-index f8ef2ff10..dcd0b58c1 100644
+index f8ef2ff..dcd0b58 100644
 --- a/src/libslic3r/JumpPointSearch.cpp
 +++ b/src/libslic3r/JumpPointSearch.cpp
 @@ -19,8 +19,6 @@
@@ -24,7 +24,7 @@ index f8ef2ff10..dcd0b58c1 100644
  #ifdef DEBUG_FILES
  #include "libslic3r/SVG.hpp"
 diff --git a/src/libslic3r/Support/SupportLayer.hpp b/src/libslic3r/Support/SupportLayer.hpp
-index cc2888aea..dc5f03394 100644
+index cc2888a..dc5f033 100644
 --- a/src/libslic3r/Support/SupportLayer.hpp
 +++ b/src/libslic3r/Support/SupportLayer.hpp
 @@ -1,6 +1,5 @@

@@ -120,7 +120,7 @@
       # block ahead of the "*" catch-all in the generated file.
       "github.com" = lib.hm.dag.entryBefore [ "*" ] {
         User = "git";
-        IdentityFile = "~/.ssh/id_ed25519";
+        IdentityFile = lib.mkDefault "~/.ssh/id_ed25519";
         IdentitiesOnly = "yes";
       };
       # Cyrene's agent sandbox (hosts/cyrene/coda-sandbox.nix). Its own

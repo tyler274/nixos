@@ -1,5 +1,5 @@
 diff --git a/src/slic3r/GUI/AVVideoDecoder.cpp b/src/slic3r/GUI/AVVideoDecoder.cpp
-index f2d41a43f..1741c4240 100644
+index 4da1282..0943c85 100644
 --- a/src/slic3r/GUI/AVVideoDecoder.cpp
 +++ b/src/slic3r/GUI/AVVideoDecoder.cpp
 @@ -1,6 +1,7 @@
@@ -8,9 +8,9 @@ index f2d41a43f..1741c4240 100644
  #include <assert.h>
 +#include <cstring>
  
- extern "C"
- {
-@@ -134,11 +135,13 @@ bool AVVideoDecoder::toWxImage(wxImage &image, wxSize const &size2)
+ #include "libslic3r/Log.hpp"
+ 
+@@ -135,11 +136,13 @@ bool AVVideoDecoder::toWxImage(wxImage &image, wxSize const &size2)
      if (result_h != size.GetHeight()) {
          return false;
      }
@@ -19,7 +19,7 @@ index f2d41a43f..1741c4240 100644
 +    // static_data=true would alias bits_, which the next decode overwrites or
 +    // frees; wxMediaCtrl3 then Copy()/DrawBitmap's a dangling buffer (SEGV_ACCERR).
 +    if (!image.Create(size.GetWidth(), size.GetHeight(), false) || !image.IsOk()) {
-         fprintf(stderr, "AVVideoDecoder: image not ok %dx%d\n", size.GetWidth(), size.GetHeight());
+         BOOST_LOG_TRIVIAL(warning) << "image not ok " << size.GetWidth() << "x" << size.GetHeight();
          return false;
      }
 +    std::memcpy(image.GetData(), bits_.data(), length);
@@ -27,18 +27,18 @@ index f2d41a43f..1741c4240 100644
  }
  
 diff --git a/src/slic3r/GUI/wxMediaCtrl3.cpp b/src/slic3r/GUI/wxMediaCtrl3.cpp
-index 8f8f29e96..c91c84384 100644
+index fd096f7..04c71db 100644
 --- a/src/slic3r/GUI/wxMediaCtrl3.cpp
 +++ b/src/slic3r/GUI/wxMediaCtrl3.cpp
-@@ -3,6 +3,7 @@
- #include "I18N.hpp"
- #include "libslic3r/Utils.hpp"
- #include <boost/log/trivial.hpp>
+@@ -12,6 +12,7 @@
+ #include <cmath>
+ #include <algorithm>
+ #include <limits>
 +#include <memory>
- #include <wx/dcclient.h>
- #include <wx/dcgraph.h>
- #include <wx/graphics.h>
-@@ -183,18 +184,30 @@ void wxMediaCtrl3::paintEvent(wxPaintEvent &evt)
+ #ifdef __WIN32__
+ #include <versionhelpers.h>
+ #include <wx/msw/registry.h>
+@@ -264,18 +265,30 @@ void wxMediaCtrl3::paintEvent(wxPaintEvent &evt)
          return;
      PlayFrame current_frame;
      bool      current_is_default_bg;
@@ -72,16 +72,18 @@ index 8f8f29e96..c91c84384 100644
      }
      auto size2 = current_frame.GetSize();
      if (size2.x != frame_size.x && size2.y == frame_size.y)
-@@ -202,7 +215,7 @@ void wxMediaCtrl3::paintEvent(wxPaintEvent &evt)
+@@ -283,8 +296,8 @@ void wxMediaCtrl3::paintEvent(wxPaintEvent &evt)
  
      // Treat the default background as idle content so the bg and its logo are always
      // drawn together, even if m_url flips to playing before the first video frame arrives.
 -    const bool is_idle = (m_url == nullptr) || current_is_default_bg;
+-    const bool show_play_icon = (m_url == nullptr) && !m_suppress_pause_icon;
 +    const bool is_idle = (current_url == nullptr) || current_is_default_bg;
++    const bool show_play_icon = (current_url == nullptr) && !m_suppress_pause_icon;
+     double dst_x = 0, dst_y = 0, dst_w = size.x, dst_h = size.y;
      if (is_idle) {
          // Draw the static idle image through wxGraphicsContext with high-quality
-         // interpolation. wxDC::SetUserScale + DrawBitmap uses GDI StretchBlt
-@@ -668,7 +681,7 @@ void wxMediaCtrl3::PlayThread()
+@@ -768,7 +781,7 @@ void wxMediaCtrl3::PlayThread()
                          lastSecondTime = now;
                      }
  

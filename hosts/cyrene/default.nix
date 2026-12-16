@@ -250,6 +250,9 @@
     mkdir -p "$HOME/.local/state/nix/profiles"
   '';
 
+  # Bitwarden Desktop serves the SSH agent on Cyrene (bitwarden.sshAgent below).
+  programs.ssh.startAgent = false;
+
   home-manager.users.luluco = { lib, ... }: {
     imports = [
       ../../modules/home/common.nix
@@ -260,8 +263,17 @@
     ];
     home.stateVersion = "25.11";
 
+    bitwarden.sshAgent = true;
+
+    # Private key lives in Bitwarden's SSH agent; pointing IdentityFile at the
+    # public key lets OpenSSH match it in the agent without warning about a
+    # missing ~/.ssh/id_ed25519 private file.
+    programs.ssh.settings."github.com" = lib.hm.dag.entryBefore [ "*" ] {
+      IdentityFile = "~/.ssh/id_ed25519.pub";
+    };
+
     home.packages = with pkgs; [
-      nvtop
+      nvtopPackages.nvidia
       zenith-nvidia
       gwe
       nut
@@ -295,9 +307,6 @@
   };
   networking.firewall.interfaces.tailscale0.allowedTCPPorts = [ 6768 ];
   networking.firewall.checkReversePath = "loose";
-
-  # aagl-gtk-on-nix main hasn't bumped its branch tag from 26.11 to 27.05 yet.
-  aagl.enableNixpkgsReleaseBranchCheck = false;
 
   # iPhone USB pairing for xtool. The laser-cutter xtool-studio module is unrelated.
   services.usbmuxd.enable = true;

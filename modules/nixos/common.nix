@@ -104,7 +104,7 @@
     };
     # The one SSH agent (SSH_AUTH_SOCK). Turn off if a host switches to
     # Bitwarden's agent (bitwarden.sshAgent in Home Manager).
-    ssh.startAgent = true;
+    ssh.startAgent = lib.mkDefault true;
     direnv.enable = true;
     nh.enable = true;
     git = {
