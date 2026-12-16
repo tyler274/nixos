@@ -18,8 +18,9 @@ let
   agentPackages = [
     codex
     upstreamPkgs.claude-code
-    pkgs.antigravity-cli
+    upstreamPkgs.antigravity-cli
     upstreamPkgs.antigravity-acp
+    upstreamPkgs.gemini-cli-bin
   ];
   host = {
     package = upstreamPkgs.callPackage ../../packages/orca-ide { };

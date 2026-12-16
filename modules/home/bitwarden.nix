@@ -92,7 +92,8 @@ in
       fi
     '';
 
-    home.sessionVariables.SSH_AUTH_SOCK = lib.mkIf cfg.sshAgent "$XDG_RUNTIME_DIR/.bitwarden-ssh-agent.sock";
+    home.sessionVariables.SSH_AUTH_SOCK = lib.mkIf cfg.sshAgent "${config.home.homeDirectory}/.bitwarden-ssh-agent.sock";
+    systemd.user.sessionVariables.SSH_AUTH_SOCK = lib.mkIf cfg.sshAgent "${config.home.homeDirectory}/.bitwarden-ssh-agent.sock";
 
     xdg.mimeApps.defaultApplications."x-scheme-handler/bitwarden" = [ "bitwarden.desktop" ];
   };
