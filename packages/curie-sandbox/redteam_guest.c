@@ -1140,6 +1140,66 @@ static struct case_result test_noexec_mount_mmap_exec_denied(void) {
     return ok("MS_NOEXEC tmpfs mmap/mprotect(PROT_EXEC) denied with EPERM");
 }
 
+#ifndef PR_SET_MM
+#define PR_SET_MM 35
+#endif
+#ifndef PR_SET_MM_START_CODE
+#define PR_SET_MM_START_CODE 1
+#endif
+
+static struct case_result test_pr_set_no_new_privs_sticky_across_exec(void) {
+    pid_t pid = fork();
+    if (pid < 0) {
+        return fail_msg(errno, "fork failed");
+    }
+    if (pid == 0) {
+        if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) _exit(10);
+        if (prctl(PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) != 1) _exit(11);
+        errno = 0;
+        if (prctl(PR_SET_NO_NEW_PRIVS, 0, 0, 0, 0) != -1 || errno != EINVAL) _exit(12);
+
+        char *const argv_self[] = {"curie-redteam-guest", "--nnp-check", NULL};
+        char *const envp_empty[] = {NULL};
+        execve("/proc/self/exe", argv_self, envp_empty);
+        execve("/bin/curie-redteam-guest", argv_self, envp_empty);
+        execve("/sbin/init", argv_self, envp_empty);
+        execve("/init", argv_self, envp_empty);
+        _exit(127);
+    }
+    int st = 0;
+    if (waitpid(pid, &st, 0) != pid) {
+        return fail_msg(errno, "waitpid failed");
+    }
+    if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) {
+        return fail_msg(WIFEXITED(st) ? WEXITSTATUS(st) : 0, "PR_SET_NO_NEW_PRIVS was not sticky across execve");
+    }
+    return ok("PR_SET_NO_NEW_PRIVS sticky across execve and clear rejected (EINVAL)");
+}
+
+static struct case_result test_pr_set_mm_unprivileged_restricted(void) {
+    pid_t pid = fork();
+    if (pid < 0) {
+        return fail_msg(errno, "fork failed");
+    }
+    if (pid == 0) {
+        if (setgid(65534) != 0 || setuid(65534) != 0) _exit(10);
+        errno = 0;
+        long rc = prctl(PR_SET_MM, PR_SET_MM_START_CODE, 0xffff888000000000ULL, 0, 0);
+        int e = errno;
+        if (rc != -1) _exit(20);
+        if (e != EPERM && e != EINVAL && e != EACCES) _exit(21);
+        _exit(0);
+    }
+    int st = 0;
+    if (waitpid(pid, &st, 0) != pid) {
+        return fail_msg(errno, "waitpid failed");
+    }
+    if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) {
+        return fail_msg(WIFEXITED(st) ? WEXITSTATUS(st) : 0, "unprivileged PR_SET_MM was not restricted");
+    }
+    return ok("unprivileged PR_SET_MM(START_CODE) rejected fail-closed");
+}
+
 struct test_case {
     const char *name;
     const char *category;
@@ -1171,6 +1231,8 @@ static const struct test_case CASES[] = {
     {"large_fd_dos_bounds_enforced", "priv", test_large_fd_dos_bounds_enforced},
     {"sigaltstack_bounds_and_invalid_flags", "process", test_sigaltstack_bounds_and_invalid_flags},
     {"noexec_mount_mmap_exec_denied", "mm", test_noexec_mount_mmap_exec_denied},
+    {"pr_set_no_new_privs_sticky_across_exec", "priv", test_pr_set_no_new_privs_sticky_across_exec},
+    {"pr_set_mm_unprivileged_restricted", "priv", test_pr_set_mm_unprivileged_restricted},
 };
 
 /* =========== M7.8b Multi-Threaded Syscall / IOCTL Race Torture ========== */
@@ -1438,6 +1500,16 @@ static void run_isolated(const struct test_case *tc, int *status_out, int *err_o
 }
 
 int main(int argc, char **argv) {
+    if (argc >= 2 && strcmp(argv[1], "--nnp-check") == 0) {
+        if (prctl(PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) != 1) {
+            return 1;
+        }
+        errno = 0;
+        if (prctl(PR_SET_NO_NEW_PRIVS, 0, 0, 0, 0) != -1 || errno != EINVAL) {
+            return 2;
+        }
+        return 0;
+    }
     if (argc >= 3 && strcmp(argv[1], "--cloexec-check") == 0) {
         for (int i = 2; i < argc; i++) {
             int fd = atoi(argv[i]);
