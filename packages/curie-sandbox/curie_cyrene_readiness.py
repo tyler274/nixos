@@ -52,6 +52,8 @@ def build_suite_commands(args: argparse.Namespace) -> dict[str, list[str]]:
         cmds["nested_vmm"] = [args.qemu_debug_bin, "--nested-vmm-test", *rt_kernel_args, "--quiet"]
     if args.include_perf_bench:
         cmds["perf_bench"] = [args.perf_bench_bin, *kernel_args, "--quiet"]
+    if args.include_desktop_runtime:
+        cmds["desktop_runtime"] = [args.abi_oracle_bin, "--desktop-runtime-test", *kernel_args, "--quiet"]
     return cmds
 
 
@@ -110,6 +112,20 @@ def summarize_results(results: dict[str, dict], is_moss: bool) -> dict:
         else:
             lin = rep.get("linux") or {}
             score["capability_sandbox"] = {"passed": lin.get("passed"), "total": lin.get("total")}
+
+    if "desktop_runtime" in results:
+        rep = results["desktop_runtime"].get("report") or {}
+        if is_moss:
+            summ = (rep.get("diff") or {}).get("summary") or {}
+            score["desktop_runtime"] = {
+                "passed": summ.get("target_passed"),
+                "total": summ.get("target_total"),
+                "linux_passed": summ.get("linux_passed"),
+                "regressions": summ.get("regressions"),
+            }
+        else:
+            lin = rep.get("linux") or {}
+            score["desktop_runtime"] = {"passed": lin.get("passed"), "total": lin.get("total")}
 
     if "distro_matrix" in results:
         rep = results["distro_matrix"].get("report") or {}
@@ -170,6 +186,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--include-gpu-input", action="store_true", help="Include QEMU --moss-drm-uinput-test (virtio-gpu + uinput)")
     ap.add_argument("--include-nested-vmm", action="store_true", help="Include QEMU --nested-vmm-test (M8.5 nested KVM oracle)")
     ap.add_argument("--include-perf-bench", action="store_true", help="Include .#curie-perf-bench differential benchmark")
+    ap.add_argument("--include-desktop-runtime", action="store_true", help="Include .#curie-abi-oracle --desktop-runtime-test (Wayland/Container/ntsync/DRM/uinput)")
     ap.add_argument("--out", default=None, help="Optional path to write full JSON dashboard report")
     ap.add_argument("--quiet", action="store_true", help="Accepted for CLI parity")
     ap.add_argument("--dry-run", action="store_true", help="Print command plan JSON and exit 0")

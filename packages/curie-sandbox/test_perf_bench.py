@@ -97,6 +97,29 @@ class PerfBenchTests(unittest.TestCase):
         self.assertEqual(data.get("schema_version"), 1)
         self.assertIn("baseline", data)
 
+    def test_perf_artifact_bundle_writer_and_dry_run(self):
+        with tempfile.TemporaryDirectory() as td:
+            guest = Path(td) / "guest"
+            guest.mkdir()
+            art_dir = Path(td) / "artifacts"
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = cpb.main(["--guest-dir", str(guest), "--archive-always", "--artifact-dir", str(art_dir), "--dry-run"])
+            self.assertEqual(rc, 0)
+            plan = json.loads(buf.getvalue())
+            self.assertTrue(plan["archive_always"])
+            self.assertEqual(plan["artifact_dir"], str(art_dir))
+
+            ns = cpb.build_parser().parse_args(["--linux-oracle", "--archive-always", "--artifact-dir", str(art_dir)])
+            cpb._write_perf_artifact_bundle(art_dir, ns, {"passed": True, "linux": {"getpid_ns": 120.0}}, True)
+            self.assertTrue((art_dir / "manifest.json").is_file())
+            self.assertTrue((art_dir / "perf-report.json").is_file())
+            self.assertTrue((art_dir / "report.json").is_file())
+            self.assertTrue((art_dir / "replay.sh").is_file())
+            manifest = json.loads((art_dir / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["tool"], "curie-perf-bench")
+            self.assertTrue(manifest["passed"])
+
 
 if __name__ == "__main__":
     unittest.main()

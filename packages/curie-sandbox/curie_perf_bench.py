@@ -198,6 +198,49 @@ def _run_fc(cmd: list[str], log_path: Path) -> tuple[int, dict | None]:
     return rc, parse_perf_bench_json(text)
 
 
+def _write_perf_artifact_bundle(
+    artifact_dir: Path,
+    args: argparse.Namespace,
+    payload: dict[str, object],
+    passed: bool,
+) -> None:
+    import shlex
+
+    artifact_dir.mkdir(parents=True, exist_ok=True)
+    replay_cmd: list[str] = ["curie-perf-bench", "--tolerance", str(args.tolerance)]
+    if args.diff:
+        replay_cmd.append("--diff")
+    elif args.linux_oracle:
+        replay_cmd.append("--linux-oracle")
+    if args.kernel:
+        replay_cmd.extend(["--kernel", str(Path(args.kernel).resolve())])
+    if args.ratchet:
+        replay_cmd.extend(["--ratchet", str(Path(args.ratchet).resolve())])
+    if args.no_ratchet:
+        replay_cmd.append("--no-ratchet")
+
+    manifest = {
+        "schema_version": 1,
+        "tool": "curie-perf-bench",
+        "mode": "diff" if args.diff else ("moss" if args.kernel else "linux-oracle"),
+        "passed": passed,
+        "tolerance": args.tolerance,
+        "kernel": str(Path(args.kernel).resolve()) if args.kernel else None,
+        "ratchet": str(Path(args.ratchet).resolve()) if args.ratchet else None,
+        "replay_command": replay_cmd,
+    }
+    rendered = json.dumps(payload, indent=2) + "\n"
+    (artifact_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    (artifact_dir / "perf-report.json").write_text(rendered, encoding="utf-8")
+    (artifact_dir / "report.json").write_text(rendered, encoding="utf-8")
+    replay_sh = artifact_dir / "replay.sh"
+    replay_sh.write_text(
+        "#!/usr/bin/env sh\nset -eu\nexec " + " ".join(shlex.quote(c) for c in replay_cmd) + " \"$@\"\n",
+        encoding="utf-8",
+    )
+    os.chmod(replay_sh, 0o755)
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="curie-perf-bench", description="Differential Linux vs Moss Performance Suite")
     ap.add_argument("--linux-oracle", action="store_true", help="Run pinned Linux 6.18.67 baseline")
@@ -213,6 +256,18 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--timeout", type=float, default=30.0)
     ap.add_argument("--quiet", action="store_true")
     ap.add_argument("--out", default=None)
+    ap.add_argument(
+        "--artifact-dir",
+        "--repro-bundle",
+        dest="artifact_dir",
+        default=os.environ.get("CURIE_PERF_ARTIFACT_DIR"),
+        help="Directory to write perf-report.json, manifest.json, report.json, and replay.sh on failure (or always with --archive-always)",
+    )
+    ap.add_argument(
+        "--archive-always",
+        action="store_true",
+        help="Archive structured perf-report.json + baseline comparison + replay.sh even when ratchet passes",
+    )
     ap.add_argument("--dry-run", action="store_true")
     return ap
 
@@ -240,8 +295,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             sys.stderr.write(f"curie-perf-bench: missing --ratchet file: {args.ratchet!r}\n")
             return 2
 
+    if args.archive_always and not args.artifact_dir:
+        args.artifact_dir = "curie-perf-artifacts"
+
     if args.dry_run:
-        plan: dict[str, object] = {"dry_run": True, "tolerance": args.tolerance}
+        plan: dict[str, object] = {
+            "dry_run": True,
+            "tolerance": args.tolerance,
+            "archive_always": bool(args.archive_always),
+            "artifact_dir": args.artifact_dir,
+        }
         if args.diff or args.linux_oracle:
             plan["linux_cmd"] = build_linux_fc_cmd(args, Path("/tmp/perf-linux.log"))
         if args.diff or args.kernel:
@@ -290,7 +353,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             rat_data = json.loads(Path(args.ratchet).read_text(encoding="utf-8"))
             ratchet_res = check_ratchet(moss_rep, rat_data, tolerance=args.tolerance)
 
-        payload: dict[str, object] = {}
+        passed = True if ratchet_res is None else bool(ratchet_res["passed"])
+        payload: dict[str, object] = {"passed": passed}
         if linux_rep is not None:
             payload["linux"] = linux_rep
         if moss_rep is not None:
@@ -298,15 +362,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         if ratchet_res is not None:
             payload["ratchet"] = ratchet_res
 
+        if args.artifact_dir and (not passed or args.archive_always):
+            _write_perf_artifact_bundle(Path(args.artifact_dir), args, payload, passed)
+
         out_text = json.dumps(payload, indent=2)
         if args.out:
-            Path(args.out).write_text(out_text + "\n", encoding="utf-8")
+            out_p = Path(args.out)
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            out_p.write_text(out_text + "\n", encoding="utf-8")
         else:
             print(out_text)
 
-        if ratchet_res is not None and not ratchet_res["passed"]:
-            return 1
-        return 0
+        return 0 if passed else 1
 
 
 if __name__ == "__main__":
