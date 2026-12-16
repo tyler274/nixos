@@ -218,6 +218,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
+      - name: Reclaim unused hosted SDKs before checkout
+        if: runner.environment == 'github-hosted'
+        run: |
+          df -h /
+          sudo rm -rf -- /usr/local/lib/android /usr/local/.ghcup /usr/share/dotnet \
+            /usr/share/swift /usr/share/miniconda /usr/lib/jvm /opt/hostedtoolcache/CodeQL
+          df -h /
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
@@ -231,7 +238,7 @@ jobs:
       - name: Require KVM
         run: test -w /dev/kvm
       - name: Build Cyrene VM and assert storage configuration
-        run: nix build --impure --no-link --print-out-paths -f tests/cyrene-vm.nix config.system.build.vm > "$RUNNER_TEMP/cyrene-vm-path"
+        run: nix build --impure --no-link --print-out-paths -f tests/cyrene-vm-ci.nix config.system.build.vm > "$RUNNER_TEMP/cyrene-vm-path"
       - name: Boot to active Wayland SDDM greeter
         run: python3 -B tests/cyrene-vm-login.py "$(cat "$RUNNER_TEMP/cyrene-vm-path")" /tmp/cyrene-ci-login
       - name: Upload boot evidence
