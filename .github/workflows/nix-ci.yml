@@ -24,8 +24,6 @@ jobs:
     name: Tier 0 — Nix syntax, unit tests, and input preflight
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    outputs:
-      evaluable: ${{ steps.inputs.outputs.evaluable }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -107,36 +105,30 @@ jobs:
           for path in ["tests/cyrene-vm-login.py", "tests/cyrene-sprout-ovmf.py", "tests/test_cyrene_sprout_ovmf.py", *sorted(str(p) for p in Path("packages/curie-sandbox").glob("*.py"))]:
               ast.parse(Path(path).read_text(encoding="utf-8"), filename=path)
           PY
-      - name: Validate lock JSON and report evaluation availability
-        id: inputs
-        shell: bash
+      - name: Require public flake inputs
+        env:
+          GIT_TERMINAL_PROMPT: '0'
+          NIX_CONFIG: 'access-tokens ='
         run: |
           python3 - <<'PY'
           import json
-          import os
+          from urllib.parse import urlsplit
 
           with open("flake.lock", encoding="utf-8") as lock_file:
               nodes = json.load(lock_file)["nodes"]
-          blocked = []
           for name, node in nodes.items():
-              url = node.get("locked", {}).get("url", "")
-              if "ssh://" in url or url.startswith("git@"):
-                  blocked.append(name)
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              print("evaluable=" + str(not blocked).lower(), file=output)
-          if blocked:
-              message = "Cyrene evaluation SKIPPED: locked SSH inputs require an approved access design: " + ", ".join(blocked)
-              print("::warning::" + message)
-              with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
-                  print("## Evaluation unavailable\n" + message, file=summary)
-                  print("Syntax checks are not system evaluation, build, or runtime coverage.", file=summary)
+              for source in (node.get("original", {}), node.get("locked", {})):
+                  if "url" in source:
+                      url = urlsplit(source["url"])
+                      if url.scheme != "https" or not url.hostname or url.username is not None:
+                          raise SystemExit(f"{name}: use anonymous HTTPS for flake inputs")
           PY
+          nix flake archive --no-update-lock-file
 
   # Tier 1: fast sub-second Firecracker microVM smoke check (SquashFS /nix/store + sentinel).
   curie-firecracker-smoke:
-    name: Tier 1 — Firecracker microVM smoke (skipped without public inputs)
+    name: Tier 1 — Firecracker microVM smoke
     needs: syntax
-    if: needs.syntax.outputs.evaluable == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -182,16 +174,9 @@ jobs:
           path: /tmp/curie-fc-smoke.log
           if-no-files-found: ignore
 
-  # Current coda-ungate locks private Coda-Health inputs over SSH. GITHUB_TOKEN
-  # does not grant cross-repository private/SSH access. No configured secret is
-  # assumed. This job is visibly SKIPPED, never reported as evaluated successfully.
-  # To enable it, move to reviewed publicly accessible HTTPS inputs, or separately
-  # approve a trusted private-evaluation design. Never hand private sources or
-  # credentials to untrusted PR code or put it on a privileged self-hosted runner.
   cyrene-evaluation:
-    name: Tier 2 — Cyrene drvPath evaluation (skipped without public inputs)
+    name: Tier 2 — Cyrene drvPath evaluation
     needs: syntax
-    if: needs.syntax.outputs.evaluable == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -228,9 +213,8 @@ jobs:
         run: python3 -B tests/cyrene-storage.py
 
   cyrene-kde-login:
-    name: Tier 2 — Cyrene KDE login VM (skipped without public inputs)
+    name: Tier 2 — Cyrene KDE login VM
     needs: [syntax, cyrene-evaluation]
-    if: needs.syntax.outputs.evaluable == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
