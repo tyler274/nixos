@@ -280,7 +280,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_gen = sub.add_parser("generate", help="Generate real OpenZFS pool images and zdb ground-truth JSON")
     p_gen.add_argument("--out", required=True, help="Output directory for generated .img fixtures and manifest.json")
-    p_gen.add_argument("--suite", choices=("all", "m1", "m5b"), default="all", help="Fixture set to generate (default: all)")
+    p_gen.add_argument(
+        "--suite", choices=("all", "m1", "m5b", "bootfs"), default="all",
+        help="Fixture set (default: all); bootfs generates encrypted children with canmount=on and noauto",
+    )
     p_gen.add_argument("--pool-size-mb", type=int, default=64, help="Size of each loopback ZFS pool in MiB (min 64)")
 
     for sub_name, sub_help in (
@@ -402,7 +405,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "pool_size_mb": args.pool_size_mb,
         }
         # Reserve enough ext4 exchange space for all generated pools + corrupt copies + zdb text.
-        pool_count = 7 if args.suite == "all" else 4
+        pool_count = {"all": 7, "bootfs": 2}.get(args.suite, 4)
         exchange_mb = max(320, pool_count * args.pool_size_mb + 128)
         out_dir = Path(args.out).resolve()
 

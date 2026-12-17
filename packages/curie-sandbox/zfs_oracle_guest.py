@@ -316,6 +316,34 @@ def build_pool_fixture(
         detach_loop(loop_dev)
 
 
+def build_raw_fixture(name: str, pool_size_mb: int, raw_key_path: Path, canmount: str | None = None) -> dict:
+    def populate(pool: str, mnt: Path) -> list[str]:
+        datasets = populate_encrypted_pool(pool, mnt, "raw")
+        if canmount is not None:
+            # Populate while mounted; noauto should only skip the child on reimport.
+            run(["zpool", "set", f"bootfs={pool}/child", pool])
+            run(["zfs", "set", f"canmount={canmount}", f"{pool}/child"])
+        return datasets
+
+    info = build_pool_fixture(
+        name=name,
+        pool_size_mb=pool_size_mb,
+        create_opts=[
+            "-O", "encryption=aes-256-gcm",
+            "-O", "keyformat=raw",
+            "-O", f"keylocation=file://{raw_key_path}",
+            "-O", "compression=zstd",
+            "-O", "checksum=blake3",
+            "-O", "xattr=sa",
+            "-O", "atime=off",
+        ],
+        populate_fn=populate,
+    )
+    if canmount is not None:
+        info.update(bootfs=f"{name}/child", canmount=canmount, expected_keyed_verify=canmount == "on")
+    return info
+
+
 def handle_generate(req: dict) -> int:
     suite = req.get("suite", "all")
     pool_size_mb = int(req.get("pool_size_mb", 64))
@@ -324,6 +352,17 @@ def handle_generate(req: dict) -> int:
     print(f"==> curie-zfs-oracle generate suite={suite} pool_size_mb={pool_size_mb} ({zfs_ver})")
 
     pools: list[dict] = []
+    corrupt_fixtures: list[dict] = []
+    keys = {}
+    if suite in ("all", "bootfs"):
+        raw_key_path = EXCHANGE / "encrypted-raw.key"
+        raw_key_path.write_bytes(hashlib.sha256(b"curie-moss-zfs-oracle-raw-key-v1").digest())
+
+    if suite == "bootfs":
+        for name, canmount in (("encboot", "on"), ("encskip", "noauto")):
+            pools.append(build_raw_fixture(name, pool_size_mb, raw_key_path, canmount))
+            keys[name] = raw_key_path.name
+        return write_manifest(zfs_ver, suite, pools, corrupt_fixtures, keys)
 
     plain_info = build_pool_fixture(
         name="plain",
@@ -361,32 +400,7 @@ def handle_generate(req: dict) -> int:
             )
         )
 
-        # Deterministic 32-byte raw key for reproducible native AES-256-GCM test pool.
-        raw_key_path = EXCHANGE / "encrypted-raw.key"
-        raw_key_path.write_bytes(hashlib.sha256(b"curie-moss-zfs-oracle-raw-key-v1").digest())
-        pools.append(
-            build_pool_fixture(
-                name="encraw",
-                pool_size_mb=pool_size_mb,
-                create_opts=[
-                    "-O",
-                    "encryption=aes-256-gcm",
-                    "-O",
-                    "keyformat=raw",
-                    "-O",
-                    f"keylocation=file://{raw_key_path}",
-                    "-O",
-                    "compression=zstd",
-                    "-O",
-                    "checksum=blake3",
-                    "-O",
-                    "xattr=sa",
-                    "-O",
-                    "atime=off",
-                ],
-                populate_fn=lambda p, m: populate_encrypted_pool(p, m, "raw"),
-            )
-        )
+        pools.append(build_raw_fixture("encraw", pool_size_mb, raw_key_path))
 
         passphrase = "curie-zfs-oracle-passphrase"
         (EXCHANGE / "encrypted-passphrase.txt").write_text(passphrase + "\n", encoding="utf-8")
@@ -482,8 +496,6 @@ def handle_generate(req: dict) -> int:
             for ld in vdevs:
                 detach_loop(ld)
 
-    corrupt_fixtures: list[dict] = []
-
     c_l0 = EXCHANGE / "corrupt-label0.img"
     l0_flip = [lbl_offs[0] + host_mod.NVLIST_OFFSET + 256]
     host_mod.flip_bytes_copy(plain_img, c_l0, l0_flip)
@@ -525,15 +537,20 @@ def handle_generate(req: dict) -> int:
         }
     )
 
+    keys = {
+        "encraw": "encrypted-raw.key" if suite == "all" else None,
+        "encpass": "encrypted-passphrase.txt" if suite == "all" else None,
+    }
+    return write_manifest(zfs_ver, suite, pools, corrupt_fixtures, keys)
+
+
+def write_manifest(zfs_ver: str, suite: str, pools: list[dict], corrupt_fixtures: list[dict], keys: dict) -> int:
     manifest = {
         "openzfs_version": zfs_ver,
         "suite": suite,
         "pools": pools,
         "corrupt_fixtures": corrupt_fixtures,
-        "keys": {
-            "encraw": "encrypted-raw.key" if suite == "all" else None,
-            "encpass": "encrypted-passphrase.txt" if suite == "all" else None,
-        },
+        "keys": keys,
     }
     (EXCHANGE / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print(f"PASS: generated {len(pools)} pools + {len(corrupt_fixtures)} corrupt fixtures")

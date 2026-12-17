@@ -160,6 +160,46 @@ class ZfsOracleTests(unittest.TestCase):
                 self.assertIn(["zpool", "export", "enc"], commands)
                 self.assertEqual(commands[-1], ["losetup", "-d", "/dev/fixture"])
 
+    def test_bootfs_suite_generates_inherited_key_mount_pair(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            plan = io.StringIO()
+            with redirect_stdout(plan):
+                rc = czo.main(["--guest-dir", td, "--dry-run", "generate", "--out", td, "--suite", "bootfs"])
+            self.assertEqual(rc, 0)
+            request = json.loads(plan.getvalue())["request"]
+            self.assertEqual(request["suite"], "bootfs")
+            commands = []
+
+            def fake_run(cmd, **kwargs):
+                commands.append(cmd)
+                return CompletedProcess(cmd, 0, "zfs-fixture\n", "")
+
+            def fake_build(name, pool_size_mb, create_opts, populate_fn):
+                self.assertIn("keyformat=raw", create_opts)
+                self.assertIn(f"keylocation=file://{root}/encrypted-raw.key", create_opts)
+                (root / name / "child").mkdir(parents=True)
+                return {"name": name, "datasets": populate_fn(name, root)}
+
+            with patch.multiple(guest, EXCHANGE=root, run=fake_run, build_pool_fixture=fake_build):
+                self.assertEqual(guest.handle_generate(request), 0)
+                guest.build_raw_fixture("encraw", 64, root / "encrypted-raw.key")
+            manifest = json.loads((root / "manifest.json").read_text())
+            self.assertEqual(manifest["keys"], {"encboot": "encrypted-raw.key", "encskip": "encrypted-raw.key"})
+            self.assertEqual((root / "encrypted-raw.key").stat().st_size, 32)
+            self.assertEqual(manifest["corrupt_fixtures"], [])
+            self.assertEqual([p["name"] for p in manifest["pools"]], ["encboot", "encskip"])
+            for pool, mode in zip(manifest["pools"], ("on", "noauto")):
+                name = pool["name"]
+                child = f"{name}/child"
+                self.assertEqual(pool["bootfs"], child)
+                self.assertEqual(pool["canmount"], mode)
+                self.assertIs(pool["expected_keyed_verify"], mode == "on")
+                self.assertIn(["zfs", "create", child], commands)
+                self.assertIn(["zpool", "set", f"bootfs={child}", name], commands)
+                self.assertIn(["zfs", "set", f"canmount={mode}", child], commands)
+            self.assertFalse(any(cmd[1] == "set" and cmd[-1].startswith("encraw") for cmd in commands))
+
     def test_cli_dry_run_generate_and_verify(self):
         with tempfile.TemporaryDirectory() as td:
             guest = Path(td) / "guest"
