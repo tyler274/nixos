@@ -177,6 +177,16 @@ class CurieAbiOracleTests(unittest.TestCase):
         self.assertTrue(full["passed"])
         self.assertEqual(full["known_gaps"], [])
         self.assertEqual(full["improvements"], [landlock])
+
+        # Rehearse promotion without changing the measured Moss baseline.
+        promoted = {**ratchet, "passed": 4, "cases": {**ratchet["cases"], landlock: "pass"}}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "promoted.json"
+            path.write_text(json.dumps(promoted))
+            strict = abi.load_capability_ratchet(path)
+        self.assertTrue(abi.compare_with_ratchet(guest(), strict, linux)["passed"])
+        self.assertFalse(abi.compare_with_ratchet(moss, strict, linux)["passed"])
+        self.assertFalse(abi.compare_with_ratchet(guest(), strict, moss)["passed"])
         for name in ratchet["cases"]:
             with self.subTest(case=name):
                 for status in ("fail", "skip"):

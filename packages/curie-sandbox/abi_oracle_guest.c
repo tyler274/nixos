@@ -3794,12 +3794,23 @@ static struct case_result test_cap_landlock_monotonic_drop(void) {
     const char *file_ok = "/tmp/curie_ll_ok/a.txt";
     const char *dir_deny = "/tmp/curie_ll_deny";
     const char *file_deny = "/tmp/curie_ll_deny/b.txt";
-    (void)mkdir(dir_ok, 0755);
-    (void)mkdir(dir_deny, 0755);
-    int fd1 = open(file_ok, O_CREAT | O_WRONLY | O_TRUNC | O_CLOEXEC, 0644);
-    int fd2 = open(file_deny, O_CREAT | O_WRONLY | O_TRUNC | O_CLOEXEC, 0644);
-    if (fd1 >= 0) close(fd1);
-    if (fd2 >= 0) close(fd2);
+    if (mkdir(dir_ok, 0755) != 0 || mkdir(dir_deny, 0755) != 0) {
+        return fail_msg(errno, "Landlock fixture mkdir failed");
+    }
+    /* Establish both accesses before attributing EACCES to the ruleset. */
+    const char *files[] = {file_ok, file_deny};
+    for (size_t i = 0; i < 2; i++) {
+        int fd = open(files[i], O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, 0644);
+        if (fd < 0) return fail_msg(errno, "Landlock fixture creation failed");
+        close(fd);
+        fd = open(files[i], O_RDONLY | O_CLOEXEC);
+        if (fd < 0) return fail_msg(errno, "Landlock unrestricted read open failed");
+        close(fd);
+    }
+
+    int writable = open(file_ok, O_WRONLY | O_CLOEXEC);
+    if (writable < 0) return fail_msg(errno, "Landlock unrestricted write open failed");
+    close(writable);
 
     if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) {
         return fail_msg(errno, "prctl(PR_SET_NO_NEW_PRIVS) failed");
@@ -3843,6 +3854,14 @@ static struct case_result test_cap_landlock_monotonic_drop(void) {
         return fail_msg(errno, "Landlock allowed file open failed");
     }
     close(r_ok);
+
+    /* PATH_BENEATH grants reads, not every handled right on that path. */
+    int w_ok = open(file_ok, O_WRONLY | O_CLOEXEC);
+    int write_err = errno;
+    if (w_ok >= 0) close(w_ok);
+    if (w_ok != -1 || write_err != EACCES) {
+        return fail_msg(write_err, "Landlock read-only grant did not deny write open with EACCES");
+    }
 
     errno = 0;
     int r_deny = open(file_deny, O_RDONLY | O_CLOEXEC);
