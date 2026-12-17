@@ -193,6 +193,9 @@
 #ifndef KVM_CHECK_EXTENSION
 #define KVM_CHECK_EXTENSION 0xAE03
 #endif
+#ifndef KVM_CAP_USER_MEMORY
+#define KVM_CAP_USER_MEMORY 3
+#endif
 #ifndef SYS_process_vm_readv
 #define SYS_process_vm_readv 310
 #endif
@@ -3877,17 +3880,21 @@ static struct case_result test_vmm_dev_kvm_readiness(void) {
     }
     int api = ioctl(fd, KVM_GET_API_VERSION, 0);
     if (api != 12) {
-        int e = errno;
+        int e = api < 0 ? errno : 0;
         close(fd);
-        return fail_msg(e, "KVM_GET_API_VERSION != 12");
+        return fail_msg(e, api < 0 ? "KVM_GET_API_VERSION failed" : "KVM_GET_API_VERSION != 12");
     }
-    int user_mem = ioctl(fd, KVM_CHECK_EXTENSION, 0 /* KVM_CAP_USER_MEMORY */);
-    int vmfd = ioctl(fd, KVM_CREATE_VM, 0);
-    if (vmfd < 0 || user_mem <= 0) {
-        int e = errno;
-        if (vmfd >= 0) close(vmfd);
+    int user_mem = ioctl(fd, KVM_CHECK_EXTENSION, KVM_CAP_USER_MEMORY);
+    if (user_mem <= 0) {
+        int e = user_mem < 0 ? errno : 0;
         close(fd);
-        return fail_msg(e, "KVM_CREATE_VM or KVM_CAP_USER_MEMORY failed");
+        return fail_msg(e, user_mem < 0 ? "KVM_CHECK_EXTENSION failed" : "KVM_CAP_USER_MEMORY unsupported");
+    }
+    int vmfd = ioctl(fd, KVM_CREATE_VM, 0);
+    if (vmfd < 0) {
+        int e = errno;
+        close(fd);
+        return fail_msg(e, "KVM_CREATE_VM failed");
     }
     close(vmfd);
     close(fd);
