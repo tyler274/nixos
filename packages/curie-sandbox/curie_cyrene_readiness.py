@@ -142,6 +142,38 @@ def run_json_suite(name: str, cmd: Sequence[str], expect_json: bool = True) -> d
     }
 
 
+def capability_score(report: dict, is_moss: bool) -> dict:
+    target = report.get("moss" if is_moss else "linux") or {}
+    diff = report.get("diff") or {}
+    summary = diff.get("summary") or {}
+    score = {
+        "passed": summary.get("target_passed") if is_moss else target.get("passed"),
+        "total": summary.get("target_total") if is_moss else target.get("total"),
+    }
+    if is_moss:
+        for key in ("linux_passed", "linux_total", "ratchet_required", "known_gaps", "regressions"):
+            score[key] = summary.get(key)
+
+    # A passing comparison can include both skips and failures. Missing case
+    # details in older reports must not be mistaken for zero failures.
+    cases = target.get("cases")
+    if not isinstance(cases, list) or not cases or len(cases) != score["total"]:
+        return score
+    if not all(
+        isinstance(c, dict) and isinstance(c.get("name"), str) and c["name"].isidentifier()
+        and c.get("status") in ("pass", "skip", "fail")
+        for c in cases
+    ):
+        return score
+    if len({c["name"] for c in cases}) != len(cases) or sum(c["status"] == "pass" for c in cases) != score["passed"]:
+        return score
+    for status, key in (("skip", "skipped"), ("fail", "failed")):
+        names = [c["name"] for c in cases if c["status"] == status]
+        score[key] = len(names)
+        score[f"{key}_cases"] = names
+    return score
+
+
 def summarize_results(results: dict[str, dict], is_moss: bool) -> dict:
     score: dict[str, object] = {}
 
@@ -161,16 +193,7 @@ def summarize_results(results: dict[str, dict], is_moss: bool) -> dict:
 
     if "capability_sandbox" in results:
         rep = results["capability_sandbox"].get("report") or {}
-        if is_moss:
-            summ = (rep.get("diff") or {}).get("summary") or {}
-            score["capability_sandbox"] = {
-                "passed": summ.get("target_passed"),
-                "total": summ.get("target_total"),
-                "linux_passed": summ.get("linux_passed"),
-            }
-        else:
-            lin = rep.get("linux") or {}
-            score["capability_sandbox"] = {"passed": lin.get("passed"), "total": lin.get("total")}
+        score["capability_sandbox"] = capability_score(rep, is_moss)
 
     if "desktop_runtime" in results:
         rep = results["desktop_runtime"].get("report") or {}
@@ -295,7 +318,22 @@ def render_markdown_summary(summary: dict) -> str:
         detail = f"rc={res.get('rc')}"
         sc = score.get(name)
         if isinstance(sc, dict):
-            if "passed" in sc and "total" in sc:
+            if name == "capability_sandbox":
+                st = f"Gate {st}"
+                if sc.get("passed") is not None and sc.get("total") is not None:
+                    detail = f"{sc['passed']}/{sc['total']} cases passed"
+                if "skipped" not in sc:
+                    detail += ", case details unavailable"
+                else:
+                    for key in ("skipped", "failed"):
+                        detail += f", {key}={sc[key]}"
+                        if sc[f"{key}_cases"]:
+                            names = ", ".join(f"`{case}`" for case in sc[f"{key}_cases"])
+                            detail += f" ({names})"
+                for key in ("known_gaps", "regressions", "ratchet_required"):
+                    if sc.get(key) is not None:
+                        detail += f", {key.replace('_', ' ')}={sc[key]}"
+            elif "passed" in sc and "total" in sc:
                 detail = f"{sc['passed']}/{sc['total']}"
                 if sc.get("regressions") is not None:
                     detail += f" (regressions={sc['regressions']})"

@@ -95,6 +95,48 @@ class CurieCyreneReadinessTests(unittest.TestCase):
         self.assertEqual(summary["score"]["abi_oracle"]["passed"], 51)
         self.assertEqual(summary["score"]["desktop_runtime"]["passed"], 3)
         self.assertEqual(summary["score"]["distro_matrix"]["gaps"], 2)
+        self.assertNotIn("failed", summary["score"]["capability_sandbox"])
+        self.assertIn("1/4 cases passed, case details unavailable", ccr.render_markdown_summary(summary))
+
+    def test_capability_gate_and_case_outcomes(self):
+        import curie_abi_oracle as abi
+
+        names = ("cap_seccomp_strict_allowlist_containment", "cap_landlock_monotonic_drop",
+                 "vmm_dev_kvm_readiness", "cap_fd_close_range_cloexec_hygiene")
+
+        def guest(statuses):
+            return {"passed": statuses.count("pass"), "total": 4, "cases": [
+                {"name": name, "status": status} for name, status in zip(names, statuses, strict=True)
+            ]}
+
+        linux = guest(["pass", "pass", "skip", "pass"])
+        moss = guest(["pass", "fail", "skip", "pass"])
+        for required in (False, True):
+            with self.subTest(required=required):
+                baseline = {"cases": {names[1]: "pass"} if required else {}}
+                diff = abi.compare_with_ratchet(moss, baseline, linux)
+                report = {"moss": moss, "linux": linux, "diff": diff, "passed": diff["passed"]}
+                result = {"passed": diff["passed"], "report": report}
+                summary = ccr.summarize_results({"capability_sandbox": result}, is_moss=True)
+                self.assertEqual(summary["overall_passed"], not required)
+                score = summary["score"]["capability_sandbox"]
+                self.assertEqual((score["passed"], score["total"], score["linux_passed"]), (2, 4, 3))
+                self.assertEqual(score["skipped_cases"], [names[2]])
+                self.assertEqual(score["failed_cases"], [names[1]])
+                self.assertEqual(score["known_gaps"], 1 if required else 2)
+                self.assertEqual(score["regressions"], int(required))
+                md = ccr.render_markdown_summary(summary)
+                for text in ("Gate FAIL" if required else "Gate PASS", "2/4 cases passed",
+                             f"skipped=1 (`{names[2]}`)", f"failed=1 (`{names[1]}`)",
+                             f"known gaps={score['known_gaps']}", f"regressions={int(required)}",
+                             f"ratchet required={int(required)}"):
+                    self.assertIn(text, md)
+
+        result = {"passed": True, "report": {"linux": linux}}
+        summary = ccr.summarize_results({"capability_sandbox": result}, is_moss=False)
+        self.assertIn("3/4 cases passed, skipped=1", ccr.render_markdown_summary(summary))
+        self.assertEqual(summary["score"]["capability_sandbox"]["failed"], 0)
+        self.assertNotIn("known_gaps", summary["score"]["capability_sandbox"])
 
     def test_redteam_readiness_coverage_and_gaps(self):
         ratchet = json.loads(Path(__file__).with_name("security-ratchet.json").read_text(encoding="utf-8"))
