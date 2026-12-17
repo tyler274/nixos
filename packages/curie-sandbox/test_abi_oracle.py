@@ -142,6 +142,7 @@ class CurieAbiOracleTests(unittest.TestCase):
                 )
             self.assertEqual(rc, 0)
             plan = json.loads(buf.getvalue())
+            self.assertEqual(abi.load_capability_ratchet(Path(plan["ratchet"]))["passed"], 3)
             self.assertIn("curie_cap_sandbox=1", plan["linux_command"])
             self.assertIn("console=ttyS0 init=/sbin/init curie_cap_sandbox=1", plan["moss_command"])
 
@@ -153,6 +154,62 @@ class CurieAbiOracleTests(unittest.TestCase):
         res = abi.compare_with_ratchet(mismatched, {"cases": {}}, linux_report=linux)
         self.assertFalse(res["passed"])
         self.assertEqual(len(res["suite_mismatch"]), 1)
+
+    def test_capability_ratchet_and_regressions(self):
+        ratchet = abi.load_capability_ratchet(Path(__file__).with_name("oracle-ratchet-capability.json"))
+        landlock = "cap_landlock_monotonic_drop"
+        kvm = "vmm_dev_kvm_readiness"
+
+        def guest(exception=None, status="skip", err=0, sig=0):
+            cases = [{"name": name, "status": status if name == exception else "pass",
+                      "errno": err if name == exception else 0, "signal": sig if name == exception else 0}
+                     for name in ratchet["cases"]]
+            return {"cases": cases, "total": len(cases), "passed": sum(c["status"] == "pass" for c in cases)}
+
+        moss = guest(landlock, err=38)
+        linux = guest(kvm, err=2)
+        diff = abi.compare_with_ratchet(moss, ratchet, linux)
+        self.assertTrue(diff["passed"])
+        self.assertEqual(diff["summary"]["ratchet_required"], 3)
+        self.assertEqual(diff["known_gaps"], [f"{landlock}: skip (ENOSYS)"])
+        self.assertEqual(diff["regressions"], [])
+        full = abi.compare_with_ratchet(guest(), ratchet, guest())
+        self.assertTrue(full["passed"])
+        self.assertEqual(full["known_gaps"], [])
+        self.assertEqual(full["improvements"], [landlock])
+        for name in ratchet["cases"]:
+            with self.subTest(case=name):
+                for status in ("fail", "skip"):
+                    bad = guest(name, status, err=95)
+                    self.assertFalse(abi.compare_with_ratchet(bad, ratchet)["passed"])
+                    self.assertFalse(abi.compare_with_ratchet(moss, ratchet, bad)["passed"])
+                missing = guest()
+                missing["cases"] = [c for c in missing["cases"] if c["name"] != name]
+                missing.update(total=3, passed=3)
+                self.assertFalse(abi.compare_with_ratchet(missing, ratchet, missing)["passed"])
+        for bad in (guest(landlock, "fail", 38), guest(landlock, err=38, sig=9),
+                    guest(kvm, err=2), {**moss, "passed": 4}, {**moss, "total": 5},
+                    {**moss, "cases": moss["cases"] + moss["cases"][:1]},
+                    {**moss, "cases": moss["cases"][:-1] + [{"name": [], "status": "pass"}]}):
+            self.assertFalse(abi.compare_with_ratchet(bad, ratchet, linux)["passed"])
+        for bad in (guest(kvm, err=13), guest(kvm, "fail", 2), guest(landlock, err=38),
+                    guest(kvm, err=2, sig=9), {**linux, "passed": 4}):
+            self.assertTrue(abi.capability_errors(bad, ratchet, linux=True))
+            self.assertFalse(abi.compare_with_ratchet(moss, ratchet, bad)["passed"])
+
+    def test_capability_baseline_rejects_weakened_requirements(self):
+        baseline = json.loads(Path(__file__).with_name("oracle-ratchet-capability.json").read_text())
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "baseline.json"
+            for key in ("suite", "cases", "passed"):
+                path.write_text(json.dumps({k: v for k, v in baseline.items() if k != key}))
+                with self.assertRaises(ValueError):
+                    abi.load_capability_ratchet(path)
+            baseline["cases"]["vmm_dev_kvm_readiness"] = "skip"
+            baseline["cases"]["cap_landlock_monotonic_drop"] = "pass"
+            path.write_text(json.dumps(baseline))
+            with self.assertRaises(ValueError):
+                abi.load_capability_ratchet(path)
 
     def test_desktop_runtime_dry_run_and_mutual_exclusion(self):
         with self.assertRaises(SystemExit):
