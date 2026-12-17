@@ -584,12 +584,25 @@ def handle_verify(req: dict) -> int:
             return 1
         imported = True
 
-        if req.get("has_raw_key") and (EXCHANGE / "verify.key").is_file():
-            run(["zfs", "load-key", "-L", f"file://{EXCHANGE / 'verify.key'}", pool_name])
-            run(["zfs", "mount", "-a"], check=False)
-        elif req.get("passphrase"):
-            run(["zfs", "load-key", pool_name], input_text=req["passphrase"] + "\n")
-            run(["zfs", "mount", "-a"], check=False)
+        if req.get("has_raw_key") or req.get("passphrase"):
+            if req.get("has_raw_key"):
+                run(["zfs", "load-key", "-L", f"file://{EXCHANGE / 'verify.key'}", pool_name])
+            else:
+                run(["zfs", "load-key", pool_name], input_text=req["passphrase"] + "\n")
+            # mount -a may succeed while skipping the pool root (e.g. canmount=noauto).
+            mount = run(["zfs", "mount", "-a"], check=False)
+            mounted = run(["zfs", "get", "-H", "-o", "value", "mounted", pool_name], check=False)
+            if mount.returncode or mounted.returncode or mounted.stdout.strip() != "yes":
+                report = {
+                    "verified": False,
+                    "pool_name": pool_name,
+                    "error": "Encrypted root mount verification failed",
+                    "mount_rc": mount.returncode,
+                    "mounted_rc": mounted.returncode,
+                    "mounted": mounted.stdout.strip(),
+                }
+                (EXCHANGE / "verify-report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+                return 1
 
         if readonly:
             scrub_ok = True

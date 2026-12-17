@@ -4,10 +4,13 @@ from contextlib import redirect_stdout
 import io
 import json
 from pathlib import Path
+from subprocess import CompletedProcess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import curie_zfs_oracle as czo
+import zfs_oracle_guest as guest
 
 
 SAMPLE_ZDB_L = """
@@ -94,6 +97,36 @@ class ZfsOracleTests(unittest.TestCase):
             src.write_bytes(b"\x00\xAA\x55\xFF")
             czo.flip_bytes_copy(src, dst, [1, 3])
             self.assertEqual(dst.read_bytes(), b"\x00\x55\x55\x00")
+
+    def test_keyed_verify_requires_mounted_root_even_with_clean_pool(self):
+        for auth in ({"has_raw_key": True}, {"passphrase": "fixture"}):
+            for mount_rc, mounted in ((1, "no"), (1, "yes"), (0, "no"), (0, "yes")):
+                with self.subTest(auth=auth, mount_rc=mount_rc, mounted=mounted), tempfile.TemporaryDirectory() as td:
+                    root = Path(td)
+                    (root / "pool.img").touch()
+                    (root / "verify.key").write_bytes(bytes(32))
+                    commands = []
+
+                    def fake_run(cmd, **kwargs):
+                        commands.append(cmd)
+                        output = {
+                            ("losetup", "-f"): "/dev/fixture",
+                            ("zfs", "get"): mounted + "\n",
+                            ("zpool", "status"): "No known data errors",
+                            ("zdb", "-e"): "No leaks (block sum matches space maps exactly)",
+                        }.get(tuple(cmd[:2]), "")
+                        rc = mount_rc if cmd == ["zfs", "mount", "-a"] else 0
+                        return CompletedProcess(cmd, rc, output, "")
+
+                    with patch.multiple(guest, EXCHANGE=root, MNT_ROOT=root, run=fake_run):
+                        rc = guest.handle_verify({"pool_name": "enc", "readonly": True, **auth})
+                    report = json.loads((root / "verify-report.json").read_text())
+                    expected = mount_rc == 0 and mounted == "yes"
+                    self.assertEqual(rc, 0 if expected else 1)
+                    self.assertIs(report["verified"], expected)
+                    self.assertIn(["zfs", "get", "-H", "-o", "value", "mounted", "enc"], commands)
+                    self.assertIn(["zpool", "export", "enc"], commands)
+                    self.assertEqual(commands[-1], ["losetup", "-d", "/dev/fixture"])
 
     def test_cli_dry_run_generate_and_verify(self):
         with tempfile.TemporaryDirectory() as td:
