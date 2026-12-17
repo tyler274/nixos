@@ -150,9 +150,76 @@ jobs:
           PY
           nix flake archive --no-update-lock-file
 
-  # Tier 1: fast sub-second Firecracker microVM smoke check (SquashFS /nix/store + sentinel).
+  # Hosted CPUs vary. Probe before installing Nix; never reinterpret a guest failure
+  # as unavailable hardware. Unique matrix outputs survive arbitrary finish order.
+  distro-oracle:
+    name: Linux distro oracle (candidate ${{ matrix.slot }})
+    needs: syntax
+    strategy:
+      fail-fast: false
+      matrix:
+        slot: [1, 2, 3]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      live1: ${{ steps.oracle.outputs.live1 }}
+      live2: ${{ steps.oracle.outputs.live2 }}
+      live3: ${{ steps.oracle.outputs.live3 }}
+    steps:
+      - name: Check usable x86-64-v4 ISA level
+        id: cpu
+        run: |
+          levels=$(LC_ALL=C /lib64/ld-linux-x86-64.so.2 --help)
+          if grep -Fq 'x86-64-v4 (supported, searched)' <<< "$levels"; then
+            echo 'v4=yes' >> "$GITHUB_OUTPUT"
+          else
+            echo '::notice::No usable x86-64-v4 on this runner; no live coverage here'
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: steps.cpu.outputs.v4 == 'yes'
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+        if: steps.cpu.outputs.v4 == 'yes'
+        with:
+          enable_kvm: true
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            max-jobs = 2
+            cores = 2
+      - name: Run curie-distro-matrix --linux-oracle
+        id: oracle
+        if: steps.cpu.outputs.v4 == 'yes'
+        run: |
+          test -w /dev/kvm
+          nix run .#curie-distro-matrix -- --linux-oracle --quiet
+          echo 'live${{ matrix.slot }}=pass' >> "$GITHUB_OUTPUT"
+
+  # Keep the required check red on capacity exhaustion or any candidate error.
   curie-firecracker-smoke:
     name: Tier 1 — Firecracker microVM smoke
+    needs: [syntax, firecracker-runtime, distro-oracle]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require runtime smoke and live x86-64-v4 distro coverage
+        env:
+          SYNTAX: ${{ needs.syntax.result }}
+          RUNTIME: ${{ needs.firecracker-runtime.result }}
+          DISTRO: ${{ needs.distro-oracle.result }}
+          LIVE: ${{ needs.distro-oracle.outputs.live1 }} ${{ needs.distro-oracle.outputs.live2 }} ${{ needs.distro-oracle.outputs.live3 }}
+        run: |
+          if [[ $SYNTAX != success || $RUNTIME != success || $DISTRO != success ]]; then
+            echo "::error::Firecracker prerequisites: syntax=$SYNTAX runtime=$RUNTIME distro=$DISTRO"
+            exit 1
+          fi
+          if [[ " $LIVE " != *' pass '* ]]; then
+            echo '::error::No successful live x86-64-v4 distro matrix across three candidates; rerun the workflow on fresh runners'
+            exit 1
+          fi
+
+  firecracker-runtime:
+    name: Firecracker runtime and conformance
     needs: syntax
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -193,8 +260,6 @@ jobs:
           if test -f "$RUNNER_TEMP/curie-redteam.md"; then
             cat "$RUNNER_TEMP/curie-redteam.md" >> "$GITHUB_STEP_SUMMARY"
           fi
-      - name: Run curie-distro-matrix --linux-oracle
-        run: nix run .#curie-distro-matrix -- --linux-oracle --quiet
       - name: Run curie-chaos-monkey --mode zfs-raidz dry-run & unit smoke
         run: |
           nix run .#curie-chaos-monkey -- --mode zfs-raidz --dry-run >/dev/null
