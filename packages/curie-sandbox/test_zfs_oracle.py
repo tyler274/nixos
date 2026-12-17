@@ -111,7 +111,8 @@ class ZfsOracleTests(unittest.TestCase):
                         commands.append(cmd)
                         output = {
                             ("losetup", "-f"): "/dev/fixture",
-                            ("zfs", "get"): mounted + "\n",
+                            ("zpool", "get"): "-\n",
+                            ("zfs", "get"): "enc\n" if cmd[-2] == "encryptionroot" else mounted + "\n",
                             ("zpool", "status"): "No known data errors",
                             ("zdb", "-e"): "No leaks (block sum matches space maps exactly)",
                         }.get(tuple(cmd[:2]), "")
@@ -127,6 +128,37 @@ class ZfsOracleTests(unittest.TestCase):
                     self.assertIn(["zfs", "get", "-H", "-o", "value", "mounted", "enc"], commands)
                     self.assertIn(["zpool", "export", "enc"], commands)
                     self.assertEqual(commands[-1], ["losetup", "-d", "/dev/fixture"])
+
+    def test_bootfs_selects_mount_and_inherited_key(self):
+        bootfs = "enc/ROOT/system"
+        for key_root, mounted, expected in (("enc", "no", False), ("enc/ROOT", "yes", True), ("-", "yes", False)):
+            with self.subTest(key_root=key_root), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                (root / "pool.img").touch()
+                commands = []
+
+                def fake_run(cmd, **kwargs):
+                    commands.append(cmd)
+                    output = {
+                        ("losetup", "-f"): "/dev/fixture",
+                        ("zpool", "get"): bootfs,
+                        ("zpool", "status"): "No known data errors",
+                        ("zdb", "-e"): "No leaks (block sum matches space maps exactly)",
+                    }.get(tuple(cmd[:2]), "")
+                    if cmd[:2] == ["zfs", "get"]:
+                        output = key_root if cmd[-2] == "encryptionroot" else (mounted if cmd[-1] == bootfs else "yes")
+                    return CompletedProcess(cmd, 0, output + "\n", "")
+
+                with patch.multiple(guest, EXCHANGE=root, MNT_ROOT=root, run=fake_run):
+                    rc = guest.handle_verify({"pool_name": "enc", "readonly": True, "passphrase": "fixture"})
+                report = json.loads((root / "verify-report.json").read_text())
+                self.assertEqual(rc, 0 if expected else 1)
+                self.assertIs(report["verified"], expected)
+                if key_root != "-":
+                    self.assertIn(["zfs", "load-key", key_root], commands)
+                    self.assertIn(["zfs", "get", "-H", "-o", "value", "mounted", bootfs], commands)
+                self.assertIn(["zpool", "export", "enc"], commands)
+                self.assertEqual(commands[-1], ["losetup", "-d", "/dev/fixture"])
 
     def test_cli_dry_run_generate_and_verify(self):
         with tempfile.TemporaryDirectory() as td:
