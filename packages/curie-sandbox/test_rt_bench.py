@@ -1,6 +1,6 @@
 """Offline unit tests for curie_rt_bench JSON parser, thresholds, and CLI dry-run."""
 
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 from pathlib import Path
@@ -25,6 +25,33 @@ SAMPLE_SERIAL = (
 
 
 class CurieRtBenchTests(unittest.TestCase):
+    def test_cpu_load_requires_paired_samples_and_live_peer(self):
+        args = rt.build_parser().parse_args(["--cpu-load", "--max-p99-us", "100"])
+        idle = rt.parse_rt_bench_json(SAMPLE_SERIAL)["cyclictest"]
+        report = {"idle": idle, "loaded": idle.copy(), "peer_batches": 1}
+        self.assertEqual(rt.evaluate_cpu_load(report, args), [])
+        for bad in (0, -1, True, None):
+            self.assertTrue(rt.evaluate_cpu_load(dict(report, peer_batches=bad), args))
+        for phase in ("idle", "loaded"):
+            for bad in (None, {}, dict(idle, loops=299), dict(idle, overruns=301), dict(idle, min_ns=-1)):
+                self.assertTrue(rt.evaluate_cpu_load({**report, phase: bad}, args))
+            errors = rt.evaluate_cpu_load({**report, phase: dict(idle, p99_ns=150000)}, args)
+            self.assertEqual(len(errors), 1)
+            self.assertIn(phase, errors[0])
+
+    def test_cpu_load_boot_args_and_bounds(self):
+        for guest in (["--guest-dir", "/guest"], ["--kernel", "/moss"]):
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                self.assertEqual(rt.main([*guest, "--cpu-load", "--dry-run"]), 0)
+            plan = json.loads(buf.getvalue())
+            self.assertTrue(plan["mode"].endswith(":cpu-load"))
+            self.assertIn("curie_rt_mode=cpu-load curie_rt_loops=300 curie_rt_interval_us=1000", plan["command"])
+        for extra in (["--loops", "9"], ["--interval-us", "99"], ["--loops", "10001"],
+                      ["--cpu-features"], ["--require-pi"], ["--require-deadline"]):
+            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                rt.main(["--cpu-load", "--dry-run", *extra])
+
     def test_parse_rt_bench_json_handles_crlf(self):
         parsed = rt.parse_rt_bench_json(SAMPLE_SERIAL)
         self.assertIsNotNone(parsed)

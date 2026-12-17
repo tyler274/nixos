@@ -67,6 +67,28 @@ def evaluate_thresholds(
     return failures
 
 
+def evaluate_cpu_load(report: dict, args: argparse.Namespace) -> list[str]:
+    failures = []
+    progress = report.get("peer_batches")
+    if type(progress) is not int or progress <= 0:
+        failures.append("no CPU peer progress during sampling")
+    for phase in ("idle", "loaded"):
+        cyc = report.get(phase)
+        fields = ("loops", "interval_ns", "min_ns", "p99_ns", "max_ns", "overruns")
+        if not isinstance(cyc, dict) or any(type(cyc.get(k)) is not int for k in fields):
+            failures.append(f"missing or malformed {phase} samples")
+            continue
+        if not (
+            cyc["loops"] == args.loops and cyc["interval_ns"] == args.interval_us * 1000
+            and 0 <= cyc["overruns"] <= args.loops
+            and 0 <= cyc["min_ns"] <= cyc["p99_ns"] <= cyc["max_ns"]
+        ):
+            failures.append(f"invalid {phase} sampling results")
+        for violation in evaluate_thresholds({"cyclictest": cyc}, args.max_p99_us, args.max_jitter_us):
+            failures.append(f"{phase}: {violation}")
+    return failures
+
+
 def evaluate_segv_recovery(
     report: dict,
     require_uffd: bool = False,
@@ -158,7 +180,9 @@ def build_firecracker_cmd(
     log_path: Path,
     staged_moss_rootfs: Path | None = None,
 ) -> list[str]:
-    if args.segv_recovery:
+    if args.cpu_load:
+        extra = f"curie_rt_mode=cpu-load curie_rt_loops={args.loops} curie_rt_interval_us={args.interval_us}"
+    elif args.segv_recovery:
         extra = "curie_rt_mode=segv-recovery"
     elif args.cpu_features:
         extra = "curie_rt_mode=cpu-features"
@@ -276,6 +300,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--require-xsave", action="store_true", help="In --cpu-features mode, require XSAVE + OSXSAVE")
     ap.add_argument("--require-arat", action="store_true", help="In --cpu-features mode, require ARAT or TSC-Deadline one-shot timer")
     ap.add_argument("--require-clzero", action="store_true", help="In --cpu-features mode, require live CLZERO 64-byte zeroing parity")
+    ap.add_argument("--cpu-load", action="store_true", help="Compare idle then one busy guest peer (10 s nominal maximum per phase; thresholds apply to both)")
     ap.add_argument("--loops", type=int, default=300, help="cyclictest iterations (default: 300)")
     ap.add_argument("--interval-us", type=int, default=1000, help="cyclictest period in microseconds (default: 1000)")
     ap.add_argument("--pi-iters", type=int, default=60, help="PI mutex iterations (default: 60)")
@@ -300,8 +325,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     mode_flags = sum(bool(x) for x in (args.segv_recovery, args.cpu_features, args.fault_policy, args.pku_probe))
-    if mode_flags > 1:
-        ap.error("--segv-recovery, --cpu-features, --fault-policy, and --pku-probe are mutually exclusive")
+    if mode_flags + args.cpu_load > 1:
+        ap.error("--cpu-load, --segv-recovery, --cpu-features, --fault-policy, and --pku-probe are mutually exclusive")
+    if args.cpu_load:
+        if args.require_pi or args.require_deadline:
+            ap.error("--cpu-load does not run PI or deadline probes")
+        if args.loops < 10 or args.interval_us < 100 or args.loops * args.interval_us > 10_000_000:
+            ap.error("--cpu-load requires >=10 loops, >=100 us interval and <=10 s per phase")
 
     with tempfile.TemporaryDirectory(prefix="curie-rt-bench.") as td:
         work = Path(td)
@@ -326,7 +356,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 2
 
         base_mode = "linux-oracle" if (args.linux_oracle or not args.kernel) else "custom-kernel"
-        if args.segv_recovery:
+        if args.cpu_load:
+            mode_label = f"{base_mode}:cpu-load"
+        elif args.segv_recovery:
             mode_label = f"{base_mode}:segv-recovery"
         elif args.cpu_features:
             mode_label = f"{base_mode}:cpu-features"
@@ -381,7 +413,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             sys.stderr.write("curie-rt-bench: guest exited 0 but CURIE_RT_BENCH_JSON line is missing\n")
             return 1
 
-        if args.segv_recovery:
+        if args.cpu_load:
+            violations = evaluate_cpu_load(report, args)
+        elif args.segv_recovery:
             violations = evaluate_segv_recovery(report, require_uffd=args.require_uffd)
         elif args.fault_policy:
             fp = report.get("fault_policy") or {}
