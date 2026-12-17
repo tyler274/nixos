@@ -316,6 +316,22 @@ def build_pool_fixture(
         detach_loop(loop_dev)
 
 
+def locked_boot_properties(name: str) -> dict:
+    # Reimport without mounting or loading keys so the oracle sees only the MOS.
+    dev = attach_loop(EXCHANGE / f"{name}.img")
+    try:
+        run(["zpool", "import", "-N", "-o", "readonly=on", "-o", "cachefile=none", "-d", dev, name])
+        try:
+            bootfs = run(["zpool", "get", "-H", "-o", "value", "bootfs", name]).stdout.strip()
+            props = {prop: run(["zfs", "get", "-H", "-o", "value", prop, bootfs]).stdout.strip()
+                     for prop in ("encryptionroot", "keystatus", "mounted", "canmount")}
+            return {"bootfs": bootfs, **props}
+        finally:
+            run(["zpool", "export", name])
+    finally:
+        detach_loop(dev)
+
+
 def build_raw_fixture(name: str, pool_size_mb: int, raw_key_path: Path, canmount: str | None = None) -> dict:
     def populate(pool: str, mnt: Path) -> list[str]:
         datasets = populate_encrypted_pool(pool, mnt, "raw")
@@ -340,7 +356,7 @@ def build_raw_fixture(name: str, pool_size_mb: int, raw_key_path: Path, canmount
         populate_fn=populate,
     )
     if canmount is not None:
-        info.update(bootfs=f"{name}/child", canmount=canmount, expected_keyed_verify=canmount == "on")
+        info.update(locked_boot_properties(name), expected_keyed_verify=canmount == "on")
     return info
 
 

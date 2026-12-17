@@ -173,7 +173,13 @@ class ZfsOracleTests(unittest.TestCase):
 
             def fake_run(cmd, **kwargs):
                 commands.append(cmd)
-                return CompletedProcess(cmd, 0, "zfs-fixture\n", "")
+                value = "zfs-fixture"
+                if cmd[1] == "get":
+                    name = cmd[-1].split("/")[0]
+                    value = {"bootfs": f"{name}/child", "encryptionroot": name,
+                             "keystatus": "unavailable", "mounted": "no",
+                             "canmount": "on" if name == "encboot" else "noauto"}[cmd[-2]]
+                return CompletedProcess(cmd, 0, value + "\n", "")
 
             def fake_build(name, pool_size_mb, create_opts, populate_fn):
                 self.assertIn("keyformat=raw", create_opts)
@@ -192,6 +198,8 @@ class ZfsOracleTests(unittest.TestCase):
             for pool, mode in zip(manifest["pools"], ("on", "noauto")):
                 name = pool["name"]
                 child = f"{name}/child"
+                self.assertIn(["zfs", "get", "-H", "-o", "value", "encryptionroot", child], commands)
+                self.assertEqual(pool["encryptionroot"], name)
                 self.assertEqual(pool["bootfs"], child)
                 self.assertEqual(pool["canmount"], mode)
                 self.assertIs(pool["expected_keyed_verify"], mode == "on")
