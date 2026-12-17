@@ -136,10 +136,35 @@ struct cyclic_result {
     struct lat_stats stats;
 };
 
-static struct cyclic_result run_cyclictest(size_t loops, int64_t interval_ns) {
+struct cpu_peer {
+    uint64_t batches;
+    bool stop;
+};
+
+static void *cpu_load(void *arg) {
+    struct cpu_peer *peer = arg;
+    struct timespec now;
+    /* Do not compete at the sampler's inherited FIFO priority. */
+    struct sched_param normal = {0};
+    if (pthread_setschedparam(pthread_self(), SCHED_OTHER, &normal) != 0 ||
+        clock_gettime(CLOCK_MONOTONIC, &now) != 0)
+        return peer;
+    int64_t deadline = ts_to_ns(now) + 15000000000LL;
+    volatile uint64_t x = 1;
+    while (!__atomic_load_n(&peer->stop, __ATOMIC_ACQUIRE)) {
+        for (int i = 0; i < 4096; i++)
+            x = x * 1664525 + 1013904223;
+        __atomic_add_fetch(&peer->batches, 1, __ATOMIC_RELAXED);
+        if (clock_gettime(CLOCK_MONOTONIC, &now) != 0 || ts_to_ns(now) >= deadline)
+            return peer;
+    }
+    return NULL;
+}
+
+static struct cyclic_result run_cyclictest(size_t loops, int64_t interval_ns,
+                                           struct cpu_peer *peer, uint64_t *progress) {
     struct cyclic_result res;
     memset(&res, 0, sizeof(res));
-    res.loops = loops;
     res.interval_ns = interval_ns;
 
     pin_cpu0();
@@ -151,14 +176,24 @@ static struct cyclic_result run_cyclictest(size_t loops, int64_t interval_ns) {
     }
 
     struct timespec now;
-    clock_gettime(CLOCK_MONOTONIC, &now);
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0)
+        goto done;
     int64_t next_ns = ts_to_ns(now) + interval_ns;
+    uint64_t start = 0;
 
     for (size_t i = 0; i < loops; i++) {
         struct timespec target = ns_to_ts(next_ns);
-        while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &target, NULL) == EINTR) {
-        }
-        clock_gettime(CLOCK_MONOTONIC, &now);
+        int err;
+        do {
+            err = clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &target, NULL);
+        } while (err == EINTR);
+        if (err || clock_gettime(CLOCK_MONOTONIC, &now) != 0)
+            goto done;
+        /* Exclude startup and teardown: count only between sampled wakeups. */
+        if (peer && i == 0)
+            start = __atomic_load_n(&peer->batches, __ATOMIC_RELAXED);
+        else if (peer && i == loops - 2)
+            *progress = __atomic_load_n(&peer->batches, __ATOMIC_RELAXED) - start;
         int64_t lat = ts_to_ns(now) - next_ns;
         if (lat < 0) {
             lat = 0;
@@ -174,9 +209,43 @@ static struct cyclic_result run_cyclictest(size_t loops, int64_t interval_ns) {
         }
     }
 
+    res.loops = loops;
     res.stats = compute_stats(samples, loops);
+done:
     free(samples);
     return res;
+}
+
+static void print_cyclic(const char *key, struct cyclic_result res) {
+    printf("\"%s\":{\"loops\":%zu,\"interval_ns\":%" PRId64 ",\"sched_fifo\":%s,\"overruns\":%zu,"
+           "\"min_ns\":%" PRId64 ",\"avg_ns\":%" PRId64 ",\"p50_ns\":%" PRId64 ","
+           "\"p99_ns\":%" PRId64 ",\"p999_ns\":%" PRId64 ",\"max_ns\":%" PRId64 "}",
+           key, res.loops, res.interval_ns, res.sched_fifo ? "true" : "false", res.overruns,
+           res.stats.min_ns, res.stats.avg_ns, res.stats.p50_ns,
+           res.stats.p99_ns, res.stats.p999_ns, res.stats.max_ns);
+}
+
+static int run_cpu_load(size_t loops, int64_t interval_us) {
+    if (loops < 10 || loops > 100000 || interval_us < 100 || interval_us > 10000000 / (int64_t)loops)
+        return 1;
+    int64_t interval_ns = interval_us * 1000;
+    struct cyclic_result idle = run_cyclictest(loops, interval_ns, NULL, NULL);
+    struct cpu_peer peer = {0};
+    pthread_t thread;
+    if (!idle.loops || pthread_create(&thread, NULL, cpu_load, &peer) != 0)
+        return 1;
+    uint64_t progress = 0;
+    struct cyclic_result loaded = run_cyclictest(loops, interval_ns, &peer, &progress);
+    __atomic_store_n(&peer.stop, true, __ATOMIC_RELEASE);
+    void *error;
+    if (pthread_join(thread, &error) != 0 || error || !loaded.loops || !progress)
+        return 1;
+    printf("CURIE_RT_BENCH_JSON={\"peer_batches\":%" PRIu64 ",", progress);
+    print_cyclic("idle", idle);
+    printf(",");
+    print_cyclic("loaded", loaded);
+    printf("}\n");
+    return 0;
 }
 
 /* ----------------- 2. Priority-Inheritance (PI) mutex test ---------------- */
@@ -1408,9 +1477,12 @@ int main(int argc, char **argv) {
     bool cpu_features_mode = false;
     bool fault_policy_mode = false;
     bool pku_probe_mode = false;
+    bool cpu_load_mode = false;
 
     for (int i = 1; i < argc; i++) {
-        if (strcmp(argv[i], "--segv-recovery") == 0) {
+        if (strcmp(argv[i], "--cpu-load") == 0) {
+            cpu_load_mode = true;
+        } else if (strcmp(argv[i], "--segv-recovery") == 0) {
             segv_recovery_mode = true;
         } else if (strcmp(argv[i], "--cpu-features") == 0) {
             cpu_features_mode = true;
@@ -1436,7 +1508,9 @@ int main(int argc, char **argv) {
         if (cmdfp) {
             char cmdbuf[1024];
             if (fgets(cmdbuf, sizeof(cmdbuf), cmdfp)) {
-                if (strstr(cmdbuf, "curie_rt_mode=segv-recovery") != NULL) {
+                if (strstr(cmdbuf, "curie_rt_mode=cpu-load") != NULL) {
+                    cpu_load_mode = true;
+                } else if (strstr(cmdbuf, "curie_rt_mode=segv-recovery") != NULL) {
                     segv_recovery_mode = true;
                 } else if (strstr(cmdbuf, "curie_rt_mode=cpu-features") != NULL) {
                     cpu_features_mode = true;
@@ -1541,23 +1615,33 @@ int main(int argc, char **argv) {
         return rc;
     }
 
+    if (cpu_load_mode) {
+        int rc = run_cpu_load(loops, interval_us);
+        if (getpid() == 1)
+            printf("CURIE_FC_EXIT=%d\n", rc);
+        fflush(stdout);
+        return rc;
+    }
     if (loops < 10) loops = 10;
     if (interval_us < 100) interval_us = 100;
     if (pi_iters < 5) pi_iters = 5;
     if (dl_loops < 5) dl_loops = 5;
 
-    struct cyclic_result cyc = run_cyclictest(loops, interval_us * 1000LL);
+    struct cyclic_result cyc = run_cyclictest(loops, interval_us * 1000LL, NULL, NULL);
+    if (!cyc.loops) {
+        if (getpid() == 1) {
+            printf("CURIE_FC_EXIT=1\n");
+            fflush(stdout);
+        }
+        return 1;
+    }
     struct pi_result pi = run_pi_mutex_test(pi_iters);
     struct dl_result dl = run_sched_deadline_test(dl_loops);
 
+    printf("CURIE_RT_BENCH_JSON={");
+    print_cyclic("cyclictest", cyc);
     printf(
-        "CURIE_RT_BENCH_JSON={"
-        "\"cyclictest\":{"
-            "\"loops\":%zu,\"interval_ns\":%" PRId64 ",\"sched_fifo\":%s,\"overruns\":%zu,"
-            "\"min_ns\":%" PRId64 ",\"avg_ns\":%" PRId64 ",\"p50_ns\":%" PRId64 ","
-            "\"p99_ns\":%" PRId64 ",\"p999_ns\":%" PRId64 ",\"max_ns\":%" PRId64
-        "},"
-        "\"pi_mutex\":{"
+        ",\"pi_mutex\":{"
             "\"status\":\"%s\",\"errno\":%d,\"sched_fifo\":%s,\"completed\":%zu,"
             "\"min_ns\":%" PRId64 ",\"p50_ns\":%" PRId64 ",\"p99_ns\":%" PRId64 ",\"max_ns\":%" PRId64
         "},"
@@ -1566,9 +1650,6 @@ int main(int argc, char **argv) {
             "\"runtime_ns\":%" PRId64 ",\"overruns\":%zu,"
             "\"min_ns\":%" PRId64 ",\"p50_ns\":%" PRId64 ",\"p99_ns\":%" PRId64 ",\"max_ns\":%" PRId64
         "}}\n",
-        cyc.loops, cyc.interval_ns, cyc.sched_fifo ? "true" : "false", cyc.overruns,
-        cyc.stats.min_ns, cyc.stats.avg_ns, cyc.stats.p50_ns,
-        cyc.stats.p99_ns, cyc.stats.p999_ns, cyc.stats.max_ns,
         pi.status, pi.err, pi.sched_fifo ? "true" : "false", pi.completed,
         pi.stats.min_ns, pi.stats.p50_ns, pi.stats.p99_ns, pi.stats.max_ns,
         dl.status, dl.err, dl.loops, dl.period_ns, dl.runtime_ns, dl.overruns,

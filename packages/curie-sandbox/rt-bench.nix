@@ -83,6 +83,10 @@ let
 
     mount -t squashfs -o ro /dev/vda /nix/store || finish 121
 
+    if [ "$mode" = "cpu-load" ]; then
+      ${rtBenchBin}/bin/curie-rt-bench-guest --cpu-load --loops "$loops" --interval-us "$interval_us"
+      finish $?
+    fi
     if [ "$mode" = "segv-recovery" ]; then
       ${rtBenchBin}/bin/curie-rt-bench-guest --segv-recovery
       finish $?
