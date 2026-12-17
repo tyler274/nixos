@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "suite": "capability-sandbox",
+  "target_kernel": {
+    "sysname": "Moss",
+    "release": "6.12.0",
+    "machine": "x86_64"
+  },
+  "passed": 3,
+  "total": 4,
+  "cases": {
+    "cap_fd_close_range_cloexec_hygiene": "pass",
+    "cap_landlock_monotonic_drop": "skip",
+    "cap_seccomp_strict_allowlist_containment": "pass",
+    "vmm_dev_kvm_readiness": "pass"
+  }
+}

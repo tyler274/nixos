@@ -11,6 +11,7 @@ on any regression of a previously passing test).
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import os
 from pathlib import Path
@@ -37,18 +38,65 @@ def index_cases(report: dict) -> dict[str, dict]:
     return {c["name"]: c for c in (report.get("cases") or []) if isinstance(c, dict) and "name" in c}
 
 
+def capability_cases(report: dict) -> dict[str, dict]:
+    cases = report.get("cases")
+    if not isinstance(cases, list) or not all(isinstance(c, dict) and isinstance(c.get("name"), str) for c in cases):
+        return {}
+    return index_cases(report)
+
+
+def load_capability_ratchet(path: Path) -> dict:
+    ratchet = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(ratchet, dict) or ratchet.get("suite") != "capability-sandbox":
+        raise ValueError("Expected a capability sandbox baseline")
+    cases = ratchet.get("cases")
+    required = {"cap_fd_close_range_cloexec_hygiene", "cap_seccomp_strict_allowlist_containment", "vmm_dev_kvm_readiness"}
+    if not isinstance(cases, dict) or set(cases) != required | {"cap_landlock_monotonic_drop"}:
+        raise ValueError("Invalid capability inventory")
+    if any(cases[name] != "pass" for name in required) or cases["cap_landlock_monotonic_drop"] not in ("pass", "skip"):
+        raise ValueError("Invalid capability requirements")
+    if ratchet.get("total") != len(cases) or ratchet.get("passed") != sum(v == "pass" for v in cases.values()):
+        raise ValueError("Inconsistent capability baseline counts")
+    return ratchet
+
+
+def capability_errors(report: dict, ratchet: dict, *, linux: bool) -> list[str]:
+    cases = report.get("cases")
+    expected = set(ratchet["cases"])
+    if not isinstance(cases, list) or len(cases) != len(expected) or set(capability_cases(report)) != expected:
+        return ["Expected each of the four capability cases exactly once"]
+    errors = []
+    if report.get("total") != len(cases) or report.get("passed") != sum(c.get("status") == "pass" for c in cases):
+        errors.append("Inconsistent capability counts")
+    for c in cases:
+        name = c["name"]
+        if c.get("signal") != 0:
+            errors.append(f"{name}: unexpected signal {c.get('signal')}")
+        elif c.get("status") == "pass":
+            if c.get("errno") != 0:
+                errors.append(f"{name}: inconsistent pass errno={c.get('errno')}")
+        elif linux:
+            if not (name == "vmm_dev_kvm_readiness" and c.get("status") == "skip" and c.get("errno") == errno.ENOENT):
+                errors.append(f"{name}: expected pass or absent KVM device, got {c.get('status')} errno={c.get('errno')}")
+    return errors
+
+
 def compare_with_ratchet(
     target_report: dict,
     ratchet: dict,
     linux_report: dict | None = None,
 ) -> dict:
     """Compare target (Moss) results against Linux oracle and monotonic ratchet."""
-    target_cases = index_cases(target_report)
-    linux_cases = index_cases(linux_report) if linux_report is not None else None
+    capability = ratchet.get("suite") == "capability-sandbox"
+    index = capability_cases if capability else index_cases
+    target_cases = index(target_report)
+    linux_cases = index(linux_report) if linux_report is not None else None
     ratchet_cases: dict[str, str] = dict(ratchet.get("cases") or {})
 
     linux_failures: list[str] = []
-    if linux_cases is not None:
+    if capability and linux_report is not None:
+        linux_failures = capability_errors(linux_report, ratchet, linux=True)
+    elif linux_cases is not None:
         for name, c in sorted(linux_cases.items()):
             if c.get("status") not in ("pass", "skip"):
                 linux_failures.append(f"{name}: {c.get('detail', 'failed')} (errno={c.get('errno')}, sig={c.get('signal')})")
@@ -68,7 +116,12 @@ def compare_with_ratchet(
             passing.append(name)
             if expected != "pass":
                 improvements.append(name)
-        elif actual == "skip" and expected == "skip":
+        elif capability and name == "cap_landlock_monotonic_drop" and expected == "skip":
+            if actual == "skip" and actual_obj.get("errno") == errno.ENOSYS and actual_obj.get("signal") == 0:
+                known_gaps.append(f"{name}: skip (ENOSYS)")
+            else:
+                regressions.append(f"{name}: expected pass or ENOSYS skip, got {actual} errno={(actual_obj or {}).get('errno')}")
+        elif actual == "skip" and expected == "skip" and not capability:
             pass
         else:
             if expected in ("pass", "skip"):
@@ -78,7 +131,7 @@ def compare_with_ratchet(
                 detail = actual_obj.get("detail", actual) if actual_obj else "missing"
                 known_gaps.append(f"{name}: {actual} ({detail})")
 
-    suite_mismatch: list[str] = []
+    suite_mismatch = capability_errors(target_report, ratchet, linux=False) if capability else []
     if linux_cases is not None and set(target_cases.keys()) != set(linux_cases.keys()):
         missing_in_target = sorted(set(linux_cases.keys()) - set(target_cases.keys()))
         extra_in_target = sorted(set(target_cases.keys()) - set(linux_cases.keys()))
@@ -249,6 +302,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.diff and not args.kernel:
         ap.error("--diff requires --kernel <moss.elf>")
 
+    ratchet_data: dict = {"cases": {}}
+    if args.capability_sandbox:
+        args.ratchet = os.environ.get(
+            "CURIE_ABI_ORACLE_CAPABILITY_RATCHET", str(Path(__file__).with_name("oracle-ratchet-capability.json"))
+        )
+        try:
+            ratchet_data = load_capability_ratchet(Path(args.ratchet))
+        except (OSError, ValueError) as err:
+            ap.error(f"Cannot load capability ratchet: {err}")
+
     with tempfile.TemporaryDirectory(prefix="curie-abi-oracle.") as td:
         work = Path(td)
         linux_log = work / "linux-serial.log"
@@ -300,7 +363,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return 1
 
         if moss_report is not None:
-            ratchet_data: dict = {"cases": {}}
             if args.desktop_runtime_test and args.desktop_ratchet and Path(args.desktop_ratchet).is_file():
                 ratchet_data = json.loads(Path(args.desktop_ratchet).read_text(encoding="utf-8"))
             elif not args.capability_sandbox and not args.desktop_runtime_test and args.ratchet and Path(args.ratchet).is_file():
@@ -328,12 +390,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
         else:
             assert linux_report is not None
-            linux_cases = index_cases(linux_report)
-            linux_failures = [
-                f"{n}: {c.get('detail', 'failed')}"
-                for n, c in sorted(linux_cases.items())
-                if c.get("status") not in ("pass", "skip")
-            ]
+            if args.capability_sandbox:
+                linux_failures = capability_errors(linux_report, ratchet_data, linux=True)
+            else:
+                linux_failures = [
+                    f"{n}: {c.get('detail', 'failed')}"
+                    for n, c in sorted(index_cases(linux_report).items())
+                    if c.get("status") not in ("pass", "skip")
+                ]
             envelope = {
                 "mode": "desktop-runtime" if args.desktop_runtime_test else ("capability-sandbox" if args.capability_sandbox else "linux-oracle"),
                 "passed": len(linux_failures) == 0,

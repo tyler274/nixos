@@ -177,6 +177,7 @@ let
     export CURIE_ABI_ORACLE_GUEST="''${CURIE_ABI_ORACLE_GUEST:-${guest}}"
     export CURIE_ABI_ORACLE_MOSS_ROOTFS="''${CURIE_ABI_ORACLE_MOSS_ROOTFS:-${mossRootfs}}"
     export CURIE_ABI_ORACLE_RATCHET="''${CURIE_ABI_ORACLE_RATCHET:-${./oracle-ratchet.json}}"
+    export CURIE_ABI_ORACLE_CAPABILITY_RATCHET="${./oracle-ratchet-capability.json}"
     export CURIE_ABI_ORACLE_DESKTOP_RATCHET="''${CURIE_ABI_ORACLE_DESKTOP_RATCHET:-${./oracle-ratchet-desktop.json}}"
     export CURIE_FC_RUNNER="''${CURIE_FC_RUNNER:-${curieFirecracker}/bin/curie-firecracker}"
     exec ${pkgs.python3}/bin/python3 -B ${./curie_abi_oracle.py} "$@"
