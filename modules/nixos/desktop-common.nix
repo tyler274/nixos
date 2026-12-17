@@ -5,6 +5,19 @@
   ...
 }:
 
+let
+  # See the firejail/*.local entries below.
+  browserFirejailHome = ''
+    ignore blacklist ''${DOCUMENTS}
+    ignore blacklist ''${PICTURES}
+    ignore blacklist ''${VIDEOS}
+    ignore blacklist ''${MUSIC}
+    ignore blacklist ''${PROJECTS}
+    ignore blacklist ''${PUBLICSHARE}
+    ignore blacklist ''${TEMPLATES}
+    whitelist ''${HOME}
+  '';
+in
 {
   imports = [
     ./bitwarden.nix
@@ -162,44 +175,15 @@
       };
   };
 
-  # Firefox and Edge (via firefox-common / blink-common) whitelist only
-  # ${DOWNLOADS} under $HOME, then mount a tmpfs over the rest. The file
-  # dialog still lists every directory, but anything not whitelisted is an
-  # empty stand-in, so the picker looks like a fake home and saves land
-  # nowhere real. disable-xdg.inc also blacklists the other XDG dirs.
-  # Re-open the folders people actually upload from and download to. The
-  # rest of $HOME (dotfiles, keys, mail) stays hidden.
-  #
-  # A native-messaging / nodbus exception used to live here and did not
-  # fix that problem, so it is gone.
-  environment.etc."firejail/firefox.local".text = ''
-    ignore blacklist ''${DOCUMENTS}
-    ignore blacklist ''${DESKTOP}
-    ignore blacklist ''${PICTURES}
-    ignore blacklist ''${VIDEOS}
-    ignore blacklist ''${MUSIC}
-    ignore blacklist ''${PROJECTS}
-    whitelist ''${DOCUMENTS}
-    whitelist ''${DESKTOP}
-    whitelist ''${PICTURES}
-    whitelist ''${VIDEOS}
-    whitelist ''${MUSIC}
-    whitelist ''${PROJECTS}
-  '';
-  environment.etc."firejail/microsoft-edge.local".text = ''
-    ignore blacklist ''${DOCUMENTS}
-    ignore blacklist ''${DESKTOP}
-    ignore blacklist ''${PICTURES}
-    ignore blacklist ''${VIDEOS}
-    ignore blacklist ''${MUSIC}
-    ignore blacklist ''${PROJECTS}
-    whitelist ''${DOCUMENTS}
-    whitelist ''${DESKTOP}
-    whitelist ''${PICTURES}
-    whitelist ''${VIDEOS}
-    whitelist ''${MUSIC}
-    whitelist ''${PROJECTS}
-  '';
+  # Firefox and Edge (via firefox-common / blink-common) whitelist only a few
+  # paths under $HOME and mount a tmpfs over the rest, so the file picker
+  # shows an empty fake home. Whitelisting all of $HOME lets uploads and
+  # downloads reach any folder. The profiles' blacklists still apply on top,
+  # so ~/.ssh, ~/.gnupg, keyrings, Bitwarden, and shell history stay hidden.
+  # disable-xdg.inc (Edge) blacklists Documents, Pictures and friends, so
+  # those need an explicit ignore.
+  environment.etc."firejail/firefox.local".text = browserFirejailHome;
+  environment.etc."firejail/microsoft-edge.local".text = browserFirejailHome;
 
   programs.steam = {
     enable = true;
