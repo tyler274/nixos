@@ -43,6 +43,17 @@ jobs:
         run: python3 -B -m unittest discover -s hosts/cyrene/zfs -p 'test_docker_zfs_cleanup.py' -v
       - name: Test Curie ZFS CoW sandbox and Firecracker runner
         run: python3 -B -m unittest discover -s packages/curie-sandbox -p 'test_*.py' -v
+      - name: Smoke-test curie-tmr-chaos and curie-rdma-oracle scaffolds (live runs must report BLOCKED)
+        shell: bash
+        run: |
+          set -euo pipefail
+          for oracle in curie_tmr_chaos curie_rdma_oracle; do
+            python3 -B "packages/curie-sandbox/$oracle.py" self-test
+            rc=0
+            python3 -B "packages/curie-sandbox/$oracle.py" run --json > "/tmp/$oracle-run.json" || rc=$?
+            test "$rc" -eq 2 || { echo "::error::$oracle run exited $rc, expected 2 (BLOCKED)"; exit 1; }
+            python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["status"]=="BLOCKED" and all(r["status"]=="BLOCKED" for r in d["results"])' "/tmp/$oracle-run.json"
+          done
       - name: Smoke-test curie-moss-dev-mcp stdio JSON-RPC
         run: |
           python3 - <<'PY'

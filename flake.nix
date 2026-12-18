@@ -332,6 +332,9 @@
       curieTtdCheck = import ./packages/curie-sandbox/ttd-check.nix {
         pkgs = pinnedPkgs;
       };
+      curieTmrRdmaOracles = import ./packages/curie-sandbox/tmr-rdma-oracles.nix {
+        pkgs = pinnedPkgs;
+      };
       cyreneSproutVerification = import ./tests/cyrene-sprout-eval.nix {
         pkgs = pinnedPkgs;
         inherit nixpkgs inputs system;
@@ -406,6 +409,10 @@
           curie-chaos-monkey-guest
           curie-chaos-monkey-guest-bin
           curie-chaos-monkey-moss-rootfs
+          ;
+        inherit (curieTmrRdmaOracles)
+          curie-tmr-chaos
+          curie-rdma-oracle
           ;
         inherit (curiePerfBench)
           curie-perf-bench
@@ -498,6 +505,14 @@
         curie-chaos-monkey = {
           type = "app";
           program = "${curieChaosMonkey.curie-chaos-monkey}/bin/curie-chaos-monkey";
+        };
+        curie-tmr-chaos = {
+          type = "app";
+          program = "${curieTmrRdmaOracles.curie-tmr-chaos}/bin/curie-tmr-chaos";
+        };
+        curie-rdma-oracle = {
+          type = "app";
+          program = "${curieTmrRdmaOracles.curie-rdma-oracle}/bin/curie-rdma-oracle";
         };
         curie-perf-bench = {
           type = "app";
