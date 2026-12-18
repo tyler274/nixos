@@ -273,13 +273,14 @@
     };
 
     home.packages = with pkgs; [
-      nvtopPackages.nvidia
+      nvtop
       zenith-nvidia
       gwe
       nut
       code-cursor-fhs
       antigravity-hub
       antigravity-ide-fhs
+      t3code
       # Pin CUDA 13.2 (matches NVIDIA cuda-samples upstream target).
       # Re-enable after uncommenting nixpkgs.config.cudaSupport = true above.
       # cudaPackages_13_2.cudatoolkit

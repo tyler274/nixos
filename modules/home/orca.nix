@@ -15,12 +15,14 @@ let
   # (only openssl's headers). Build the bundled C deps instead. Drop once
   # nixpkgs' codex builds again.
   codex = upstreamPkgs.codex.overrideAttrs { dontCargoUseSystemLibs = true; };
+  # gemini-cli-bin is gone: nixpkgs warns that unpaid / Google AI Pro/Ultra
+  # accounts were cut over to Antigravity CLI (`agy`) on 2026-06-18.
+  # antigravity-acp stays; it is the ACP server, not the deprecated CLI.
   agentPackages = [
     codex
     upstreamPkgs.claude-code
     upstreamPkgs.antigravity-cli
     upstreamPkgs.antigravity-acp
-    upstreamPkgs.gemini-cli-bin
   ];
   host = {
     package = upstreamPkgs.callPackage ../../packages/orca-ide { };

@@ -144,6 +144,10 @@
       # `nix run .#update-antigravity`.
       antigravityOverlay = import ./overlays/antigravity/overlay.nix;
 
+      # T3 Code ahead of nixos-unstable (nixpkgs is stuck on 0.1.8); bump
+      # with `nix run .#update-t3code`.
+      t3codeOverlay = import ./overlays/t3code/overlay.nix;
+
       # Plain nixpkgs + the pinned-app overlays, for the flake's packages/apps.
       pinnedPkgs = import nixpkgs {
         inherit system;
@@ -151,6 +155,7 @@
         overlays = [
           codeCursorOverlay
           antigravityOverlay
+          t3codeOverlay
         ];
       };
 
@@ -208,6 +213,7 @@
                   snapmakerOrcaOverlay
                   codeCursorOverlay
                   antigravityOverlay
+                  t3codeOverlay
                 ]
                 # Only during Cyrene's world rebuild (hosts/cyrene/world-rebuild.nix):
                 # each overrides a core derivation (openssl, gnutls, llvm, nix,
@@ -368,6 +374,8 @@
           antigravity-ide-fhs
           antigravity-cli
           update-antigravity
+          t3code
+          update-t3code
           ;
         inherit (curieSandbox)
           curie-firecracker
@@ -470,6 +478,10 @@
         update-antigravity = {
           type = "app";
           program = "${pinnedPkgs.update-antigravity}/bin/update-antigravity";
+        };
+        update-t3code = {
+          type = "app";
+          program = "${pinnedPkgs.update-t3code}/bin/update-t3code";
         };
         curie-firecracker = {
           type = "app";
