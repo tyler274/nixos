@@ -7,16 +7,24 @@ reproduce (2oo3 majority with degradation to 2oo2, mid-value select, and
 Lamport OM(1) for 4-node equivocation), and the comparator that turns
 per-channel actuator logs into a verdict.
 
-The live cluster run needs the `libkernel-ftmr` voter in a Moss guest and
-is not wired yet: `run` reports every scenario as BLOCKED and exits 2. Only
-`plan` and `self-test` succeed today, and `self-test` checks the reference
-model, not Moss.
+`self-test` checks the reference model against hand-derived cases.
+`conform` feeds the same cases plus a seeded random corpus to `ftmr-trace`,
+a host binary built from the `libkernel-ftmr` crate merged into moss-kernel,
+and fails on any disagreement. That exercises the real voter code, but on
+the host, not in a Moss guest.
+
+The live cluster run needs Moss channel guests that run the voter and
+exchange frames, which moss-kernel does not have yet: `run` reports every
+scenario as BLOCKED and exits 2.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
+import random
+import subprocess
 import sys
 from dataclasses import asdict, dataclass, field
 from typing import Iterable, Sequence
@@ -25,7 +33,15 @@ EXIT_PASS = 0
 EXIT_FAIL = 1
 EXIT_BLOCKED = 2
 
-BLOCKER = "libkernel-ftmr voter is not merged into moss-kernel; no Moss channel image to boot"
+BLOCKER = (
+    "libkernel-ftmr is merged as a library, but no moss-kernel code calls it and there is no "
+    "Moss channel guest image that votes over a cross-channel link"
+)
+CONFORM_BLOCKER = "ftmr-trace binary not found; set FTMR_TRACE or use the .#curie-tmr-chaos wrapper"
+CONFORM_SEED = 284
+CONFORM_RANDOM_CASES = 2000
+I64_MIN = -(1 << 63)
+I64_MAX = (1 << 63) - 1
 
 
 @dataclass(frozen=True)
@@ -162,7 +178,155 @@ def self_test() -> list[Verdict]:
     case("om1-equivocate", len(set(om1([1, 0, 1]))) == 1, "lieutenants agree under equivocation")
     trace = check_2oo3_trace("model:comparator", [[1, 1, 2], [3, None, 4]], [1, 3])
     case("comparator-flags-unsafe", trace.unsafe_outputs == 1, "actuating on 2oo2 disagreement is unsafe")
+    case("degrade-2oo2", vote_sequence([[1, 1, 1], [2, 2, 9], [3, 3, 3]]) == ([1, 2, 3], "2oo2"), "outlier isolated")
+    case(
+        "degrade-failsafe",
+        vote_sequence([[1, 1, 9], [2, 3, 2], [4, 4, 4]]) == ([1, None, None], "failsafe"),
+        "2oo2 mismatch latches",
+    )
     return results
+
+
+# ---------------------------------------------------------------------------
+# Conformance against libkernel-ftmr (host)
+# ---------------------------------------------------------------------------
+
+
+def vote_sequence(frames: Sequence[Sequence[int | None]]) -> tuple[list[int | None], str]:
+    """Reference for a 2oo3 group under a strict policy (no simplex) across rounds.
+
+    In 2oo3, live channels that dissent from the majority are isolated and the
+    group drops to 2oo2; no majority latches fail-safe. In 2oo2 both remaining
+    channels must report the same value, otherwise fail-safe latches. Once
+    fail-safe, every later round outputs `None`.
+    """
+    healthy = {0, 1, 2}
+    failsafe = False
+    out: list[int | None] = []
+    for frame in frames:
+        if failsafe:
+            out.append(None)
+            continue
+        if len(healthy) == 3:
+            want, outliers = vote_2oo3(frame)
+            silent = {i for i in healthy if frame[i] is None}
+            if want is None:
+                failsafe = True
+            else:
+                healthy -= set(outliers) | silent
+                if len(healthy) < 2:
+                    failsafe = True
+        else:
+            vals = [frame[i] for i in sorted(healthy)]
+            want = vals[0] if None not in vals and vals[0] == vals[1] else None
+            failsafe = want is None
+        out.append(want)
+    mode = "failsafe" if failsafe else {3: "2oo3", 2: "2oo2"}[len(healthy)]
+    return out, mode
+
+
+def _tok(v: int | None) -> str:
+    return "_" if v is None else str(v)
+
+
+def _om1_decide(direct: int | None, r1: int | None, r2: int | None, default: int) -> int:
+    for x, y in ((direct, r1), (direct, r2), (r1, r2)):
+        if x is not None and x == y:
+            return x
+    return default
+
+
+@dataclass(frozen=True)
+class ConformCase:
+    line: str
+    expected: str
+
+
+def conform_cases(seed: int = CONFORM_SEED, n_random: int = CONFORM_RANDOM_CASES) -> list[ConformCase]:
+    """Hand-picked edge cases plus a seeded random corpus, each with the reference answer."""
+    cases: list[ConformCase] = []
+
+    def maj(a, b, c):
+        want, _ = vote_2oo3([a, b, c])
+        cases.append(ConformCase(f"majority {_tok(a)} {_tok(b)} {_tok(c)}", _tok(want)))
+
+    def med(a, b, c):
+        cases.append(ConformCase(f"median3 {a} {b} {c}", str(sorted([a, b, c])[1])))
+
+    def mid(a, b):
+        cases.append(ConformCase(f"midpoint {a} {b}", str((a + b) // 2)))
+
+    def om(d, r1, r2, default):
+        cases.append(ConformCase(f"om1 {_tok(d)} {_tok(r1)} {_tok(r2)} {default}", str(_om1_decide(d, r1, r2, default))))
+
+    def seq(frames):
+        outs, mode = vote_sequence(frames)
+        line = "seq " + " ".join(",".join(_tok(v) for v in f) for f in frames)
+        cases.append(ConformCase(line, " ".join("FS" if o is None else str(o) for o in outs) + " " + mode))
+
+    for a, b, c in ([5, 5, 5], [5, 9, 5], [5, None, 5], [5, None, 7], [None, None, 3], [1, 2, 3]):
+        maj(a, b, c)
+    for a, b, c in ([10, 10, 99], [I64_MIN, I64_MAX, 0], [I64_MAX, I64_MAX, I64_MIN], [-1, -1, -1]):
+        med(a, b, c)
+    for a, b in ((0, 1), (-3, 0), (I64_MAX, I64_MAX), (I64_MIN, I64_MIN), (I64_MIN, I64_MAX)):
+        mid(a, b)
+    for d, r1, r2 in ((1, 1, 1), (1, 0, 1), (1, 0, 2), (None, 1, 1), (None, None, None)):
+        om(d, r1, r2, 0)
+    for frames in (
+        [[1, 1, 1], [2, 2, 9], [3, 3, 3]],
+        [[1, 1, 9], [2, 3, 2], [4, 4, 4]],
+        [[1, None, 1], [2, 2, 2], [3, 4, 3]],
+        [[1, 2, 3], [1, 1, 1]],
+    ):
+        seq(frames)
+
+    rng = random.Random(seed)
+    small = lambda: rng.choice([None, 0, 1, 2]) if rng.random() < 0.9 else rng.randint(-5, 5)  # noqa: E731
+    wide = lambda: rng.choice([I64_MIN, I64_MAX, 0, -1]) if rng.random() < 0.2 else rng.randint(I64_MIN, I64_MAX)  # noqa: E731
+    for _ in range(n_random):
+        kind = rng.randrange(5)
+        if kind == 0:
+            maj(small(), small(), small())
+        elif kind == 1:
+            med(wide(), wide(), wide())
+        elif kind == 2:
+            mid(wide(), wide())
+        elif kind == 3:
+            om(small(), small(), small(), rng.randint(0, 2))
+        else:
+            seq([[small(), small(), small()] for _ in range(rng.randint(1, 6))])
+    return cases
+
+
+def find_ftmr_trace(explicit: str | None) -> str | None:
+    path = explicit or os.environ.get("FTMR_TRACE")
+    return path if path and os.access(path, os.X_OK) else None
+
+
+def conform(binary: str, cases: Sequence[ConformCase]) -> list[Verdict]:
+    """Runs every case through `ftmr-trace` and compares with the reference."""
+    proc = subprocess.run(
+        [binary],
+        input="".join(c.line + "\n" for c in cases),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return [Verdict("conform", "FAIL", detail=[f"ftmr-trace exited {proc.returncode}: {proc.stderr.strip()}"])]
+    got = proc.stdout.splitlines()
+    if len(got) != len(cases):
+        return [Verdict("conform", "FAIL", detail=[f"ftmr-trace answered {len(got)} of {len(cases)} cases"])]
+    by_kind: dict[str, Verdict] = {}
+    for case, answer in zip(cases, got):
+        kind = case.line.split()[0]
+        v = by_kind.setdefault(kind, Verdict(f"conform:{kind}", "PASS"))
+        if answer.strip() != case.expected:
+            v.status = "FAIL"
+            v.unsafe_outputs += 1
+            if len(v.detail) < 5:
+                v.detail.append(f"{case.line!r}: ftmr={answer.strip()!r} reference={case.expected!r}")
+    return list(by_kind.values())
 
 
 # ---------------------------------------------------------------------------
@@ -181,12 +345,38 @@ def _emit(payload: dict, as_json: bool, lines: Iterable[str]) -> None:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="curie-tmr-chaos", description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
-    for name in ("plan", "self-test", "run"):
+    for name in ("plan", "self-test", "conform", "run"):
         p = sub.add_parser(name)
         p.add_argument("--json", action="store_true")
     run = sub.choices["run"]
     run.add_argument("--scenario", action="append", choices=[s.id for s in MATRIX])
+    conf = sub.choices["conform"]
+    conf.add_argument("--ftmr-trace", help="path to the ftmr-trace binary (default: $FTMR_TRACE)")
+    conf.add_argument("--seed", type=int, default=CONFORM_SEED)
+    conf.add_argument("--cases", type=int, default=CONFORM_RANDOM_CASES, help="random cases on top of the fixed ones")
     args = parser.parse_args(argv)
+
+    if args.cmd == "conform":
+        binary = find_ftmr_trace(args.ftmr_trace)
+        if binary is None:
+            payload = {"status": "BLOCKED", "blocker": CONFORM_BLOCKER, "results": []}
+            _emit(payload, args.json, [f"BLOCKED conform: {CONFORM_BLOCKER}"])
+            return EXIT_BLOCKED
+        cases = conform_cases(args.seed, args.cases)
+        results = conform(binary, cases)
+        failed = [r for r in results if r.status != "PASS"]
+        status = "FAIL" if failed else "PASS"
+        payload = {
+            "status": status,
+            "scope": "libkernel-ftmr on the host vs reference model (no Moss guest)",
+            "cases": len(cases),
+            "seed": args.seed,
+            "results": [asdict(r) for r in results],
+        }
+        lines = [f"{r.status:5} {r.scenario} mismatches={r.unsafe_outputs} {' '.join(r.detail)}" for r in results]
+        lines.append(f"libkernel-ftmr conformance: {status}, {len(cases)} cases, seed {args.seed} (host, not a Moss guest)")
+        _emit(payload, args.json, lines)
+        return EXIT_FAIL if failed else EXIT_PASS
 
     if args.cmd == "plan":
         payload = {"scenarios": [asdict(s) for s in MATRIX]}
