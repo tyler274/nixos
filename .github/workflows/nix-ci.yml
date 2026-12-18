@@ -252,6 +252,11 @@ jobs:
           set -euo pipefail
           runner=$(nix build --no-link --print-out-paths .#curie-firecracker)
           "$runner/bin/curie-firecracker" --timeout 30 --log /tmp/curie-fc-smoke.log
+      - name: Check libkernel-ftmr against the curie-tmr-chaos reference model
+        run: |
+          set -euo pipefail
+          nix run .#curie-tmr-chaos -- conform --cases 20000 | tee "$RUNNER_TEMP/ftmr-conform.txt"
+          tail -1 "$RUNNER_TEMP/ftmr-conform.txt" >> "$GITHUB_STEP_SUMMARY"
       - name: Run curie-abi-oracle --desktop-runtime-test (Linux oracle)
         run: nix run .#curie-abi-oracle -- --desktop-runtime-test --linux-oracle --quiet
       - name: Run curie-redteam --linux-oracle --race-torture

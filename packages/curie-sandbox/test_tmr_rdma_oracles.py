@@ -6,7 +6,10 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
+import tempfile
 import unittest
+from unittest import mock
 
 import curie_rdma_oracle as rdma
 import curie_tmr_chaos as tmr
@@ -50,6 +53,37 @@ class TmrChaosTests(unittest.TestCase):
         self.assertEqual(payload["status"], "BLOCKED")
         self.assertEqual({r["status"] for r in payload["results"]}, {"BLOCKED"})
         self.assertEqual(len(payload["results"]), len(tmr.MATRIX))
+
+    def test_vote_sequence_degrades_and_latches(self):
+        self.assertEqual(tmr.vote_sequence([[1, 1, 1], [2, 2, 9], [3, 3, 7]]), ([1, 2, 3], "2oo2"))
+        self.assertEqual(tmr.vote_sequence([[1, None, 1], [2, 2, 2]]), ([1, 2], "2oo2"))
+        self.assertEqual(tmr.vote_sequence([[1, 2, 3], [1, 1, 1]]), ([None, None], "failsafe"))
+
+    def test_conform_cases_are_deterministic(self):
+        a = tmr.conform_cases(seed=1, n_random=50)
+        self.assertEqual(a, tmr.conform_cases(seed=1, n_random=50))
+        self.assertNotEqual(a, tmr.conform_cases(seed=2, n_random=50))
+        kinds = {c.line.split()[0] for c in tmr.conform_cases()}
+        self.assertEqual(kinds, {"majority", "median3", "midpoint", "om1", "seq"})
+
+    def test_conform_without_binary_is_blocked(self):
+        with mock.patch.dict(os.environ, {"FTMR_TRACE": ""}):
+            rc, out = _run(tmr, ["conform", "--json"])
+        self.assertEqual(rc, tmr.EXIT_BLOCKED)
+        self.assertEqual(json.loads(out)["status"], "BLOCKED")
+
+    def test_conform_flags_a_wrong_voter(self):
+        # A fake voter that answers "0" to everything must fail, not pass.
+        with tempfile.TemporaryDirectory() as td:
+            fake = os.path.join(td, "ftmr-trace")
+            with open(fake, "w", encoding="utf-8") as f:
+                f.write("#!/bin/sh\nwhile read -r _; do echo 0; done\n")
+            os.chmod(fake, 0o755)
+            rc, out = _run(tmr, ["conform", "--json", "--ftmr-trace", fake, "--cases", "50"])
+        self.assertEqual(rc, tmr.EXIT_FAIL)
+        payload = json.loads(out)
+        self.assertEqual(payload["status"], "FAIL")
+        self.assertTrue(any(r["unsafe_outputs"] > 0 for r in payload["results"]))
 
     def test_plan_lists_matrix(self):
         rc, out = _run(tmr, ["plan", "--json"])

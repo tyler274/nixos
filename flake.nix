@@ -413,6 +413,7 @@
         inherit (curieTmrRdmaOracles)
           curie-tmr-chaos
           curie-rdma-oracle
+          ftmr-trace
           ;
         inherit (curiePerfBench)
           curie-perf-bench

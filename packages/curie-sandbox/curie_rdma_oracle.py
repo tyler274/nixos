@@ -6,10 +6,13 @@ parsers for unmodified `ibv_devinfo` and `perftest` output, and the
 differential comparator that decides parity between a Linux and a Moss run
 of the same matrix entry.
 
-The paired two-VM run needs Moss RDMA (`libkernel-rdma`, SoftRoCE and
-uverbs) and is not wired yet: `run` reports every entry as BLOCKED and
-exits 2. `plan` and `self-test` succeed; `self-test` checks the parsers and
-comparator against captured sample output, not a live RDMA stack.
+The paired two-VM run needs a Moss RDMA data path. `libkernel-rdma` is
+merged as a pure control-plane library (resource DAG, pin state machine,
+SGE bounds, quotas), but moss-kernel has no rxe/SoftRoCE driver or uverbs
+device for unmodified `ibv_*` tools to open, so the run is not wired:
+`run` reports every entry as BLOCKED and exits 2. `plan` and `self-test`
+succeed; `self-test` checks the parsers and comparator against captured
+sample output, not a live RDMA stack.
 """
 
 from __future__ import annotations
@@ -25,7 +28,10 @@ EXIT_PASS = 0
 EXIT_FAIL = 1
 EXIT_BLOCKED = 2
 
-BLOCKER = "Moss RDMA (libkernel-rdma rxe/uverbs) is not merged into moss-kernel; no Moss RDMA guest to pair"
+BLOCKER = (
+    "libkernel-rdma is merged as a control-plane library only; moss-kernel has no rxe/SoftRoCE "
+    "driver or /dev/infiniband/uverbs device, so there is no Moss RDMA guest to pair"
+)
 
 
 @dataclass(frozen=True)
