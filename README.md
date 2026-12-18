@@ -179,7 +179,7 @@ The lockfile is committed. Inputs:
 
 `nixpkgs-plasma` (K900's Plasma 6.7 branch) is declared but commented out. It existed to fix a KWin DRM color-pipeline crash on NVIDIA 610+; drop the block entirely once `nixos-unstable` carries Plasma 6.7.0.
 
-The flake also exposes `packages` and `apps` for the pinned apps (`code-cursor`, `code-cursor-fhs`, `antigravity-hub`, `antigravity-ide`, `antigravity-ide-fhs`, `antigravity-cli`, and their updaters) and for the Curie sandbox runners (`curie-firecracker`, `curie-zfs-sandbox`, `curie-qemu-debug`, the Moss NixOS guests, the ABI/distro/ZFS/RT oracles, `curie-cyrene-readiness`, `cyrene-sprout-ovmf-test`). Bump the pinned apps with `nix run .#update-cursor` and `nix run .#update-antigravity`. What each Curie app does is in [docs/curie-sandbox-ci.md](docs/curie-sandbox-ci.md).
+The flake also exposes `packages` and `apps` for the pinned apps (`code-cursor`, `code-cursor-fhs`, `antigravity-hub`, `antigravity-ide`, `antigravity-ide-fhs`, `antigravity-cli`, `t3code`, and their updaters) and for the Curie sandbox runners (`curie-firecracker`, `curie-zfs-sandbox`, `curie-qemu-debug`, the Moss NixOS guests, the ABI/distro/ZFS/RT oracles, `curie-cyrene-readiness`, `cyrene-sprout-ovmf-test`). Bump the pinned apps with `nix run .#update-cursor`, `nix run .#update-antigravity`, and `nix run .#update-t3code`. What each Curie app does is in [docs/curie-sandbox-ci.md](docs/curie-sandbox-ci.md).
 
 ## Add a new host
 
