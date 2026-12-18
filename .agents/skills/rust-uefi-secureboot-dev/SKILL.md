@@ -91,6 +91,8 @@ When `EFI_TCG2_PROTOCOL` is available:
 
 Every Secure Boot or TPM2 PR should run an automated headless QEMU + OVMF (Secure Boot build) + `swtpm` test suite verifying both positive and negative cases:
 
+Run the harnesses from the repository's `nix develop` shell, which puts QEMU and `swtpm` on `PATH` and sets `OVMF_CODE_PATH`/`OVMF_VARS_PATH`. Never search `/nix/store` for QEMU or firmware; if a tool or firmware is missing, add it to the dev shell.
+
 1. **Ephemeral setup**: Generate temporary PK, KEK, and db keys; copy `OVMF_VARS.ms.fd` (or empty Secure Boot `OVMF_VARS.fd`) into a temporary directory; enroll keys via `virt-fw-vars` or an ephemeral enrollment EFI utility; start `swtpm socket --tpm2`.
 2. **Positive signed boot**: Sign the UEFI bootloader (and test UKI/payload) with the ephemeral `db` key, boot headless QEMU (`-machine q35,smm=on`, `-global driver=cfi.pflash01,property=secure,value=on`, `-chardev socket,id=chrtpm,... -tpmdev emulator,id=tpm0,chardev=chrtpm -device tpm-tis,tpmdev=tpm0`), and assert expected serial output + `SecureBoot == 1` + non-zero expected TPM2 PCR7/PCR4/custom PCR values.
 3. **Negative tamper rejection (mandatory)**:

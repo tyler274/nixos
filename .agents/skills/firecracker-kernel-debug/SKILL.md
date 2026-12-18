@@ -109,6 +109,7 @@ Useful QEMU monitor commands (press `Ctrl-A c` when using `-serial mon:stdio`):
 ## 5. OVMF + `swtpm` UEFI Debug Loop
 
 When debugging UEFI bootloaders (`sprout`) under QEMU + OVMF:
+- Take QEMU and firmware from `nix develop` in the `sprout` or `moss-kernel` checkout: `qemu-system-*` comes from `PATH` and Secure Boot OVMF from `OVMF_CODE_PATH`/`OVMF_VARS_PATH`. Never search `/nix/store` for them.
 - Capture firmware debug messages separately from guest serial with `-debugcon file:/tmp/ovmf-debug.log -global isa-debugcon.iobase=0x402`.
 - Locate the loaded image base in `ovmf-debug.log` (`Loading driver at 0x000... EntryPoint=0x000...`) and load symbols in GDB via `add-symbol-file target/x86_64-unknown-uefi/debug/boot.pdb <text_vma>` or ELF `.debug` sibling.
 - Always pass `-no-reboot` in CI runs so a triple fault exits immediately instead of looping until timeout.
