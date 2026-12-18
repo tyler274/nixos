@@ -335,6 +335,23 @@
       curieTmrRdmaOracles = import ./packages/curie-sandbox/tmr-rdma-oracles.nix {
         pkgs = pinnedPkgs;
       };
+      curieAssuranceGate = import ./packages/curie-sandbox/assurance-gate.nix {
+        lib = nixpkgs.lib;
+        pkgs = pinnedPkgs;
+        oracles = {
+          inherit (curieTtdCheck) curie-ttd-check;
+          inherit (curieTmrRdmaOracles) curie-tmr-chaos curie-rdma-oracle;
+          inherit (curieAbiOracle) curie-abi-oracle;
+          inherit (curieDistroOracle) curie-distro-oracle;
+          inherit (curieRtBench) curie-rt-bench;
+          inherit (curiePerfBench) curie-perf-bench;
+          inherit (curieRedteam) curie-redteam;
+          inherit (curieDiffFuzz) curie-diff-fuzz;
+          inherit (curieZfsOracle) curie-zfs-oracle;
+          inherit (curieChaosMonkey) curie-chaos-monkey;
+          inherit (curieCyreneReadiness) curie-cyrene-readiness;
+        };
+      };
       cyreneSproutVerification = import ./tests/cyrene-sprout-eval.nix {
         pkgs = pinnedPkgs;
         inherit nixpkgs inputs system;
@@ -433,6 +450,9 @@
         inherit (curieTtdCheck)
           curie-ttd-check
           ;
+        inherit (curieAssuranceGate)
+          curie-assurance-gate
+          ;
         cyrene-sprout-ovmf-test = cyreneSproutVerification.ovmfTest;
         sprout-nixos-tool-elyld = cyreneSproutVerification.sproutNixosToolElyld;
       };
@@ -530,6 +550,10 @@
         curie-ttd-check = {
           type = "app";
           program = "${curieTtdCheck.curie-ttd-check}/bin/curie-ttd-check";
+        };
+        curie-assurance-gate = {
+          type = "app";
+          program = "${curieAssuranceGate.curie-assurance-gate}/bin/curie-assurance-gate";
         };
         cyrene-sprout-ovmf-test = {
           type = "app";
