@@ -142,7 +142,7 @@ class CurieAbiOracleTests(unittest.TestCase):
                 )
             self.assertEqual(rc, 0)
             plan = json.loads(buf.getvalue())
-            self.assertEqual(abi.load_capability_ratchet(Path(plan["ratchet"]))["passed"], 3)
+            self.assertEqual(abi.load_capability_ratchet(Path(plan["ratchet"]))["passed"], 4)
             self.assertIn("curie_cap_sandbox=1", plan["linux_command"])
             self.assertIn("console=ttyS0 init=/sbin/init curie_cap_sandbox=1", plan["moss_command"])
 
@@ -156,9 +156,16 @@ class CurieAbiOracleTests(unittest.TestCase):
         self.assertEqual(len(res["suite_mismatch"]), 1)
 
     def test_capability_ratchet_and_regressions(self):
-        ratchet = abi.load_capability_ratchet(Path(__file__).with_name("oracle-ratchet-capability.json"))
+        strict = abi.load_capability_ratchet(Path(__file__).with_name("oracle-ratchet-capability.json"))
         landlock = "cap_landlock_monotonic_drop"
         kvm = "vmm_dev_kvm_readiness"
+        self.assertEqual(strict["passed"], 4)
+        # A baseline that still tolerates an ENOSYS Landlock skip.
+        legacy = {**strict, "passed": 3, "cases": {**strict["cases"], landlock: "skip"}}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "legacy.json"
+            path.write_text(json.dumps(legacy))
+            ratchet = abi.load_capability_ratchet(path)
 
         def guest(exception=None, status="skip", err=0, sig=0):
             cases = [{"name": name, "status": status if name == exception else "pass",
@@ -178,12 +185,7 @@ class CurieAbiOracleTests(unittest.TestCase):
         self.assertEqual(full["known_gaps"], [])
         self.assertEqual(full["improvements"], [landlock])
 
-        # Rehearse promotion without changing the measured Moss baseline.
-        promoted = {**ratchet, "passed": 4, "cases": {**ratchet["cases"], landlock: "pass"}}
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "promoted.json"
-            path.write_text(json.dumps(promoted))
-            strict = abi.load_capability_ratchet(path)
+        self.assertEqual(abi.compare_with_ratchet(guest(), strict, linux)["summary"]["ratchet_required"], 4)
         self.assertTrue(abi.compare_with_ratchet(guest(), strict, linux)["passed"])
         self.assertFalse(abi.compare_with_ratchet(moss, strict, linux)["passed"])
         self.assertFalse(abi.compare_with_ratchet(guest(), strict, moss)["passed"])
