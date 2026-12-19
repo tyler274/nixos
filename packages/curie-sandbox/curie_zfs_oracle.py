@@ -266,6 +266,30 @@ def build_firecracker_invocation(
     return cmd
 
 
+DATASET_NAME_RE = re.compile(
+    r"^[A-Za-z0-9][A-Za-z0-9_.:-]*(?:/[A-Za-z0-9][A-Za-z0-9_.:-]*)*$"
+)
+
+
+def parse_child_key_specs(specs: Sequence[str]) -> list[tuple[str, Path]]:
+    """Parse DATASET=KEYFILE specs. Key bytes stay in the file, never in argv."""
+    parsed: list[tuple[str, Path]] = []
+    seen: set[str] = set()
+    for spec in specs:
+        if "=" not in spec:
+            raise ValueError(f"child key must be DATASET=KEYFILE, got {spec!r}")
+        dataset, key_path = spec.split("=", 1)
+        if not DATASET_NAME_RE.fullmatch(dataset):
+            raise ValueError(f"invalid child dataset name: {dataset!r}")
+        if dataset in seen:
+            raise ValueError(f"duplicate child key for dataset {dataset!r}")
+        if not key_path:
+            raise ValueError(f"missing key file for child dataset {dataset!r}")
+        seen.add(dataset)
+        parsed.append((dataset, Path(key_path)))
+    return parsed
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--guest-dir", default=os.environ.get("CURIE_ZFS_ORACLE_GUEST"))
@@ -308,6 +332,13 @@ def build_parser() -> argparse.ArgumentParser:
             help="Optional raw encryption key file to load before mount/scrub",
         )
         p_ver.add_argument("--passphrase", default=None, help="Optional encryption passphrase to load")
+        p_ver.add_argument(
+            "--child-key",
+            action="append",
+            default=[],
+            metavar="DATASET=KEYFILE",
+            help="Raw key file for a child dataset that is its own encryption root (repeatable)",
+        )
 
     p_rt = sub.add_parser("redteam-audit", help="Run moss-zfs redteam-audit --json and assert all adversarial ZFS checks pass")
     p_rt.add_argument("--moss-zfs-bin", default=os.environ.get("MOSS_ZFS_BIN", "moss-zfs"), help="Path or name of moss-zfs CLI binary")
@@ -473,11 +504,29 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command in ("verify", "verify-image"):
         pool_srcs = [Path(p).resolve() for p in args.pool_img] + [Path(p).resolve() for p in args.extra_disk]
+        try:
+            child_key_specs = parse_child_key_specs(args.child_key)
+        except ValueError as err:
+            sys.stderr.write(f"curie-zfs-oracle: {err}\n")
+            return 2
         if not args.dry_run:
             for pool_src in pool_srcs:
                 if not pool_src.is_file():
                     sys.stderr.write(f"curie-zfs-oracle: missing pool image: {pool_src}\n")
                     return 2
+            if args.key and not Path(args.key).is_file():
+                sys.stderr.write(f"curie-zfs-oracle: missing raw key file: {args.key}\n")
+                return 2
+            for dataset, key_path in child_key_specs:
+                if not key_path.is_file():
+                    sys.stderr.write(
+                        f"curie-zfs-oracle: missing child key file for {dataset}: {key_path}\n"
+                    )
+                    return 2
+        child_keys = [
+            {"dataset": dataset, "key_file": f"child-key-{idx}.key"}
+            for idx, (dataset, _key_path) in enumerate(child_key_specs)
+        ]
         request = {
             "mode": "verify",
             "readonly": args.command == "verify-image",
@@ -485,6 +534,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "disk_count": len(pool_srcs),
             "has_raw_key": bool(args.key),
             "passphrase": args.passphrase,
+            "child_keys": child_keys,
         }
         pool_mb = sum(
             max(64, int((p.stat().st_size if p.is_file() else 64 * 1024 * 1024) / (1024 * 1024)) + 1)
@@ -517,6 +567,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 shutil.copyfile(extra_src, stage / f"pool-{idx}.img")
             if args.key:
                 shutil.copyfile(Path(args.key), stage / "verify.key")
+            for idx, (_dataset, key_path) in enumerate(child_key_specs):
+                shutil.copyfile(key_path, stage / f"child-key-{idx}.key")
 
             exchange_img = work / "exchange.ext4"
             make_exchange_ext4(stage, exchange_img, exchange_mb)

@@ -113,6 +113,7 @@ class ZfsOracleTests(unittest.TestCase):
                             ("losetup", "-f"): "/dev/fixture",
                             ("zpool", "get"): "-\n",
                             ("zfs", "get"): "enc\n" if cmd[-2] == "encryptionroot" else mounted + "\n",
+                            ("zfs", "list"): "enc\tenc\tavailable\n",
                             ("zpool", "status"): "No known data errors",
                             ("zdb", "-e"): "No leaks (block sum matches space maps exactly)",
                         }.get(tuple(cmd[:2]), "")
@@ -142,6 +143,7 @@ class ZfsOracleTests(unittest.TestCase):
                     output = {
                         ("losetup", "-f"): "/dev/fixture",
                         ("zpool", "get"): bootfs,
+                        ("zfs", "list"): "enc\tenc\tavailable\n",
                         ("zpool", "status"): "No known data errors",
                         ("zdb", "-e"): "No leaks (block sum matches space maps exactly)",
                     }.get(tuple(cmd[:2]), "")
@@ -314,6 +316,151 @@ class ZfsOracleTests(unittest.TestCase):
             self.assertTrue(multi_plan["request"]["has_raw_key"])
             self.assertEqual(len(multi_plan["pool_imgs"]), 3)
             self.assertGreaterEqual(multi_plan["exchange_mb"], 256)
+
+            child_key = Path(td) / "child.key"
+            child_key.write_bytes(bytes(32))
+            buf6 = io.StringIO()
+            with redirect_stdout(buf6):
+                rc6 = czo.main(
+                    [
+                        "--guest-dir",
+                        str(guest),
+                        "--dry-run",
+                        "verify",
+                        str(Path(td) / "pool.img"),
+                        "--raw-key-file",
+                        str(Path(td) / "raw.key"),
+                        "--child-key",
+                        f"encraw/child={child_key}",
+                    ]
+                )
+            self.assertEqual(rc6, 0)
+            child_plan = json.loads(buf6.getvalue())
+            self.assertEqual(
+                child_plan["request"]["child_keys"],
+                [{"dataset": "encraw/child", "key_file": "child-key-0.key"}],
+            )
+            self.assertNotIn(str(child_key), json.dumps(child_plan["request"]))
+
+            rc_bad = czo.main(
+                [
+                    "--guest-dir",
+                    str(guest),
+                    "--dry-run",
+                    "verify",
+                    str(Path(td) / "pool.img"),
+                    "--child-key",
+                    "encraw/child",
+                ]
+            )
+            self.assertEqual(rc_bad, 2)
+
+    def test_child_key_loads_and_mounts_independent_encryption_root(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "pool.img").touch()
+            (root / "verify.key").write_bytes(bytes(32))
+            (root / "child-key-0.key").write_bytes(bytes([1]) * 32)
+            commands = []
+
+            def fake_run(cmd, **kwargs):
+                commands.append(cmd)
+                output = {
+                    ("losetup", "-f"): "/dev/fixture",
+                    ("zpool", "get"): "-\n",
+                    ("zfs", "list"): "enc\tenc\tavailable\nenc/child\tenc/child\tavailable\n",
+                    ("zpool", "status"): "No known data errors",
+                    ("zdb", "-e"): "No leaks (block sum matches space maps exactly)",
+                }.get(tuple(cmd[:2]), "")
+                if cmd[:2] == ["zfs", "get"]:
+                    if cmd[-2] == "encryptionroot":
+                        output = "enc\n"
+                    elif cmd[-1] == "enc/child":
+                        output = "yes\n"
+                    else:
+                        output = "yes\n"
+                return CompletedProcess(cmd, 0, output, "")
+
+            with patch.multiple(guest, EXCHANGE=root, MNT_ROOT=root, run=fake_run):
+                rc = guest.handle_verify(
+                    {
+                        "pool_name": "enc",
+                        "readonly": True,
+                        "has_raw_key": True,
+                        "child_keys": [{"dataset": "enc/child", "key_file": "child-key-0.key"}],
+                    }
+                )
+            report = json.loads((root / "verify-report.json").read_text())
+            self.assertEqual(rc, 0)
+            self.assertTrue(report["verified"])
+            load_child = ["zfs", "load-key", "-L", f"file://{root / 'child-key-0.key'}", "enc/child"]
+            self.assertIn(load_child, commands)
+            self.assertIn(["zfs", "mount", "enc/child"], commands)
+            self.assertIn(["zfs", "get", "-H", "-o", "value", "mounted", "enc/child"], commands)
+            self.assertLess(commands.index(load_child), commands.index(["zfs", "mount", "-a"]))
+            self.assertTrue(all("child-key-0.key" not in " ".join(cmd) or cmd[0] == "zfs" for cmd in commands))
+
+    def test_child_key_mount_failure_fails_verify(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "pool.img").touch()
+            (root / "verify.key").write_bytes(bytes(32))
+            (root / "child-key-0.key").write_bytes(bytes([1]) * 32)
+
+            def fake_run(cmd, **kwargs):
+                output = {
+                    ("losetup", "-f"): "/dev/fixture",
+                    ("zpool", "get"): "-\n",
+                    ("zfs", "list"): "enc\tenc\tavailable\nenc/child\tenc/child\tunavailable\n",
+                    ("zpool", "status"): "No known data errors",
+                    ("zdb", "-e"): "No leaks (block sum matches space maps exactly)",
+                }.get(tuple(cmd[:2]), "")
+                if cmd[:2] == ["zfs", "get"]:
+                    output = "enc\n" if cmd[-2] == "encryptionroot" else "yes\n"
+                    if cmd[-1] == "enc/child" and cmd[-2] == "mounted":
+                        output = "no\n"
+                rc = 1 if cmd == ["zfs", "mount", "enc/child"] else 0
+                return CompletedProcess(cmd, rc, output, "")
+
+            with patch.multiple(guest, EXCHANGE=root, MNT_ROOT=root, run=fake_run):
+                rc = guest.handle_verify(
+                    {
+                        "pool_name": "enc",
+                        "readonly": True,
+                        "has_raw_key": True,
+                        "child_keys": [{"dataset": "enc/child", "key_file": "child-key-0.key"}],
+                    }
+                )
+            report = json.loads((root / "verify-report.json").read_text())
+            self.assertEqual(rc, 1)
+            self.assertFalse(report["verified"])
+            self.assertEqual(report["error"], "Child encryption key load or mount failed")
+
+    def test_locked_child_encryption_root_fails_verify(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "pool.img").touch()
+            (root / "verify.key").write_bytes(bytes(32))
+
+            def fake_run(cmd, **kwargs):
+                output = {
+                    ("losetup", "-f"): "/dev/fixture",
+                    ("zpool", "get"): "-\n",
+                    ("zfs", "list"): "enc\tenc\tavailable\nenc/child\tenc/child\tunavailable\n",
+                    ("zpool", "status"): "No known data errors",
+                    ("zdb", "-e"): "No leaks (block sum matches space maps exactly)",
+                }.get(tuple(cmd[:2]), "")
+                if cmd[:2] == ["zfs", "get"]:
+                    output = "enc\n" if cmd[-2] == "encryptionroot" else "yes\n"
+                return CompletedProcess(cmd, 0, output, "")
+
+            with patch.multiple(guest, EXCHANGE=root, MNT_ROOT=root, run=fake_run):
+                rc = guest.handle_verify({"pool_name": "enc", "readonly": True, "has_raw_key": True})
+            report = json.loads((root / "verify-report.json").read_text())
+            self.assertEqual(rc, 1)
+            self.assertFalse(report["verified"])
+            self.assertEqual(report["error"], "Locked child encryption root")
+            self.assertEqual(report["child_dataset"], "enc/child")
 
 
 if __name__ == "__main__":
