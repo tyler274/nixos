@@ -640,19 +640,103 @@ def handle_verify(req: dict) -> int:
                 run(["zfs", "load-key", "-L", f"file://{EXCHANGE / 'verify.key'}", key_root])
             else:
                 run(["zfs", "load-key", key_root], input_text=req["passphrase"] + "\n")
-            # mount -a may succeed while skipping bootfs (e.g. canmount=noauto).
-            mount = run(["zfs", "mount", "-a"], check=False)
-            mounted = run(["zfs", "get", "-H", "-o", "value", "mounted", root_dataset], check=False)
-            if mount.returncode or mounted.returncode or mounted.stdout.strip() != "yes":
+
+        child_keys = req.get("child_keys") or []
+        loaded_children: list[str] = []
+        for item in child_keys:
+            dataset = str(item.get("dataset") or "")
+            key_file = str(item.get("key_file") or "")
+            key_path = EXCHANGE / key_file
+            if (
+                not dataset
+                or (dataset != pool_name and not dataset.startswith(pool_name + "/"))
+                or "/" in key_file
+                or key_file in ("", ".", "..")
+                or not key_path.is_file()
+            ):
                 report = {
                     "verified": False,
                     "pool_name": pool_name,
-                    "root_dataset": root_dataset,
-                    "encryption_root": key_root,
-                    "error": "Encrypted root mount verification failed",
-                    "mount_rc": mount.returncode,
-                    "mounted_rc": mounted.returncode,
-                    "mounted": mounted.stdout.strip(),
+                    "error": "Invalid child encryption key request",
+                    "child_dataset": dataset,
+                }
+                (EXCHANGE / "verify-report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+                return 1
+            load = run(["zfs", "load-key", "-L", f"file://{key_path}", dataset], check=False)
+            if load.returncode:
+                report = {
+                    "verified": False,
+                    "pool_name": pool_name,
+                    "child_dataset": dataset,
+                    "error": "Child encryption key load or mount failed",
+                    "load_key_rc": load.returncode,
+                }
+                (EXCHANGE / "verify-report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+                return 1
+            loaded_children.append(dataset)
+
+        if req.get("has_raw_key") or req.get("passphrase") or loaded_children:
+            # mount -a may succeed while skipping bootfs (e.g. canmount=noauto).
+            mount = run(["zfs", "mount", "-a"], check=False)
+            if req.get("has_raw_key") or req.get("passphrase"):
+                mounted = run(["zfs", "get", "-H", "-o", "value", "mounted", root_dataset], check=False)
+                if mount.returncode or mounted.returncode or mounted.stdout.strip() != "yes":
+                    report = {
+                        "verified": False,
+                        "pool_name": pool_name,
+                        "root_dataset": root_dataset,
+                        "encryption_root": key_root,
+                        "error": "Encrypted root mount verification failed",
+                        "mount_rc": mount.returncode,
+                        "mounted_rc": mounted.returncode,
+                        "mounted": mounted.stdout.strip(),
+                    }
+                    (EXCHANGE / "verify-report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+                    return 1
+            for dataset in loaded_children:
+                child_mount = run(["zfs", "mount", dataset], check=False)
+                child_mounted = run(["zfs", "get", "-H", "-o", "value", "mounted", dataset], check=False)
+                # mount -a may already have mounted the child; OpenZFS then reports "already mounted".
+                if child_mounted.returncode or child_mounted.stdout.strip() != "yes":
+                    report = {
+                        "verified": False,
+                        "pool_name": pool_name,
+                        "child_dataset": dataset,
+                        "error": "Child encryption key load or mount failed",
+                        "mount_rc": child_mount.returncode,
+                        "mounted_rc": child_mounted.returncode,
+                        "mounted": child_mounted.stdout.strip(),
+                    }
+                    (EXCHANGE / "verify-report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+                    return 1
+
+        # A child that is its own encryption root stays unreadable until its key is loaded.
+        # Do not treat a checksum-clean pool as verified while that child is locked.
+        listed = run(
+            ["zfs", "list", "-H", "-o", "name,encryptionroot,keystatus", "-t", "filesystem,volume", "-r", pool_name],
+            check=False,
+        )
+        if listed.returncode:
+            report = {
+                "verified": False,
+                "pool_name": pool_name,
+                "error": "Could not list dataset encryption roots",
+                "list_rc": listed.returncode,
+            }
+            (EXCHANGE / "verify-report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+            return 1
+        for line in listed.stdout.splitlines():
+            parts = line.split("\t")
+            if len(parts) != 3:
+                continue
+            name, encryption_root, keystatus = parts
+            if name != pool_name and encryption_root == name and keystatus != "available":
+                report = {
+                    "verified": False,
+                    "pool_name": pool_name,
+                    "child_dataset": name,
+                    "error": "Locked child encryption root",
+                    "keystatus": keystatus,
                 }
                 (EXCHANGE / "verify-report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
                 return 1
