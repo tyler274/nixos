@@ -465,6 +465,7 @@
         cyrene-sprout-ovmf-test = cyreneSproutVerification.ovmfTest;
         sprout-nixos-tool-elyld = cyreneSproutVerification.sproutNixosToolElyld;
         cyrene-zfs-provision = cyreneZfsProvision;
+        cyrene-live-iso = self.nixosConfigurations.cyrene-live-usb.config.system.build.isoImage;
       };
 
       checks.${system} = {
@@ -591,6 +592,11 @@
         ];
 
         Laptop = mkHost ./hosts/laptop [ ];
+
+        cyrene-live-usb = nixpkgs.lib.nixosSystem {
+          inherit system;
+          modules = [ ./modules/nixos/live-usb.nix ];
+        };
       };
 
       # This Mac is not a NixOS host. Home Manager installs the declarative
