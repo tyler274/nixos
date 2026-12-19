@@ -128,17 +128,20 @@ def list_zfs_datasets_and_snapshots(pool: str) -> list[dict]:
     if proc.returncode != 0:
         return out
     for line in proc.stdout.splitlines():
+        if not line:
+            continue
         parts = line.split("\t")
-        if len(parts) == 5:
-            out.append(
-                {
-                    "name": parts[0],
-                    "type": parts[1],
-                    "used": int(parts[2]) if parts[2].isdigit() else parts[2],
-                    "refer": int(parts[3]) if parts[3].isdigit() else parts[3],
-                    "origin": None if parts[4] == "-" else parts[4],
-                }
-            )
+        if len(parts) != 5:
+            raise RuntimeError(f"Malformed zfs list output line (expected 5 fields): {line!r}")
+        out.append(
+            {
+                "name": parts[0],
+                "type": parts[1],
+                "used": int(parts[2]) if parts[2].isdigit() else parts[2],
+                "refer": int(parts[3]) if parts[3].isdigit() else parts[3],
+                "origin": None if parts[4] == "-" else parts[4],
+            }
+        )
     return out
 
 
@@ -726,9 +729,18 @@ def handle_verify(req: dict) -> int:
             (EXCHANGE / "verify-report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
             return 1
         for line in listed.stdout.splitlines():
+            if not line:
+                continue
             parts = line.split("\t")
             if len(parts) != 3:
-                continue
+                report = {
+                    "verified": False,
+                    "pool_name": pool_name,
+                    "error": "Malformed zfs list encryption-root output",
+                    "line": line,
+                }
+                (EXCHANGE / "verify-report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+                return 1
             name, encryption_root, keystatus = parts
             if name != pool_name and encryption_root == name and keystatus != "available":
                 report = {

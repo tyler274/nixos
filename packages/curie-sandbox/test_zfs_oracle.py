@@ -462,6 +462,50 @@ class ZfsOracleTests(unittest.TestCase):
             self.assertEqual(report["error"], "Locked child encryption root")
             self.assertEqual(report["child_dataset"], "enc/child")
 
+    def test_malformed_encryption_root_line_fails_verify(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "pool.img").touch()
+            (root / "verify.key").write_bytes(bytes(32))
+
+            def fake_run(cmd, **kwargs):
+                output = {
+                    ("losetup", "-f"): "/dev/fixture",
+                    ("zpool", "get"): "-\n",
+                    ("zfs", "list"): "enc\tenc\tavailable\nenc/bad-line-only-two-fields\tenc\n",
+                    ("zpool", "status"): "No known data errors",
+                    ("zdb", "-e"): "No leaks (block sum matches space maps exactly)",
+                }.get(tuple(cmd[:2]), "")
+                if cmd[:2] == ["zfs", "get"]:
+                    output = "enc\n" if cmd[-2] == "encryptionroot" else "yes\n"
+                return CompletedProcess(cmd, 0, output, "")
+
+            with patch.multiple(guest, EXCHANGE=root, MNT_ROOT=root, run=fake_run):
+                rc = guest.handle_verify({"pool_name": "enc", "readonly": True, "has_raw_key": True})
+            report = json.loads((root / "verify-report.json").read_text())
+            self.assertEqual(rc, 1)
+            self.assertFalse(report["verified"])
+            self.assertEqual(report["error"], "Malformed zfs list encryption-root output")
+            self.assertEqual(report["line"], "enc/bad-line-only-two-fields\tenc")
+
+    def test_list_zfs_datasets_fails_closed_on_malformed_line(self):
+        good = CompletedProcess(
+            ["zfs", "list"],
+            0,
+            "tank\tfilesystem\t100\t50\t-\ntank/vol\tvolume\t200\t200\t-\n",
+            "",
+        )
+        with patch.object(guest, "run", return_value=good):
+            rows = guest.list_zfs_datasets_and_snapshots("tank")
+        self.assertEqual(len(rows), 2)
+        self.assertIsNone(rows[1]["origin"])
+        self.assertEqual(rows[1]["type"], "volume")
+
+        bad = CompletedProcess(["zfs", "list"], 0, "tank\tfilesystem\t100\n", "")
+        with patch.object(guest, "run", return_value=bad):
+            with self.assertRaisesRegex(RuntimeError, "Malformed zfs list output line"):
+                guest.list_zfs_datasets_and_snapshots("tank")
+
 
 if __name__ == "__main__":
     unittest.main()
