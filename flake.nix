@@ -362,6 +362,7 @@
         pkgs = pinnedPkgs;
         inherit nixpkgs inputs system;
       };
+      cyreneZfsProvision = pinnedPkgs.callPackage ./packages/cyrene-zfs-provision { };
     in
     {
       packages.${system} = {
@@ -463,6 +464,7 @@
           ;
         cyrene-sprout-ovmf-test = cyreneSproutVerification.ovmfTest;
         sprout-nixos-tool-elyld = cyreneSproutVerification.sproutNixosToolElyld;
+        cyrene-zfs-provision = cyreneZfsProvision;
       };
 
       checks.${system} = {
