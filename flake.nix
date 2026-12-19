@@ -363,6 +363,9 @@
         inherit nixpkgs inputs system;
       };
       cyreneZfsProvision = pinnedPkgs.callPackage ./packages/cyrene-zfs-provision { };
+      curieLiveUsbOracle = pinnedPkgs.callPackage ./packages/curie-live-usb-oracle {
+        inherit cyreneZfsProvision;
+      };
     in
     {
       packages.${system} = {
@@ -465,6 +468,7 @@
         cyrene-sprout-ovmf-test = cyreneSproutVerification.ovmfTest;
         sprout-nixos-tool-elyld = cyreneSproutVerification.sproutNixosToolElyld;
         cyrene-zfs-provision = cyreneZfsProvision;
+        curie-live-usb-oracle = curieLiveUsbOracle;
         cyrene-live-iso = self.nixosConfigurations.cyrene-live-usb.config.system.build.isoImage;
       };
 
