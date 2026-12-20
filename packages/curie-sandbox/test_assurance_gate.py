@@ -133,12 +133,71 @@ class AssuranceGateTests(unittest.TestCase):
 
     def test_elysian_realm_oracles_are_host_only_and_wired(self):
         by_name = {o.name: o for o in gate.ORACLES}
-        for name in ("elysian-realm-info", "elysian-realm-privilege-probe"):
+        for name in ("elysian-realm-info", "elysian-realm-privilege-probe", "elysian-realm-sshd-dry-run"):
             oracle = by_name[name]
             self.assertEqual(oracle.app, "elysian-realm")
             self.assertEqual(oracle.env, "CURIE_ASSURANCE_ELYSIAN_REALM_BIN")
             self.assertFalse(oracle.kvm)
             self.assertFalse(oracle.scaffold)
+
+    def test_zts_runner_skips_without_moss_zfs_cli_and_emits_artifact_when_set(self):
+        by_name = {o.name: o for o in gate.ORACLES}
+        oracle = by_name["curie-zts-runner"]
+        self.assertEqual(oracle.env, "CURIE_ASSURANCE_ZTS_RUNNER_BIN")
+        self.assertFalse(oracle.kvm)
+        self.assertFalse(oracle.scaffold)
+        self.assertEqual(oracle.requires_env, "CURIE_MOSS_ZFS_CLI")
+
+        old = dict(os.environ)
+        os.environ.pop("CURIE_MOSS_ZFS_CLI", None)
+        buf = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(io.StringIO()):
+                rc = gate.main(["--only", "curie-zts-runner"])
+        finally:
+            os.environ.clear()
+            os.environ.update(old)
+        self.assertEqual(rc, 2)
+        rep = json.loads(buf.getvalue())
+        zts = next(r for r in rep["oracles"] if r["oracle"] == "curie-zts-runner")
+        self.assertEqual(zts["verdict"], "skipped:no-moss-zfs-cli")
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            args_log = td_path / "args.txt"
+            fake_zts = _script(
+                td_path,
+                "fake-zts",
+                f"""
+echo "$@" > "{args_log}"
+out=""
+while [ $# -gt 0 ]; do
+  if [ "$1" = "--json-out" ]; then out="$2"; shift 2; else shift; fi
+done
+cat <<'EOF' > "$out"
+{{"schema_version":1,"openzfs_version":"2.4.5","inventory":{{"total_ksh_tests":10,"suite_count":2}},"summary":{{"passed":8,"failed":0,"skipped":1,"expected_gaps":1,"total":10}},"prioritized_gaps":[]}}
+EOF
+exit 0
+""",
+            )
+            gate_out = td_path / "gate.json"
+            old = dict(os.environ)
+            os.environ["CURIE_ASSURANCE_ZTS_RUNNER_BIN"] = fake_zts
+            os.environ["CURIE_MOSS_ZFS_CLI"] = "/tmp/moss-zfs"
+            try:
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    rc = gate.main(["--only", "curie-zts-runner", "--out", str(gate_out)])
+            finally:
+                os.environ.clear()
+                os.environ.update(old)
+            self.assertEqual(rc, 2)
+            self.assertIn("--moss-zfs-cli /tmp/moss-zfs", args_log.read_text(encoding="utf-8"))
+            rep = json.loads(gate_out.read_text(encoding="utf-8"))
+            zts = next(r for r in rep["oracles"] if r["oracle"] == "curie-zts-runner")
+            self.assertEqual(zts["verdict"], "pass")
+            self.assertEqual(zts["artifact"]["openzfs_version"], "2.4.5")
+            self.assertEqual(zts["artifact"]["summary"]["passed"], 8)
+            self.assertTrue((td_path / "curie-zts-runner.json").is_file())
 
     def test_list_cli(self):
         buf = io.StringIO()
