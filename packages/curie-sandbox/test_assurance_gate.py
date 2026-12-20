@@ -220,6 +220,7 @@ exit 0
             old = dict(os.environ)
             os.environ["CURIE_ASSURANCE_CYRENE_HW_ORACLE_BIN"] = fake_hw
             os.environ["CURIE_MOSS_KERNEL_DIR"] = "/tmp/moss-src"
+            os.environ["CURIE_MOSS_KERNEL_BIN"] = "/tmp/moss-elf"
             os.environ["CURIE_COMPARE_SYSFS"] = "/tmp/fake-sysfs"
             try:
                 with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
@@ -231,6 +232,7 @@ exit 0
             self.assertEqual(rc, 2)
             recorded = args_log.read_text(encoding="utf-8")
             self.assertIn("--check-matrix --moss-kernel /tmp/moss-src", recorded)
+            self.assertIn("--qemu-boot-kernel /tmp/moss-elf", recorded)
             self.assertIn("--compare-sysfs /tmp/fake-sysfs", recorded)
             rep = json.loads(gate_out.read_text(encoding="utf-8"))
             hw = next(r for r in rep["oracles"] if r["oracle"] == "curie-cyrene-hw-oracle")

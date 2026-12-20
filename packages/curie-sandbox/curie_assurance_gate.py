@@ -151,6 +151,9 @@ def _extra_args_for(oracle: Oracle) -> list[str]:
     moss_dir = os.environ.get("CURIE_MOSS_KERNEL_DIR")
     if moss_dir:
         extra.extend(["--check-matrix", "--moss-kernel", moss_dir])
+    kernel_bin = os.environ.get("CURIE_MOSS_KERNEL_BIN")
+    if kernel_bin:
+        extra.extend(["--qemu-boot-kernel", kernel_bin])
     sysfs_dir = os.environ.get("CURIE_COMPARE_SYSFS")
     if sysfs_dir:
         extra.extend(["--compare-sysfs", sysfs_dir])

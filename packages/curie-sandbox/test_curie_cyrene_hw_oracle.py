@@ -270,5 +270,135 @@ class CyreneHwOracleSysfsTest(unittest.TestCase):
             self.assertIn("unbound driver", failed[0]["reason"])
 
 
+class CyreneHwOracleQemuBootTest(unittest.TestCase):
+    SAMPLE_SERIAL_OK = "\n".join(
+        [
+            "pcie: 0000:01:00.0 1b36:0010 class=01.08.02 msi=Some(80) msix=Some(96) pcie=Some(64)",
+            "pcie: 0000:02:00.0 1b36:000d class=0c.03.30 msi=None msix=Some(80) pcie=Some(64)",
+            "pcie: 0000:04:00.0 8086:293e class=04.03.00 msi=Some(80) msix=None pcie=None",
+            'nvme: attached nvme0n1 at 01:00.0 "QEMU NVMe Ctrl" nsid=1 lbas=131072 (64 MiB, lba_size=512)',
+            "MOSS_NVME_GPU_SMOKE_PASS",
+        ]
+    )
+
+    def test_build_qemu_boot_cmd_includes_cyrene_q35_devices(self) -> None:
+        cmd = oracle.build_qemu_boot_cmd(
+            "qemu-system-x86_64",
+            Path("/tmp/moss"),
+            Path("/tmp/nvme.img"),
+            tpm_sock=Path("/tmp/swtpm.sock"),
+            use_kvm=True,
+        )
+        self.assertIn("q35", cmd)
+        self.assertIn("-enable-kvm", cmd)
+        joined = " ".join(cmd)
+        for token in (
+            "pcie-root-port,id=rp0",
+            "nvme,drive=nvme0",
+            "qemu-xhci,id=xhci",
+            "usb-kbd,bus=xhci.0",
+            "virtio-gpu-pci",
+            "ich9-intel-hda",
+            "tpm-crb,tpmdev=tpm0",
+        ):
+            self.assertIn(token, joined)
+
+    def test_parse_qemu_boot_markers_pass_and_missing(self) -> None:
+        ok = oracle.parse_qemu_boot_markers(self.SAMPLE_SERIAL_OK)
+        self.assertEqual(ok["missing_markers"], [])
+        self.assertTrue(all(ok["markers"].values()))
+
+        no_nvme = "\n".join(l for l in self.SAMPLE_SERIAL_OK.splitlines() if "nvme:" not in l)
+        bad_nvme = oracle.parse_qemu_boot_markers(no_nvme)
+        self.assertEqual(bad_nvme["missing_markers"], ["nvme"])
+
+        no_pcie = "MOSS_NVME_GPU_SMOKE_PASS\n"
+        bad_pcie = oracle.parse_qemu_boot_markers(no_pcie)
+        self.assertEqual(set(bad_pcie["missing_markers"]), {"pcie", "nvme", "xhci", "hda"})
+
+    def test_probe_qemu_q35_boot_missing_kernel_and_missing_qemu(self) -> None:
+        missing_k = oracle.probe_qemu_q35_boot(Path("/nonexistent/moss-kernel"))
+        self.assertEqual(missing_k["status"], "fail")
+        self.assertIn("does not exist", missing_k["error"])
+
+        with tempfile.TemporaryDirectory() as td:
+            k = Path(td) / "moss"
+            k.write_bytes(b"ELF")
+            with mock.patch("shutil.which", return_value=None):
+                skipped = oracle.probe_qemu_q35_boot(k)
+            self.assertEqual(skipped["status"], "skipped:no-qemu")
+            rep = oracle.build_report(
+                matrix_result=None,
+                qemu_result=None,
+                qemu_boot_result=skipped,
+                strict_gaps=False,
+            )
+            self.assertEqual(rep["tiers"]["emulated_qemu_q35_boot"], "skipped:no-qemu")
+            self.assertEqual(rep["overall"]["verdict"], "incomplete")
+
+    def test_probe_qemu_q35_boot_pass_and_timeout_fail_closed(self) -> None:
+        class FakeProc:
+            def __init__(self, stdout_fh, payload: bytes, hang: bool = False):
+                self._hang = hang
+                self._done = False
+                self.returncode = None
+                if payload:
+                    stdout_fh.write(payload)
+                    stdout_fh.flush()
+
+            def poll(self):
+                if self._hang and self.returncode is None:
+                    return None
+                if not self._done:
+                    self._done = True
+                    return None
+                if self.returncode is None:
+                    self.returncode = 0
+                return self.returncode
+
+            def terminate(self):
+                self.returncode = -15
+
+            def kill(self):
+                self.returncode = -9
+
+            def wait(self, timeout=None):
+                return self.returncode
+
+        with tempfile.TemporaryDirectory() as td:
+            k = Path(td) / "moss"
+            k.write_bytes(b"ELF")
+            ok_res = oracle.probe_qemu_q35_boot(
+                k,
+                qemu_bin="/usr/bin/qemu-system-x86_64",
+                timeout=5.0,
+                use_kvm=False,
+                popen=lambda _cmd, stdout, **_kw: FakeProc(stdout, self.SAMPLE_SERIAL_OK.encode("utf-8")),
+            )
+            self.assertEqual(ok_res["status"], "pass")
+            self.assertEqual(ok_res["missing_markers"], [])
+            rep = oracle.build_report(
+                matrix_result=None,
+                qemu_result=None,
+                qemu_boot_result=ok_res,
+                strict_gaps=False,
+            )
+            self.assertEqual(rep["schema"], oracle.SCHEMA)
+            self.assertEqual(rep["tiers"]["emulated_qemu_q35_boot"], "pass")
+            self.assertEqual(rep["overall"]["verdict"], "pass")
+            self.assertIn("qemu_q35_boot", rep)
+
+            to_res = oracle.probe_qemu_q35_boot(
+                k,
+                qemu_bin="/usr/bin/qemu-system-x86_64",
+                timeout=0.3,
+                use_kvm=False,
+                popen=lambda _cmd, stdout, **_kw: FakeProc(stdout, b"booting...\n", hang=True),
+            )
+            self.assertEqual(to_res["status"], "fail")
+            self.assertTrue(to_res["timed_out"])
+            self.assertIn("kernel_boot", to_res["missing_markers"])
+
+
 if __name__ == "__main__":
     unittest.main()
