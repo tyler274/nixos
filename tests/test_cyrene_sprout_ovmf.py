@@ -68,6 +68,9 @@ class CyreneSproutOvmfTests(unittest.TestCase):
                 "TPM2_PRESENT=1",
                 f"TCG2_EVENT pcr=5 alg=sha256 digest={toml_sha} desc=sprout: configuration file",
                 f"TCG2_EVENT pcr=5 alg=sha256 digest={loader_sha} desc=sprout: loader.conf",
+                "philia093 handoff table installed: guid=a393b963-0957-4bc2-a214-a0fd4489ebad addr=0x1000 len=64 crc32=0x12345678",
+                "PHILIA_TABLE_FOUND=1",
+                "PHILIA_TABLE_OK version=0.1.0 stage=handoff",
             ]
         )
         self.assertEqual(cso.verify_positive_serial(good_serial, toml_sha, loader_sha), [])

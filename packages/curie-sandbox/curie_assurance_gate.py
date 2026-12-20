@@ -101,6 +101,20 @@ ORACLES: tuple[Oracle, ...] = (
         json_artifact="curie-zts-runner.json",
         requires_env="CURIE_MOSS_ZFS_CLI",
     ),
+    Oracle(
+        "cyrene-stage0-preflight",
+        "cyrene-stage0-preflight",
+        ("--json-out", "{tmp}/stage0-preflight.json"),
+        kvm=False,
+        json_artifact="stage0-preflight.json",
+    ),
+    Oracle(
+        "curie-browser-oracle",
+        "curie-browser-oracle",
+        ("--host-probe", "--stage", "2", "--out", "{tmp}/browser-oracle.json", "--quiet"),
+        kvm=False,
+        json_artifact="browser-oracle.json",
+    ),
     Oracle("curie-abi-oracle", "curie-abi-oracle", ("--linux-oracle", "--quiet")),
     Oracle("curie-abi-oracle-capability", "curie-abi-oracle", ("--capability-sandbox", "--linux-oracle", "--quiet")),
     Oracle("curie-abi-oracle-desktop", "curie-abi-oracle", ("--desktop-runtime-test", "--linux-oracle", "--quiet")),
@@ -206,6 +220,20 @@ def _classify_with_artifact(
     artifact_payload: dict | None,
 ) -> tuple[str, str | None]:
     if (
+        oracle.name == "curie-browser-oracle"
+        and rc == SCAFFOLD_EXIT
+        and isinstance(artifact_payload, dict)
+        and isinstance(artifact_payload.get("overall"), dict)
+        and artifact_payload["overall"].get("verdict") == "incomplete"
+        and artifact_payload.get("stage2_exemptions") == 0
+    ):
+        tiers = artifact_payload.get("tiers") or {}
+        if tiers.get("sandbox_probe") == "pass":
+            return (
+                "skipped:no-live-browsers",
+                "Stage 2 host sandbox probe passed (zero exemptions); live Wayland browser runs skipped",
+            )
+    if (
         oracle.name == "curie-cyrene-hw-oracle"
         and rc == SCAFFOLD_EXIT
         and isinstance(artifact_payload, dict)
@@ -269,6 +297,13 @@ def run_oracle(
                     "inventory": artifact_payload.get("inventory"),
                     "summary": artifact_payload.get("summary"),
                     "prioritized_gaps": artifact_payload.get("prioritized_gaps", []),
+                }
+            elif oracle.name == "cyrene-stage0-preflight":
+                summary = {
+                    "name": oracle.json_artifact,
+                    "schema": artifact_payload.get("schema"),
+                    "checks": artifact_payload.get("checks", []),
+                    "overall": artifact_payload.get("overall"),
                 }
             else:
                 summary = {

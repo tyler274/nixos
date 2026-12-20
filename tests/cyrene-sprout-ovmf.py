@@ -125,6 +125,12 @@ def verify_positive_serial(
             rf"TCG2_EVENT pcr=5 alg=sha256 digest={re.escape(expected_loader_sha256)} desc=sprout: loader\.conf",
             "loader.conf measured into PCR 5",
         ),
+        (
+            r"philia093 handoff table installed: guid=a393b963-0957-4bc2-a214-a0fd4489ebad .*len=64",
+            "philia093 v1 binary EFI handoff table installed",
+        ),
+        (r"PHILIA_TABLE_FOUND=1", "philia093 table visible to booted payload"),
+        (r"PHILIA_TABLE_OK version=0\.1\.0 stage=handoff", "philia093 table validated with CRC-32"),
     ]
     failures: list[str] = []
     for pattern, desc in checks:
