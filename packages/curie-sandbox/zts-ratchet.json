@@ -6,26 +6,26 @@
     "suite_count": 181
   },
   "summary": {
-    "passed": 1012,
+    "passed": 1086,
     "failed": 0,
     "skipped": 1,
-    "expected_gaps": 33,
-    "total": 1046
+    "expected_gaps": 12,
+    "total": 1099
   },
   "suites": {
     "cli_root/zdb": {
-      "passed": 56,
+      "passed": 78,
       "failed": 0,
       "skipped": 0,
-      "expected_gaps": 20,
-      "total": 76
+      "expected_gaps": 10,
+      "total": 88
     },
     "cli_root/zfs_get": {
-      "passed": 50,
+      "passed": 59,
       "failed": 0,
       "skipped": 0,
       "expected_gaps": 0,
-      "total": 50
+      "total": 59
     },
     "cli_root/zpool_get": {
       "passed": 76,
@@ -56,24 +56,24 @@
       "total": 4
     },
     "cli_root/zpool_set": {
-      "passed": 60,
+      "passed": 61,
       "failed": 0,
       "skipped": 0,
-      "expected_gaps": 1,
+      "expected_gaps": 0,
       "total": 61
     },
     "cli_root/zfs_set": {
-      "passed": 543,
+      "passed": 554,
       "failed": 0,
       "skipped": 0,
-      "expected_gaps": 11,
+      "expected_gaps": 0,
       "total": 554
     },
     "cli_root/zfs_inherit": {
-      "passed": 96,
+      "passed": 97,
       "failed": 0,
       "skipped": 0,
-      "expected_gaps": 1,
+      "expected_gaps": 0,
       "total": 97
     },
     "cli_root/zpool_import": {
@@ -84,11 +84,32 @@
       "total": 8
     },
     "cli_user/zpool_list": {
-      "passed": 5,
+      "passed": 12,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 2,
+      "total": 14
+    },
+    "cli_root/zpool_list": {
+      "passed": 4,
       "failed": 0,
       "skipped": 0,
       "expected_gaps": 0,
-      "total": 5
+      "total": 4
+    },
+    "cli_user/zfs_list": {
+      "passed": 10,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 0,
+      "total": 10
+    },
+    "cli_root/zfs_list": {
+      "passed": 12,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 0,
+      "total": 12
     },
     "cli_root/zfs_snapshot": {
       "passed": 18,
@@ -103,24 +124,22 @@
       "skipped": 0,
       "expected_gaps": 0,
       "total": 26
-    },
-    "cli_root/zfs_list": {
-      "passed": 2,
-      "failed": 0,
-      "skipped": 0,
-      "expected_gaps": 0,
-      "total": 2
-    },
-    "cli_root/zpool_list": {
-      "passed": 1,
-      "failed": 0,
-      "skipped": 0,
-      "expected_gaps": 0,
-      "total": 1
     }
   },
   "known_failures": [],
   "cases": {
+    "cli_root/zdb/flags::flag_C": "pass",
+    "cli_root/zdb/flags::flag_L_c": "pass",
+    "cli_root/zdb/flags::flag_M": "pass",
+    "cli_root/zdb/flags::flag_M_P": "pass",
+    "cli_root/zdb/flags::flag_c": "pass",
+    "cli_root/zdb/flags::flag_cc": "pass",
+    "cli_root/zdb/flags::flag_m": "pass",
+    "cli_root/zdb/flags::flag_q_c": "pass",
+    "cli_root/zdb/flags::flag_q_l": "pass",
+    "cli_root/zdb/flags::flag_s": "pass",
+    "cli_root/zdb/flags::flag_v": "pass",
+    "cli_root/zdb/flags::flag_vv": "pass",
     "cli_root/zdb/smoke::bbcc": "pass",
     "cli_root/zdb/smoke::label_json": "pass",
     "cli_root/zdb/smoke::uberblocks": "pass",
@@ -174,28 +193,28 @@
     "cli_root/zdb/zdb_args_neg::import_20fakepool": "pass",
     "cli_root/zdb/zdb_args_neg::setvprop": "pass",
     "cli_root/zdb/zdb_args_pos::imported:-A": "expected_gap",
-    "cli_root/zdb/zdb_args_pos::imported:-C": "expected_gap",
+    "cli_root/zdb/zdb_args_pos::imported:-C": "pass",
     "cli_root/zdb/zdb_args_pos::imported:-D": "expected_gap",
     "cli_root/zdb/zdb_args_pos::imported:-G": "expected_gap",
-    "cli_root/zdb/zdb_args_pos::imported:-L": "expected_gap",
-    "cli_root/zdb/zdb_args_pos::imported:-M": "expected_gap",
-    "cli_root/zdb/zdb_args_pos::imported:-P": "expected_gap",
+    "cli_root/zdb/zdb_args_pos::imported:-L": "pass",
+    "cli_root/zdb/zdb_args_pos::imported:-M": "pass",
+    "cli_root/zdb/zdb_args_pos::imported:-P": "pass",
     "cli_root/zdb/zdb_args_pos::imported:-Y": "expected_gap",
     "cli_root/zdb/zdb_args_pos::imported:-b": "pass",
-    "cli_root/zdb/zdb_args_pos::imported:-c": "expected_gap",
+    "cli_root/zdb/zdb_args_pos::imported:-c": "pass",
     "cli_root/zdb/zdb_args_pos::imported:-d": "pass",
     "cli_root/zdb/zdb_args_pos::imported:-h": "pass",
     "cli_root/zdb/zdb_args_pos::imported:-i": "expected_gap",
-    "cli_root/zdb/zdb_args_pos::imported:-s": "expected_gap",
-    "cli_root/zdb/zdb_args_pos::imported:-v": "expected_gap",
+    "cli_root/zdb/zdb_args_pos::imported:-s": "pass",
+    "cli_root/zdb/zdb_args_pos::imported:-v": "pass",
     "cli_root/zdb/zdb_args_pos::imported:-y": "expected_gap",
     "cli_root/zdb/zdb_args_pos::metaslab:-A": "expected_gap",
-    "cli_root/zdb/zdb_args_pos::metaslab:-L": "expected_gap",
-    "cli_root/zdb/zdb_args_pos::metaslab:-P": "expected_gap",
+    "cli_root/zdb/zdb_args_pos::metaslab:-L": "pass",
+    "cli_root/zdb/zdb_args_pos::metaslab:-P": "pass",
     "cli_root/zdb/zdb_args_pos::metaslab:-Y": "expected_gap",
     "cli_root/zdb/zdb_args_pos::vdev:-A": "expected_gap",
     "cli_root/zdb/zdb_args_pos::vdev:-Aqu": "expected_gap",
-    "cli_root/zdb/zdb_args_pos::vdev:-q": "expected_gap",
+    "cli_root/zdb/zdb_args_pos::vdev:-q": "pass",
     "cli_root/zdb/zdb_args_pos::vdev:-u": "pass",
     "cli_root/zfs_clone/zfs_clone_001_neg::-o_20recordsize_3d128B_20_24SNAPFS1_20_24target1": "pass",
     "cli_root/zfs_clone/zfs_clone_001_neg::-o_20recordsize_3d2M_20_24SNAPFS1_20_24target1": "pass",
@@ -273,6 +292,15 @@
     "cli_root/zfs_get/zfs_get_005_neg::val_prop:usedbysnapshots": "pass",
     "cli_root/zfs_get/zfs_get_005_neg::val_prop:version": "pass",
     "cli_root/zfs_get/zfs_get_005_neg::val_prop:volsize": "pass",
+    "cli_root/zfs_get/zfs_get_010_neg::depth:-1": "pass",
+    "cli_root/zfs_get/zfs_get_010_neg::depth:-32": "pass",
+    "cli_root/zfs_get/zfs_get_010_neg::depth:-999": "pass",
+    "cli_root/zfs_get/zfs_get_010_neg::depth:2A": "pass",
+    "cli_root/zfs_get/zfs_get_010_neg::depth:AB": "pass",
+    "cli_root/zfs_get/zfs_get_010_neg::depth:a": "pass",
+    "cli_root/zfs_get/zfs_get_010_neg::depth:a2b": "pass",
+    "cli_root/zfs_get/zfs_get_010_neg::depth:aB2": "pass",
+    "cli_root/zfs_get/zfs_get_010_neg::depth:aBc": "pass",
     "cli_root/zfs_inherit/roundtrip::atime": "pass",
     "cli_root/zfs_inherit/roundtrip::com.curie_3atag": "pass",
     "cli_root/zfs_inherit/roundtrip::compression": "pass",
@@ -369,15 +397,25 @@
     "cli_root/zfs_inherit/zfs_inherit_002_neg::too_many:rec:setuid_readonly": "pass",
     "cli_root/zfs_inherit/zfs_inherit_002_neg::too_many:rec:sharenfs_checksum": "pass",
     "cli_root/zfs_inherit/zfs_inherit_002_neg::too_many:rec:snapdir_aclmode": "pass",
-    "cli_root/zfs_inherit/zfs_inherit_003_pos::snapshot_inherit": "expected_gap",
+    "cli_root/zfs_inherit/zfs_inherit_003_pos::snapshot_inherit": "pass",
+    "cli_root/zfs_list/parity::cols_extended": "pass",
+    "cli_root/zfs_list/parity::depth_0_all": "pass",
+    "cli_root/zfs_list/parity::depth_1_all": "pass",
+    "cli_root/zfs_list/parity::end_of_opts": "pass",
+    "cli_root/zfs_list/parity::sort_asc_creation": "pass",
+    "cli_root/zfs_list/parity::sort_asc_name": "pass",
+    "cli_root/zfs_list/parity::sort_desc_name": "pass",
+    "cli_root/zfs_list/parity::sort_desc_used": "pass",
+    "cli_root/zfs_list/parity::type_filesystem": "pass",
+    "cli_root/zfs_list/parity::type_snapshot": "pass",
     "cli_root/zfs_list/smoke::default": "pass",
     "cli_root/zfs_list/smoke::scripted_parseable": "pass",
-    "cli_root/zfs_set/compression_001_pos::compress:gzip": "expected_gap",
-    "cli_root/zfs_set/compression_001_pos::compress:lz4": "expected_gap",
-    "cli_root/zfs_set/compression_001_pos::compress:lzjb": "expected_gap",
-    "cli_root/zfs_set/compression_001_pos::compress:off": "expected_gap",
-    "cli_root/zfs_set/compression_001_pos::compress:zle": "expected_gap",
-    "cli_root/zfs_set/compression_001_pos::compress:zstd": "expected_gap",
+    "cli_root/zfs_set/compression_001_pos::compress:gzip": "pass",
+    "cli_root/zfs_set/compression_001_pos::compress:lz4": "pass",
+    "cli_root/zfs_set/compression_001_pos::compress:lzjb": "pass",
+    "cli_root/zfs_set/compression_001_pos::compress:off": "pass",
+    "cli_root/zfs_set/compression_001_pos::compress:zle": "pass",
+    "cli_root/zfs_set/compression_001_pos::compress:zstd": "pass",
     "cli_root/zfs_set/compression_001_pos::compression:gzip": "pass",
     "cli_root/zfs_set/compression_001_pos::compression:lz4": "pass",
     "cli_root/zfs_set/compression_001_pos::compression:lzjb": "pass",
@@ -388,10 +426,10 @@
     "cli_root/zfs_set/onoffs_001_pos::atime:on": "pass",
     "cli_root/zfs_set/onoffs_001_pos::readonly:off": "pass",
     "cli_root/zfs_set/onoffs_001_pos::readonly:on": "pass",
-    "cli_root/zfs_set/onoffs_001_pos::setuid:off": "expected_gap",
-    "cli_root/zfs_set/onoffs_001_pos::setuid:on": "expected_gap",
-    "cli_root/zfs_set/onoffs_001_pos::zoned:off": "expected_gap",
-    "cli_root/zfs_set/onoffs_001_pos::zoned:on": "expected_gap",
+    "cli_root/zfs_set/onoffs_001_pos::setuid:off": "pass",
+    "cli_root/zfs_set/onoffs_001_pos::setuid:on": "pass",
+    "cli_root/zfs_set/onoffs_001_pos::zoned:off": "pass",
+    "cli_root/zfs_set/onoffs_001_pos::zoned:on": "pass",
     "cli_root/zfs_set/ro_props_001_pos::compressratio:-3": "pass",
     "cli_root/zfs_set/ro_props_001_pos::compressratio:0": "pass",
     "cli_root/zfs_set/ro_props_001_pos::compressratio:1": "pass",
@@ -545,7 +583,7 @@
     "cli_root/zfs_set/ro_props_001_pos::used:volume": "pass",
     "cli_root/zfs_set/ro_props_001_pos::used:yes": "pass",
     "cli_root/zfs_set/user_property_001_pos::max_name_255": "pass",
-    "cli_root/zfs_set/user_property_001_pos::max_value_8191": "expected_gap",
+    "cli_root/zfs_set/user_property_001_pos::max_value_8191": "pass",
     "cli_root/zfs_set/user_property_003_neg::invalid_char_at": "pass",
     "cli_root/zfs_set/user_property_003_neg::name_256_too_long": "pass",
     "cli_root/zfs_set/user_property_003_neg::value_8192_too_long": "pass",
@@ -1033,6 +1071,9 @@
     "cli_root/zpool_import/zpool_import_009_neg::_24TESTPOOL_20_24_7bTESTPOOL1_7d_3f": "pass",
     "cli_root/zpool_import/zpool_import_009_neg::_24TESTPOOL_20_24_7bTESTPOOL_7d-new_20_24_7bTESTPOOL_7d-new": "pass",
     "cli_root/zpool_import/zpool_import_009_neg::blah": "pass",
+    "cli_root/zpool_list/parity::end_of_opts": "pass",
+    "cli_root/zpool_list/parity::sort_asc_cap": "pass",
+    "cli_root/zpool_list/parity::sort_desc_capacity": "pass",
     "cli_root/zpool_list/smoke::default": "pass",
     "cli_root/zpool_scrub/zpool_scrub_001_neg::--_3f": "pass",
     "cli_root/zpool_scrub/zpool_scrub_001_neg::-A": "pass",
@@ -1099,7 +1140,7 @@
     "cli_root/zpool_set/roundtrip::failmode": "pass",
     "cli_root/zpool_set/roundtrip::listsnapshots": "pass",
     "cli_root/zpool_set/user_property_001_pos::max_name_255": "pass",
-    "cli_root/zpool_set/user_property_001_pos::max_value_8191": "expected_gap",
+    "cli_root/zpool_set/user_property_001_pos::max_value_8191": "pass",
     "cli_root/zpool_set/user_property_002_neg::invalid_char_at": "pass",
     "cli_root/zpool_set/user_property_002_neg::name_256_too_long": "pass",
     "cli_root/zpool_set/user_property_002_neg::value_8192_too_long": "pass",
@@ -1162,6 +1203,25 @@
     "cli_root/zpool_status/zpool_status_001_pos::-x_20fakepool": "pass",
     "cli_root/zpool_status/zpool_status_001_pos::-xv_20_24TESTPOOL_2f_24TESTFS": "pass",
     "cli_root/zpool_status/zpool_status_001_pos::-xv_20fakepool": "pass",
+    "cli_user/zfs_list/zfs_list_005_neg::t_filesystem_getsubopt": "pass",
+    "cli_user/zfs_list/zfs_list_008_neg::depth:-1": "pass",
+    "cli_user/zfs_list/zfs_list_008_neg::depth:-32": "pass",
+    "cli_user/zfs_list/zfs_list_008_neg::depth:-999": "pass",
+    "cli_user/zfs_list/zfs_list_008_neg::depth:2A": "pass",
+    "cli_user/zfs_list/zfs_list_008_neg::depth:AB": "pass",
+    "cli_user/zfs_list/zfs_list_008_neg::depth:a": "pass",
+    "cli_user/zfs_list/zfs_list_008_neg::depth:a2b": "pass",
+    "cli_user/zfs_list/zfs_list_008_neg::depth:aB2": "pass",
+    "cli_user/zfs_list/zfs_list_008_neg::depth:aBc": "pass",
+    "cli_user/zpool_list/zpool_list_001_pos::list": "pass",
+    "cli_user/zpool_list/zpool_list_001_pos::list_20-H": "pass",
+    "cli_user/zpool_list/zpool_list_001_pos::list_20-H_20-o_20name_20_24TESTPOOL": "pass",
+    "cli_user/zpool_list/zpool_list_001_pos::list_20-H_20-o_20name_2csize_2ccapacity_2chealth_2caltroot_20_24TESTPOOL": "expected_gap",
+    "cli_user/zpool_list/zpool_list_001_pos::list_20-H_20_24TESTPOOL": "pass",
+    "cli_user/zpool_list/zpool_list_001_pos::list_20-o_20alloc_2cfree_20_24TESTPOOL": "pass",
+    "cli_user/zpool_list/zpool_list_001_pos::list_20-o_20name_20_24TESTPOOL": "pass",
+    "cli_user/zpool_list/zpool_list_001_pos::list_20-o_20name_2csize_2ccapacity_2chealth_2caltroot_20_24TESTPOOL": "expected_gap",
+    "cli_user/zpool_list/zpool_list_001_pos::list_20_24TESTPOOL": "pass",
     "cli_user/zpool_list/zpool_list_002_neg::-_3f": "pass",
     "cli_user/zpool_list/zpool_list_002_neg::-f": "pass",
     "cli_user/zpool_list/zpool_list_002_neg::-o": "pass",
@@ -1218,12 +1278,6 @@
       "reason": "Referenced by zdb_args_pos.ksh"
     },
     {
-      "name": "zdb -C",
-      "priority": "P2",
-      "category": "cli_flag",
-      "reason": "Referenced by zdb_args_pos.ksh"
-    },
-    {
       "name": "zdb -D",
       "priority": "P2",
       "category": "cli_flag",
@@ -1236,31 +1290,7 @@
       "reason": "Referenced by zdb_args_pos.ksh"
     },
     {
-      "name": "zdb -L",
-      "priority": "P2",
-      "category": "cli_flag",
-      "reason": "Referenced by zdb_args_pos.ksh"
-    },
-    {
-      "name": "zdb -M",
-      "priority": "P2",
-      "category": "cli_flag",
-      "reason": "Referenced by zdb_args_pos.ksh"
-    },
-    {
-      "name": "zdb -P",
-      "priority": "P2",
-      "category": "cli_flag",
-      "reason": "Referenced by zdb_args_pos.ksh"
-    },
-    {
       "name": "zdb -Y",
-      "priority": "P2",
-      "category": "cli_flag",
-      "reason": "Referenced by zdb_args_pos.ksh"
-    },
-    {
-      "name": "zdb -c",
       "priority": "P2",
       "category": "cli_flag",
       "reason": "Referenced by zdb_args_pos.ksh"
@@ -1272,64 +1302,16 @@
       "reason": "Referenced by zdb_args_pos.ksh"
     },
     {
-      "name": "zdb -q",
-      "priority": "P2",
-      "category": "cli_flag",
-      "reason": "Referenced by zdb_args_pos.ksh"
-    },
-    {
-      "name": "zdb -s",
-      "priority": "P2",
-      "category": "cli_flag",
-      "reason": "Referenced by zdb_args_pos.ksh"
-    },
-    {
-      "name": "zdb -v",
-      "priority": "P2",
-      "category": "cli_flag",
-      "reason": "Referenced by zdb_args_pos.ksh"
-    },
-    {
       "name": "zdb -y",
       "priority": "P2",
       "category": "cli_flag",
       "reason": "Referenced by zdb_args_pos.ksh"
     },
     {
-      "name": "zfs set compress",
-      "priority": "P1",
-      "category": "zfs_property",
-      "reason": "Referenced by cli_root/zfs_set"
-    },
-    {
-      "name": "zfs set setuid",
-      "priority": "P1",
-      "category": "zfs_property",
-      "reason": "Referenced by cli_root/zfs_set"
-    },
-    {
-      "name": "zfs set userprop >1024B value",
-      "priority": "P1",
-      "category": "zfs_property",
-      "reason": "Referenced by cli_root/zfs_set"
-    },
-    {
-      "name": "zfs set zoned",
-      "priority": "P1",
-      "category": "zfs_property",
-      "reason": "Referenced by cli_root/zfs_set"
-    },
-    {
-      "name": "zfs get <dataset@snap>",
-      "priority": "P1",
-      "category": "zfs_inherit",
-      "reason": "Referenced by cli_root/zfs_inherit"
-    },
-    {
-      "name": "zpool set userprop >1024B value",
+      "name": "zpool list altroot",
       "priority": "P2",
       "category": "zpool_property",
-      "reason": "Referenced by cli_root/zpool_set"
+      "reason": "Referenced by zpool_list_001_pos.ksh"
     }
   ]
 }

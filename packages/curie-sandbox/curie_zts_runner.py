@@ -1182,6 +1182,159 @@ def _run_zpool_list_neg(cli: Path, zfs_src: Path) -> list[CaseResult]:
     return results
 
 
+def _run_zpool_list_pos(
+    cli: Path, zfs_src: Path, pool_img: Path
+) -> tuple[list[CaseResult], list[str]]:
+    rel = "tests/zfs-tests/tests/functional/cli_user/zpool_list/zpool_list_001_pos.ksh"
+    text = (zfs_src / rel).read_text(encoding="utf-8")
+    raw_args = _extract_ksh_set_a_args(text, "args")
+    env = {"TESTPOOL": str(pool_img)}
+    results: list[CaseResult] = []
+    missing_props: list[str] = []
+    for entry in raw_args:
+        substituted = _substitute_ksh_vars(entry, env)
+        tokens = shlex.split(substituted)
+        if str(pool_img) not in tokens:
+            tokens.append(str(pool_img))
+        proc = _run_cli(cli, ["zpool", *tokens])
+        cid = f"cli_user/zpool_list/zpool_list_001_pos::{_slug(entry)}"
+        if proc.returncode == 0:
+            results.append(CaseResult(cid, "cli_user/zpool_list", rel, "pass"))
+        else:
+            detail = _first_err_line(proc)
+            if "unsupported zpool property `altroot`" in detail:
+                missing_props.append("zpool list altroot")
+                results.append(CaseResult(cid, "cli_user/zpool_list", rel, "expected_gap", detail))
+            else:
+                results.append(CaseResult(cid, "cli_user/zpool_list", rel, "fail", detail))
+
+    for label, argv, expect_prefix in (
+        ("sort_asc_cap", ["zpool", "list", "-H", "-p", "-s", "name", "-o", "name,cap,health", str(pool_img)], "tank\t"),
+        ("sort_desc_capacity", ["zpool", "list", "-H", "-p", "-S", "name", "-o", "name,capacity,health", str(pool_img)], "tank\t"),
+        ("end_of_opts", ["zpool", "list", "-H", "--", str(pool_img)], "tank\t"),
+    ):
+        proc = _run_cli(cli, argv)
+        cid = f"cli_root/zpool_list/parity::{label}"
+        if proc.returncode == 0 and proc.stdout.startswith(expect_prefix):
+            results.append(CaseResult(cid, "cli_root/zpool_list", "synthetic_pool_smoke", "pass"))
+        else:
+            results.append(CaseResult(cid, "cli_root/zpool_list", "synthetic_pool_smoke", "fail", _first_err_line(proc)))
+    return results, sorted(set(missing_props))
+
+
+def _run_zfs_list_matrix(cli: Path, zfs_src: Path, pool_img: Path, work_dir: Path) -> list[CaseResult]:
+    results: list[CaseResult] = []
+
+    # 1. zfs_list_005_neg.ksh: `-t filesystem=getsubopt` rejected.
+    rel_005 = "tests/zfs-tests/tests/functional/cli_user/zfs_list/zfs_list_005_neg.ksh"
+    proc = _run_cli(cli, ["zfs", "list", "-t", "filesystem=getsubopt", str(pool_img)])
+    cid_005 = "cli_user/zfs_list/zfs_list_005_neg::t_filesystem_getsubopt"
+    results.append(
+        CaseResult(cid_005, "cli_user/zfs_list", rel_005, "pass")
+        if proc.returncode != 0
+        else CaseResult(cid_005, "cli_user/zfs_list", rel_005, "fail", "getsubopt suffix returned rc=0")
+    )
+
+    # 2. zfs_list_008_neg.ksh: negative or non-numeric `-d` depths rejected.
+    rel_008 = "tests/zfs-tests/tests/functional/cli_user/zfs_list/zfs_list_008_neg.ksh"
+    text_008 = (zfs_src / rel_008).read_text(encoding="utf-8")
+    for bad in _extract_ksh_set_a_args(text_008, "badargs"):
+        proc = _run_cli(cli, ["zfs", "list", "-d", bad, str(pool_img)])
+        cid = f"cli_user/zfs_list/zfs_list_008_neg::depth:{_slug(bad)}"
+        results.append(
+            CaseResult(cid, "cli_user/zfs_list", rel_008, "pass")
+            if proc.returncode != 0
+            else CaseResult(cid, "cli_user/zfs_list", rel_008, "fail", f"invalid depth `{bad}` returned rc=0")
+        )
+
+    # 3. Option parity checks (`-H`, `-p`, `-o`, `-r`, `-d`, `-t`, `-s`, `-S`, `--`) on isolated snapshot copy.
+    iso = _copy_pool_img(pool_img, work_dir, "zfs_list_parity")
+    p_sn = _run_cli(cli, ["zfs", "snapshot", str(iso), "tank@s1"])
+    if p_sn.returncode != 0:
+        results.append(CaseResult("cli_root/zfs_list/parity::setup_snapshot", "cli_root/zfs_list", "synthetic_pool_smoke", "fail", _first_err_line(p_sn)))
+        return results
+
+    parity_cases = (
+        ("depth_0_all", ["zfs", "list", "-H", "-d", "0", "-t", "all", "-o", "name", str(iso)], "tank"),
+        ("depth_1_all", ["zfs", "list", "-H", "-d", "1", "-t", "all", "-o", "name", str(iso)], "tank\ntank@s1"),
+        ("sort_asc_name", ["zfs", "list", "-H", "-p", "-t", "all", "-s", "name", "-o", "name", str(iso)], "tank\ntank@s1"),
+        ("sort_desc_name", ["zfs", "list", "-H", "-p", "-t", "all", "-S", "name", "-o", "name", str(iso)], "tank@s1\ntank"),
+        ("type_snapshot", ["zfs", "list", "-H", "-p", "-t", "snapshot", "-o", "name", str(iso)], "tank@s1"),
+        ("type_filesystem", ["zfs", "list", "-H", "-r", "-t", "filesystem", "-o", "name", str(iso)], "tank"),
+        ("sort_asc_creation", ["zfs", "list", "-H", "-p", "-t", "all", "-s", "creation", "-o", "name", str(iso)], None),
+        ("sort_desc_used", ["zfs", "list", "-H", "-p", "-t", "all", "-S", "used", "-o", "name", str(iso)], None),
+        ("cols_extended", ["zfs", "list", "-H", "-p", "-o", "name,used,avail,refer,mountpoint,creation,encryption", str(iso)], None),
+        ("end_of_opts", ["zfs", "list", "-H", "-o", "name", "--", str(iso)], "tank"),
+    )
+    for label, argv, exact in parity_cases:
+        proc = _run_cli(cli, argv)
+        cid = f"cli_root/zfs_list/parity::{label}"
+        out = proc.stdout.strip()
+        if proc.returncode == 0 and (exact is None or out == exact):
+            results.append(CaseResult(cid, "cli_root/zfs_list", "synthetic_pool_smoke", "pass"))
+        else:
+            results.append(
+                CaseResult(
+                    cid,
+                    "cli_root/zfs_list",
+                    "synthetic_pool_smoke",
+                    "fail",
+                    f"rc={proc.returncode} out={out!r} expected={exact!r} err={_first_err_line(proc)}",
+                )
+            )
+    return results
+
+
+def _run_zfs_get_depth_neg(cli: Path, zfs_src: Path, pool_img: Path) -> list[CaseResult]:
+    rel = "tests/zfs-tests/tests/functional/cli_root/zfs_get/zfs_get_010_neg.ksh"
+    text = (zfs_src / rel).read_text(encoding="utf-8")
+    results: list[CaseResult] = []
+    for bad in _extract_ksh_set_a_args(text, "badargs"):
+        proc = _run_cli(cli, ["zfs", "get", "-d", bad, "used", str(pool_img)])
+        cid = f"cli_root/zfs_get/zfs_get_010_neg::depth:{_slug(bad)}"
+        results.append(
+            CaseResult(cid, "cli_root/zfs_get", rel, "pass")
+            if proc.returncode != 0
+            else CaseResult(cid, "cli_root/zfs_get", rel, "fail", f"invalid depth `{bad}` returned rc=0")
+        )
+    return results
+
+
+def _run_zdb_flag_checks(cli: Path, pool_img: Path) -> list[CaseResult]:
+    checks = (
+        ("flag_c", ["zdb", "-c", str(pool_img)], "checksum_errors=0"),
+        ("flag_cc", ["zdb", "-cc", str(pool_img)], "checksum_errors=0"),
+        ("flag_C", ["zdb", "-C", str(pool_img)], "name: 'tank'"),
+        ("flag_m", ["zdb", "-m", str(pool_img)], "metaslab_shift="),
+        ("flag_M", ["zdb", "-M", str(pool_img)], "metaslab_array="),
+        ("flag_M_P", ["zdb", "-M", "-P", str(pool_img)], "tank\t"),
+        ("flag_q_l", ["zdb", "-q", "-l", str(pool_img)], ""),
+        ("flag_q_c", ["zdb", "-q", "-c", str(pool_img)], ""),
+        ("flag_s", ["zdb", "-s", str(pool_img)], "io_stats:"),
+        ("flag_L_c", ["zdb", "-L", "-c", str(pool_img)], "leaked_blocks=skipped"),
+        ("flag_v", ["zdb", "-v", str(pool_img)], "Dataset tank:"),
+        ("flag_vv", ["zdb", "-vv", str(pool_img)], "ZPL root_ino="),
+    )
+    results: list[CaseResult] = []
+    for label, argv, expect in checks:
+        proc = _run_cli(cli, argv)
+        cid = f"cli_root/zdb/flags::{label}"
+        ok = proc.returncode == 0 and ((proc.stdout == "") if expect == "" else (expect in proc.stdout))
+        if ok:
+            results.append(CaseResult(cid, "cli_root/zdb", "synthetic_pool_smoke", "pass"))
+        else:
+            results.append(
+                CaseResult(
+                    cid,
+                    "cli_root/zdb",
+                    "synthetic_pool_smoke",
+                    "fail",
+                    f"rc={proc.returncode} expect={expect!r} out={proc.stdout[:80]!r} err={_first_err_line(proc)}",
+                )
+            )
+    return results
+
+
 def _run_core_cli_smoke(cli: Path, pool_img: Path) -> list[CaseResult]:
     checks = (
         ("cli_root/zdb/smoke::label_json", "cli_root/zdb", ["zdb", "-l", "--json", str(pool_img)], True),
@@ -1236,7 +1389,9 @@ def build_report(
         all_results: list[CaseResult] = []
         zdb_neg, _ = _run_zdb_args_neg(cli, zfs_src, img)
         zdb_pos, missing_zdb_flags = _run_zdb_args_pos(cli, zfs_src, img)
+        zdb_flags = _run_zdb_flag_checks(cli, img)
         zfs_get_res, missing_get_opts, missing_get_props = _run_zfs_get_matrix(cli, zfs_src, img)
+        zfs_get_depth_neg = _run_zfs_get_depth_neg(cli, zfs_src, img)
         zpool_get_res, missing_zpool_get_props = _run_zpool_get_matrix(cli, zfs_src, img)
         zpool_status_neg = _run_zpool_status_neg(cli, zfs_src)
         zpool_scrub_neg = _run_zpool_scrub_neg(cli, zfs_src)
@@ -1247,13 +1402,17 @@ def build_report(
         zfs_inherit_res, missing_inherit_gaps = _run_zfs_inherit_matrix(cli, zfs_src, img, work_dir)
         zpool_import_neg = _run_zpool_import_neg(cli, zfs_src)
         zpool_list_neg = _run_zpool_list_neg(cli, zfs_src)
+        zpool_list_pos, missing_zpool_list_props = _run_zpool_list_pos(cli, zfs_src, img)
+        zfs_list_res = _run_zfs_list_matrix(cli, zfs_src, img, work_dir)
         zfs_snapshot_neg = _run_zfs_snapshot_neg(cli, zfs_src, img)
         zfs_clone_neg = _run_zfs_clone_neg(cli, zfs_src, img)
         smoke_res = _run_core_cli_smoke(cli, img)
 
         all_results.extend(zdb_neg)
         all_results.extend(zdb_pos)
+        all_results.extend(zdb_flags)
         all_results.extend(zfs_get_res)
+        all_results.extend(zfs_get_depth_neg)
         all_results.extend(zpool_get_res)
         all_results.extend(zpool_status_neg)
         all_results.extend(zpool_scrub_neg)
@@ -1264,6 +1423,8 @@ def build_report(
         all_results.extend(zfs_inherit_res)
         all_results.extend(zpool_import_neg)
         all_results.extend(zpool_list_neg)
+        all_results.extend(zpool_list_pos)
+        all_results.extend(zfs_list_res)
         all_results.extend(zfs_snapshot_neg)
         all_results.extend(zfs_clone_neg)
         all_results.extend(smoke_res)
@@ -1321,6 +1482,10 @@ def build_report(
     for gap in missing_zpool_set_gaps:
         prioritized_gaps.append(
             {"name": gap, "priority": "P2", "category": "zpool_property", "reason": "Referenced by cli_root/zpool_set"}
+        )
+    for prop in missing_zpool_list_props:
+        prioritized_gaps.append(
+            {"name": prop, "priority": "P2", "category": "zpool_property", "reason": "Referenced by zpool_list_001_pos.ksh"}
         )
 
     return {
