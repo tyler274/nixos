@@ -159,6 +159,94 @@ class AssuranceGateTests(unittest.TestCase):
         self.assertEqual((ttd["verdict"], ttd["rc"]), ("fail", 3))
         self.assertTrue(all(r["verdict"] == "skipped:excluded" for r in rep["oracles"] if r is not ttd))
 
+    def test_hw_oracle_incomplete_without_moss_kernel_and_emits_artifact(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            fake_hw = _script(
+                td_path,
+                "fake-hw",
+                """
+out=""
+while [ $# -gt 0 ]; do
+  if [ "$1" = "--emit-json" ]; then out="$2"; shift 2; else shift; fi
+done
+mkdir -p "$(dirname "$out")"
+cat <<'EOF' > "$out"
+{"schema":"curie-cyrene-hw-oracle/v1","tiers":{"static_source_matrix":"skipped:not-requested","emulated_qemu_q35":"pass","bare_metal_cyrene":"unverified"},"overall":{"verdict":"incomplete","counts":{"pass":0,"expected_gap":0,"fail":0},"total":31},"gaps":[]}
+EOF
+exit 2
+""",
+            )
+            gate_out = td_path / "gate.json"
+            old = dict(os.environ)
+            os.environ.pop("CURIE_MOSS_KERNEL_DIR", None)
+            os.environ.pop("CURIE_COMPARE_SYSFS", None)
+            os.environ["CURIE_ASSURANCE_CYRENE_HW_ORACLE_BIN"] = fake_hw
+            buf = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(io.StringIO()):
+                    rc = gate.main(["--only", "curie-cyrene-hw-oracle", "--out", str(gate_out)])
+            finally:
+                os.environ.clear()
+                os.environ.update(old)
+            self.assertEqual(rc, 2)
+            rep = json.loads(gate_out.read_text(encoding="utf-8"))
+            hw = next(r for r in rep["oracles"] if r["oracle"] == "curie-cyrene-hw-oracle")
+            self.assertEqual(hw["verdict"], "skipped:no-moss-kernel")
+            self.assertEqual(hw["artifact"]["name"], "cyrene-hw-oracle.json")
+            self.assertTrue((td_path / "cyrene-hw-oracle.json").is_file())
+
+    def test_hw_oracle_forwards_env_and_passes_when_complete(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            args_log = td_path / "args.txt"
+            fake_hw = _script(
+                td_path,
+                "fake-hw-ok",
+                f"""
+echo "$@" > "{args_log}"
+out=""
+while [ $# -gt 0 ]; do
+  if [ "$1" = "--emit-json" ]; then out="$2"; shift 2; else shift; fi
+done
+mkdir -p "$(dirname "$out")"
+cat <<'EOF' > "$out"
+{{"schema":"curie-cyrene-hw-oracle/v1","tiers":{{"static_source_matrix":"pass","emulated_qemu_q35":"pass","bare_metal_cyrene":"pass"}},"overall":{{"verdict":"pass","counts":{{"pass":30,"expected_gap":1,"fail":0}},"total":31}},"gaps":[]}}
+EOF
+exit 0
+""",
+            )
+            gate_out = td_path / "gate.json"
+            old = dict(os.environ)
+            os.environ["CURIE_ASSURANCE_CYRENE_HW_ORACLE_BIN"] = fake_hw
+            os.environ["CURIE_MOSS_KERNEL_DIR"] = "/tmp/moss-src"
+            os.environ["CURIE_COMPARE_SYSFS"] = "/tmp/fake-sysfs"
+            try:
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    rc = gate.main(["--only", "curie-cyrene-hw-oracle", "--out", str(gate_out)])
+            finally:
+                os.environ.clear()
+                os.environ.update(old)
+            # Other oracles were skipped via --only, so overall gate is incomplete (exit 2) while hw passed.
+            self.assertEqual(rc, 2)
+            recorded = args_log.read_text(encoding="utf-8")
+            self.assertIn("--check-matrix --moss-kernel /tmp/moss-src", recorded)
+            self.assertIn("--compare-sysfs /tmp/fake-sysfs", recorded)
+            rep = json.loads(gate_out.read_text(encoding="utf-8"))
+            hw = next(r for r in rep["oracles"] if r["oracle"] == "curie-cyrene-hw-oracle")
+            self.assertEqual(hw["verdict"], "pass")
+            self.assertEqual(hw["artifact"]["tiers"]["bare_metal_cyrene"], "pass")
+
+    def test_hw_oracle_failure_fails_gate(self):
+        with tempfile.TemporaryDirectory() as td:
+            fake_hw = _script(Path(td), "fake-hw-fail", "exit 1")
+            rep = self.run_gate(
+                [next(o for o in gate.ORACLES if o.name == "curie-cyrene-hw-oracle")],
+                {"curie-cyrene-hw-oracle": fake_hw},
+            )
+            self.assertEqual(rep["oracles"][0]["verdict"], "fail")
+            self.assertEqual(rep["overall"]["verdict"], "fail")
+
 
 if __name__ == "__main__":
     unittest.main()

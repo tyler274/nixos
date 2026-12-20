@@ -2,7 +2,10 @@
 #
 # Runs every domain oracle in `oracles` and prints one JSON verdict per oracle
 # plus an overall verdict. Each binary can be overridden with the
-# `CURIE_ASSURANCE_<NAME>_BIN` variable that `--list` reports.
+# `CURIE_ASSURANCE_<NAME>_BIN` variable that `--list` reports. Optional env vars
+# `CURIE_MOSS_KERNEL_DIR` and `CURIE_COMPARE_SYSFS` are forwarded to
+# `curie-cyrene-hw-oracle`, whose `cyrene-hw-oracle.json` artifact is summarized
+# inline and copied beside `--out` when requested.
 {
   lib,
   pkgs,

@@ -362,6 +362,7 @@
           inherit (curieDiffFuzz) curie-diff-fuzz;
           inherit (curieZfsOracle) curie-zfs-oracle;
           inherit (curieChaosMonkey) curie-chaos-monkey;
+          inherit (curieCyreneHwOracle) curie-cyrene-hw-oracle;
           inherit (curieCyreneReadiness) curie-cyrene-readiness;
         };
       };

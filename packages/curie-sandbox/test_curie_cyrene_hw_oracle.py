@@ -154,10 +154,120 @@ class CyreneHwOracleTest(unittest.TestCase):
                 oracle.main(["--check-matrix", "--moss-kernel", "/nonexistent/moss-path"]),
                 oracle.EXIT_FAIL,
             )
+            self.assertEqual(
+                oracle.main(["--compare-sysfs", "/nonexistent/sysfs-path"]),
+                oracle.EXIT_FAIL,
+            )
             self.assertEqual(oracle.main(["--list"]), oracle.EXIT_PASS)
         listed = json.loads(buf_out.getvalue())
         self.assertEqual(listed["schema"], oracle.SCHEMA)
         self.assertEqual(listed["total"], len(oracle.CYRENE_HARDWARE_MATRIX))
+
+
+def _write_synthetic_sysfs(root: Path, *, omit_id: str | None = None, unbind_id: str | None = None) -> None:
+    """Writes a minimal synthetic sysfs tree covering every matrix entry."""
+    pci_root = root / "bus" / "pci" / "devices"
+    usb_root = root / "bus" / "usb" / "devices"
+    acpi_root = root / "bus" / "acpi" / "devices"
+    drivers_root = root / "drivers"
+    for d in (pci_root, usb_root, acpi_root, drivers_root):
+        d.mkdir(parents=True, exist_ok=True)
+
+    def _bind(dev_dir: Path, drv_name: str) -> None:
+        drv_dir = drivers_root / drv_name
+        drv_dir.mkdir(parents=True, exist_ok=True)
+        (dev_dir / "driver").symlink_to(drv_dir)
+
+    pci_seq = 0
+    usb_seq = 0
+    for entry in oracle.CYRENE_HARDWARE_MATRIX:
+        if entry.id == omit_id:
+            continue
+        for inst in range(entry.expected_instances):
+            bind_driver = not (entry.id == unbind_id and inst == 0)
+            if entry.bus == "pcie":
+                vid, did = entry.device_id.split(":", 1)
+                dev = pci_root / f"0000:00:{pci_seq:02x}.{inst}"
+                pci_seq += 1
+                dev.mkdir(parents=True, exist_ok=True)
+                (dev / "vendor").write_text(f"0x{vid}\n", encoding="utf-8")
+                (dev / "device").write_text(f"0x{did}\n", encoding="utf-8")
+                (dev / "class").write_text("0x020000\n", encoding="utf-8")
+                if bind_driver:
+                    _bind(dev, "mock_pci")
+            elif entry.bus == "pcie-class":
+                cls_hi, cls_lo = entry.device_id.split(":", 1)
+                dev = pci_root / f"0000:05:{pci_seq:02x}.{inst}"
+                pci_seq += 1
+                dev.mkdir(parents=True, exist_ok=True)
+                (dev / "vendor").write_text("0x144d\n", encoding="utf-8")
+                (dev / "device").write_text("0xa80d\n", encoding="utf-8")
+                (dev / "class").write_text(f"0x{cls_hi}{cls_lo}\n", encoding="utf-8")
+                if bind_driver:
+                    _bind(dev, "nvme")
+            elif entry.bus == "usb":
+                vid, pid = entry.device_id.split(":", 1)
+                usb_seq += 1
+                dev_name = f"1-{usb_seq}"
+                dev = usb_root / dev_name
+                dev.mkdir(parents=True, exist_ok=True)
+                (dev / "idVendor").write_text(f"{vid}\n", encoding="utf-8")
+                (dev / "idProduct").write_text(f"{pid}\n", encoding="utf-8")
+                iface = usb_root / f"{dev_name}:1.0"
+                iface.mkdir(parents=True, exist_ok=True)
+                if bind_driver:
+                    _bind(iface, "mock_usb")
+            elif entry.bus == "acpi":
+                dev = acpi_root / f"{entry.device_id}:00"
+                dev.mkdir(parents=True, exist_ok=True)
+                (dev / "hid").write_text(f"{entry.device_id}\n", encoding="utf-8")
+                phys = root / "platform" / f"{entry.device_id}:00"
+                phys.mkdir(parents=True, exist_ok=True)
+                (dev / "physical_node").symlink_to(phys)
+                if bind_driver:
+                    _bind(phys, "tpm_crb_acpi")
+
+
+class CyreneHwOracleSysfsTest(unittest.TestCase):
+    def test_compare_sysfs_full_cyrene_passes(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            sysfs = Path(td) / "sys"
+            out = Path(td) / "report.json"
+            _write_synthetic_sysfs(sysfs)
+            rc = oracle.main(
+                ["--compare-sysfs", str(sysfs), "--emit-json", str(out), "--quiet"]
+            )
+            self.assertEqual(rc, oracle.EXIT_PASS)
+            payload = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(payload["tiers"]["bare_metal_cyrene"], "pass")
+            self.assertEqual(payload["tiers"]["static_source_matrix"], "skipped:not-requested")
+            self.assertEqual(payload["sysfs_inventory"]["counts"], {"pass": len(oracle.CYRENE_HARDWARE_MATRIX), "fail": 0})
+            nvme = next(d for d in payload["sysfs_inventory"]["devices"] if d["id"] == "nvme-storage-4x")
+            self.assertEqual(nvme["matched_instances"], 4)
+            self.assertEqual(nvme["drivers"], ["nvme"])
+            ftpm = next(d for d in payload["sysfs_inventory"]["devices"] if d["id"] == "ftpm-crb")
+            self.assertEqual(ftpm["drivers"], ["tpm_crb_acpi"])
+
+    def test_compare_sysfs_missing_device_and_acpi_fail_closed(self) -> None:
+        for omit in ("mt7925-wifi", "ftpm-crb"):
+            with tempfile.TemporaryDirectory() as td:
+                sysfs = Path(td) / "sys"
+                _write_synthetic_sysfs(sysfs, omit_id=omit)
+                res = oracle.compare_sysfs(sysfs)
+                self.assertEqual(res["verdict"], "fail")
+                failed = [d for d in res["devices"] if d["status"] == "fail"]
+                self.assertEqual([d["id"] for d in failed], [omit])
+
+    def test_compare_sysfs_unbound_driver_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            sysfs = Path(td) / "sys"
+            _write_synthetic_sysfs(sysfs, unbind_id="rtl8126-5gbe")
+            res = oracle.compare_sysfs(sysfs)
+            self.assertEqual(res["verdict"], "fail")
+            failed = [d for d in res["devices"] if d["status"] == "fail"]
+            self.assertEqual([d["id"] for d in failed], ["rtl8126-5gbe"])
+            self.assertEqual(len(failed[0]["unbound_slots"]), 1)
+            self.assertIn("unbound driver", failed[0]["reason"])
 
 
 if __name__ == "__main__":

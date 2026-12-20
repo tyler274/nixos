@@ -27,6 +27,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -53,6 +54,7 @@ class Oracle:
     kvm: bool = True
     x86_64_v4: bool = False
     scaffold: bool = False
+    json_artifact: str | None = None
 
     @property
     def env(self) -> str:
@@ -65,6 +67,13 @@ ORACLES: tuple[Oracle, ...] = (
     Oracle("curie-tmr-chaos-conform", "curie-tmr-chaos", ("conform",), kvm=False),
     Oracle("curie-tmr-chaos", "curie-tmr-chaos", ("run", "--json"), kvm=False, scaffold=True),
     Oracle("curie-rdma-oracle", "curie-rdma-oracle", ("run", "--json"), kvm=False, scaffold=True),
+    Oracle(
+        "curie-cyrene-hw-oracle",
+        "curie-cyrene-hw-oracle",
+        ("--qemu-topology-check", "--emit-json", "{tmp}/cyrene-hw-oracle.json", "--quiet"),
+        kvm=False,
+        json_artifact="cyrene-hw-oracle.json",
+    ),
     Oracle("curie-abi-oracle", "curie-abi-oracle", ("--linux-oracle", "--quiet")),
     Oracle("curie-abi-oracle-capability", "curie-abi-oracle", ("--capability-sandbox", "--linux-oracle", "--quiet")),
     Oracle("curie-abi-oracle-desktop", "curie-abi-oracle", ("--desktop-runtime-test", "--linux-oracle", "--quiet")),
@@ -135,9 +144,54 @@ def classify(oracle: Oracle, rc: int, stdout: str) -> tuple[str, str | None]:
     return "fail", f"exit {rc}"
 
 
-def run_oracle(oracle: Oracle, binary: str, timeout: float) -> dict:
+def _extra_args_for(oracle: Oracle) -> list[str]:
+    if oracle.name != "curie-cyrene-hw-oracle":
+        return []
+    extra: list[str] = []
+    moss_dir = os.environ.get("CURIE_MOSS_KERNEL_DIR")
+    if moss_dir:
+        extra.extend(["--check-matrix", "--moss-kernel", moss_dir])
+    sysfs_dir = os.environ.get("CURIE_COMPARE_SYSFS")
+    if sysfs_dir:
+        extra.extend(["--compare-sysfs", sysfs_dir])
+    return extra
+
+
+def _classify_with_artifact(
+    oracle: Oracle,
+    rc: int,
+    stdout: str,
+    artifact_payload: dict | None,
+) -> tuple[str, str | None]:
+    if (
+        oracle.name == "curie-cyrene-hw-oracle"
+        and rc == SCAFFOLD_EXIT
+        and isinstance(artifact_payload, dict)
+        and isinstance(artifact_payload.get("overall"), dict)
+        and artifact_payload["overall"].get("verdict") == "incomplete"
+    ):
+        tiers = artifact_payload.get("tiers") or {}
+        if tiers.get("static_source_matrix") == "skipped:not-requested" and tiers.get("emulated_qemu_q35") == "pass":
+            return "skipped:no-moss-kernel", "QEMU q35 probe passed; set CURIE_MOSS_KERNEL_DIR to run matrix check"
+        if tiers.get("emulated_qemu_q35") == "skipped:no-qemu":
+            return "skipped:no-qemu", "qemu-system-x86_64 not available"
+    return classify(oracle, rc, stdout)
+
+
+def run_oracle(
+    oracle: Oracle,
+    binary: str,
+    timeout: float,
+    *,
+    artifact_out_dir: Path | None = None,
+) -> dict:
     with tempfile.TemporaryDirectory(prefix="curie-assurance-gate.") as td:
-        cmd = [binary, *(a.replace("{tmp}", str(Path(td) / "out")) for a in oracle.args)]
+        tmp_out = Path(td) / "out"
+        cmd = [
+            binary,
+            *(a.replace("{tmp}", str(tmp_out)) for a in oracle.args),
+            *_extra_args_for(oracle),
+        ]
         start = time.monotonic()
         try:
             proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
@@ -145,8 +199,36 @@ def run_oracle(oracle: Oracle, binary: str, timeout: float) -> dict:
             return _result(oracle, "fail", None, start, f"timed out after {timeout:g}s", cmd)
         except OSError as err:
             return _result(oracle, "fail", None, start, f"cannot execute: {err}", cmd)
-        verdict, detail = classify(oracle, proc.returncode, proc.stdout)
+
+        artifact_payload: dict | None = None
+        artifact_path: Path | None = None
+        if oracle.json_artifact:
+            candidate = tmp_out / oracle.json_artifact
+            if candidate.is_file():
+                artifact_path = candidate
+                try:
+                    loaded = json.loads(candidate.read_text(encoding="utf-8"))
+                    if isinstance(loaded, dict):
+                        artifact_payload = loaded
+                except (OSError, json.JSONDecodeError):
+                    artifact_payload = None
+
+        verdict, detail = _classify_with_artifact(oracle, proc.returncode, proc.stdout, artifact_payload)
         res = _result(oracle, verdict, proc.returncode, start, detail, cmd)
+        if artifact_payload is not None and oracle.json_artifact:
+            summary: dict = {
+                "name": oracle.json_artifact,
+                "schema": artifact_payload.get("schema"),
+                "tiers": artifact_payload.get("tiers"),
+                "overall": artifact_payload.get("overall"),
+                "gaps": artifact_payload.get("gaps", []),
+            }
+            if artifact_out_dir is not None and artifact_path is not None:
+                artifact_out_dir.mkdir(parents=True, exist_ok=True)
+                dest = artifact_out_dir / oracle.json_artifact
+                shutil.copyfile(artifact_path, dest)
+                summary["path"] = str(dest)
+            res["artifact"] = summary
         if verdict == "fail":
             res["stderr_tail"] = proc.stderr.splitlines()[-5:]
         return res
@@ -192,6 +274,7 @@ def run_gate(
     has_v4: bool,
     resolve: Callable[[Oracle], str],
     progress: Callable[[str], None] = lambda _msg: None,
+    artifact_out_dir: Path | None = None,
 ) -> dict:
     results = []
     for oracle in oracles:
@@ -201,7 +284,7 @@ def run_gate(
             results.append({"oracle": oracle.name, "verdict": f"skipped:{reason}", "rc": None})
             continue
         progress(f"curie-assurance-gate: running {oracle.name}")
-        res = run_oracle(oracle, resolve(oracle), timeout)
+        res = run_oracle(oracle, resolve(oracle), timeout, artifact_out_dir=artifact_out_dir)
         progress(f"curie-assurance-gate: {oracle.name}: {res['verdict']} ({res['duration_s']}s)")
         results.append(res)
     return {
@@ -234,6 +317,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(json.dumps({"schema": SCHEMA, "oracles": inventory, "absent": list(ABSENT)}, indent=2))
         return EXIT_PASS
 
+    out_path = Path(args.out) if args.out else None
     report = run_gate(
         ORACLES,
         only=set(args.only),
@@ -243,12 +327,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         has_v4=x86_64_v4_available(),
         resolve=lambda o: os.environ.get(o.env, o.app),
         progress=lambda msg: print(msg, file=sys.stderr, flush=True),
+        artifact_out_dir=out_path.parent if out_path else None,
     )
     rendered = json.dumps(report, indent=2) + "\n"
-    if args.out:
-        out = Path(args.out)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(rendered, encoding="utf-8")
+    if out_path is not None:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(rendered, encoding="utf-8")
     print(rendered, end="")
     return exit_code(report["overall"]["verdict"])
 

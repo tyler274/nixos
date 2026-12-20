@@ -535,23 +535,204 @@ def probe_qemu_q35_topology(
     }
 
 
+def _read_trimmed(path: Path) -> str | None:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return None
+
+
+def _read_driver_name(dev_dir: Path) -> str | None:
+    driver = dev_dir / "driver"
+    if not driver.exists() and not driver.is_symlink():
+        return None
+    try:
+        return Path(os.readlink(driver)).name
+    except OSError:
+        return driver.name
+
+
+def _normalize_hex4(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    cleaned = raw.lower().removeprefix("0x")
+    if not re.fullmatch(r"[0-9a-f]{1,4}", cleaned):
+        return None
+    return cleaned.zfill(4)
+
+
+def _normalize_pci_class(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    cleaned = raw.lower().removeprefix("0x")
+    if not re.fullmatch(r"[0-9a-f]{6}", cleaned):
+        return None
+    return f"{cleaned[:4]}:{cleaned[4:]}"
+
+
+def scan_sysfs_inventory(sysfs_root: Path) -> dict[str, list[dict]]:
+    if not sysfs_root.is_dir():
+        raise FileNotFoundError(f"sysfs directory does not exist: {sysfs_root}")
+
+    pci_devs: list[dict] = []
+    pci_dir = sysfs_root / "bus" / "pci" / "devices"
+    if pci_dir.is_dir():
+        for dev in sorted(pci_dir.iterdir()):
+            vendor = _normalize_hex4(_read_trimmed(dev / "vendor"))
+            device = _normalize_hex4(_read_trimmed(dev / "device"))
+            if not vendor or not device:
+                continue
+            pci_devs.append(
+                {
+                    "slot": dev.name,
+                    "device_id": f"{vendor}:{device}",
+                    "pci_class": _normalize_pci_class(_read_trimmed(dev / "class")),
+                    "driver": _read_driver_name(dev),
+                }
+            )
+
+    usb_devs: list[dict] = []
+    usb_dir = sysfs_root / "bus" / "usb" / "devices"
+    if usb_dir.is_dir():
+        all_usb_entries = sorted(usb_dir.iterdir())
+        iface_drivers: dict[str, list[str]] = {}
+        for entry in all_usb_entries:
+            if ":" not in entry.name:
+                continue
+            parent_name = entry.name.split(":", 1)[0]
+            drv = _read_driver_name(entry)
+            if drv:
+                iface_drivers.setdefault(parent_name, []).append(drv)
+        for dev in all_usb_entries:
+            if ":" in dev.name:
+                continue
+            vendor = _normalize_hex4(_read_trimmed(dev / "idVendor"))
+            product = _normalize_hex4(_read_trimmed(dev / "idProduct"))
+            if not vendor or not product:
+                continue
+            drivers = list(dict.fromkeys(iface_drivers.get(dev.name, [])))
+            if not drivers:
+                dev_drv = _read_driver_name(dev)
+                if dev_drv:
+                    drivers.append(dev_drv)
+            usb_devs.append(
+                {
+                    "slot": dev.name,
+                    "device_id": f"{vendor}:{product}",
+                    "driver": drivers[0] if drivers else None,
+                    "drivers": drivers,
+                }
+            )
+
+    acpi_devs: list[dict] = []
+    acpi_dir = sysfs_root / "bus" / "acpi" / "devices"
+    if acpi_dir.is_dir():
+        for dev in sorted(acpi_dir.iterdir()):
+            hid = _read_trimmed(dev / "hid") or dev.name.split(":", 1)[0]
+            if not hid:
+                continue
+            acpi_devs.append(
+                {
+                    "slot": dev.name,
+                    "device_id": hid.upper(),
+                    "driver": _read_driver_name(dev) or _read_driver_name(dev / "physical_node"),
+                }
+            )
+
+    return {"pcie": pci_devs, "usb": usb_devs, "acpi": acpi_devs}
+
+
+def compare_sysfs(
+    sysfs_root: Path,
+    matrix: Sequence[HardwareEntry] = CYRENE_HARDWARE_MATRIX,
+) -> dict:
+    inventory = scan_sysfs_inventory(sysfs_root)
+    results: list[dict] = []
+    counts = {"pass": 0, "fail": 0}
+    gaps: list[dict] = []
+
+    for entry in matrix:
+        target_id = entry.device_id.lower()
+        if entry.bus == "pcie":
+            matches = [d for d in inventory["pcie"] if d["device_id"] == target_id]
+        elif entry.bus == "pcie-class":
+            matches = [d for d in inventory["pcie"] if d["pci_class"] == target_id]
+        elif entry.bus == "usb":
+            matches = [d for d in inventory["usb"] if d["device_id"] == target_id]
+        elif entry.bus == "acpi":
+            matches = [d for d in inventory["acpi"] if d["device_id"].lower() == target_id]
+        else:
+            matches = []
+
+        unbound = [m["slot"] for m in matches if not m.get("driver")]
+        drivers = sorted({d for m in matches for d in (m.get("drivers") or ([m["driver"]] if m.get("driver") else []))})
+        if len(matches) < entry.expected_instances:
+            status = "fail"
+            reason = f"found {len(matches)}/{entry.expected_instances} matching sysfs devices"
+        elif unbound:
+            status = "fail"
+            reason = f"unbound driver on sysfs device(s): {', '.join(unbound)}"
+        else:
+            status = "pass"
+            reason = ""
+
+        counts[status] += 1
+        item: dict = {
+            "id": entry.id,
+            "milestone": entry.milestone,
+            "bus": entry.bus,
+            "device_id": entry.device_id,
+            "expected_instances": entry.expected_instances,
+            "matched_instances": len(matches),
+            "matched_slots": [m["slot"] for m in matches],
+            "drivers": drivers,
+            "status": status,
+        }
+        if unbound:
+            item["unbound_slots"] = unbound
+        if reason:
+            item["reason"] = reason
+            gaps.append(
+                {
+                    "id": entry.id,
+                    "device_id": entry.device_id,
+                    "status": status,
+                    "reason": reason,
+                }
+            )
+        results.append(item)
+
+    return {
+        "verdict": "pass" if counts["fail"] == 0 else "fail",
+        "sysfs_root": str(sysfs_root),
+        "counts": counts,
+        "total": len(results),
+        "scanned": {bus: len(items) for bus, items in inventory.items()},
+        "devices": results,
+        "gaps": gaps,
+    }
+
+
 def build_report(
     *,
     matrix_result: dict | None,
     qemu_result: dict | None,
+    sysfs_result: dict | None = None,
     strict_gaps: bool,
 ) -> dict:
     tiers = {
         "static_source_matrix": matrix_result["verdict"] if matrix_result else "skipped:not-requested",
         "emulated_qemu_q35": qemu_result["status"] if qemu_result else "skipped:not-requested",
-        "bare_metal_cyrene": "unverified",
+        "bare_metal_cyrene": sysfs_result["verdict"] if sysfs_result else "unverified",
     }
 
-    has_fail = (matrix_result is not None and matrix_result["verdict"] == "fail") or (
-        qemu_result is not None and qemu_result["status"] == "fail"
+    has_fail = (
+        (matrix_result is not None and matrix_result["verdict"] == "fail")
+        or (qemu_result is not None and qemu_result["status"] == "fail")
+        or (sysfs_result is not None and sysfs_result["verdict"] == "fail")
     )
     has_incomplete = (
-        (matrix_result is None)
+        (matrix_result is None and sysfs_result is None)
         or (qemu_result is not None and qemu_result["status"].startswith("skipped:"))
     )
     if has_fail:
@@ -561,22 +742,39 @@ def build_report(
     else:
         overall_verdict = "pass"
 
+    primary_counts = (
+        matrix_result["counts"]
+        if matrix_result is not None
+        else (
+            {"pass": sysfs_result["counts"]["pass"], "expected_gap": 0, "fail": sysfs_result["counts"]["fail"]}
+            if sysfs_result is not None
+            else {"pass": 0, "expected_gap": 0, "fail": 0}
+        )
+    )
+    primary_total = (
+        matrix_result["total"]
+        if matrix_result is not None
+        else (sysfs_result["total"] if sysfs_result is not None else len(CYRENE_HARDWARE_MATRIX))
+    )
+
     report: dict = {
         "schema": SCHEMA,
         "strict_gaps": strict_gaps,
         "tiers": tiers,
         "overall": {
             "verdict": overall_verdict,
-            "counts": matrix_result["counts"] if matrix_result else {"pass": 0, "expected_gap": 0, "fail": 0},
-            "total": matrix_result["total"] if matrix_result else len(CYRENE_HARDWARE_MATRIX),
+            "counts": primary_counts,
+            "total": primary_total,
         },
-        "gaps": matrix_result["gaps"] if matrix_result else [],
-        "devices": matrix_result["devices"] if matrix_result else [],
+        "gaps": matrix_result["gaps"] if matrix_result is not None else (sysfs_result["gaps"] if sysfs_result is not None else []),
+        "devices": matrix_result["devices"] if matrix_result is not None else [],
     }
     if matrix_result is not None:
         report["moss_kernel_path"] = matrix_result["moss_kernel_path"]
     if qemu_result is not None:
         report["qemu_q35_probe"] = qemu_result
+    if sysfs_result is not None:
+        report["sysfs_inventory"] = sysfs_result
     return report
 
 
@@ -607,6 +805,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--qemu-topology-check",
         action="store_true",
         help="Probe local qemu-system-x86_64 -M q35 for modeled Cyrene device types.",
+    )
+    ap.add_argument(
+        "--compare-sysfs",
+        default=None,
+        help="Compare Cyrene matrix against a sysfs root (e.g. /sys) for bare-metal inventory and driver binding.",
     )
     ap.add_argument(
         "--emit-json",
@@ -658,8 +861,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(json.dumps(payload, indent=2))
         return EXIT_PASS
 
-    if not args.check_matrix and not args.qemu_topology_check:
-        print("ERROR: specify --check-matrix, --qemu-topology-check, or --list", file=sys.stderr)
+    if not args.check_matrix and not args.qemu_topology_check and not args.compare_sysfs:
+        print(
+            "ERROR: specify --check-matrix, --qemu-topology-check, --compare-sysfs, or --list",
+            file=sys.stderr,
+        )
         return EXIT_FAIL
 
     matrix_result: dict | None = None
@@ -677,9 +883,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.qemu_topology_check:
         qemu_result = probe_qemu_q35_topology()
 
+    sysfs_result: dict | None = None
+    if args.compare_sysfs:
+        try:
+            sysfs_result = compare_sysfs(Path(args.compare_sysfs))
+        except FileNotFoundError as err:
+            print(f"ERROR: {err}", file=sys.stderr)
+            return EXIT_FAIL
+
     report = build_report(
         matrix_result=matrix_result,
         qemu_result=qemu_result,
+        sysfs_result=sysfs_result,
         strict_gaps=args.strict_gaps,
     )
     rendered = json.dumps(report, indent=2) + "\n"
