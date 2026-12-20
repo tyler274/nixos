@@ -267,6 +267,9 @@
         pkgs = pinnedPkgs;
         curieFirecracker = curieSandbox.curie-firecracker;
       };
+      curieZtsRunner = import ./packages/curie-sandbox/zts-runner.nix {
+        pkgs = pinnedPkgs;
+      };
       curieRtBench = import ./packages/curie-sandbox/rt-bench.nix {
         lib = nixpkgs.lib;
         pkgs = pinnedPkgs;
@@ -517,6 +520,10 @@
         curie-zfs-oracle = {
           type = "app";
           program = "${curieZfsOracle.curie-zfs-oracle}/bin/curie-zfs-oracle";
+        };
+        curie-zts-runner = {
+          type = "app";
+          program = "${curieZtsRunner.curie-zts-runner}/bin/curie-zts-runner";
         };
         curie-rt-bench = {
           type = "app";

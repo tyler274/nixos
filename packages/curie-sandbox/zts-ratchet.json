@@ -1,0 +1,451 @@
+{
+  "schema_version": 1,
+  "openzfs_version": "2.4.5",
+  "inventory": {
+    "total_ksh_tests": 1504,
+    "suite_count": 181
+  },
+  "summary": {
+    "passed": 88,
+    "failed": 3,
+    "skipped": 0,
+    "expected_gaps": 39,
+    "total": 130
+  },
+  "suites": {
+    "cli_root/zdb": {
+      "passed": 56,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 20,
+      "total": 76
+    },
+    "cli_root/zfs_get": {
+      "passed": 28,
+      "failed": 3,
+      "skipped": 0,
+      "expected_gaps": 19,
+      "total": 50
+    },
+    "cli_root/zfs_list": {
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 0,
+      "total": 2
+    },
+    "cli_root/zpool_list": {
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 0,
+      "total": 1
+    },
+    "cli_root/zpool_status": {
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 0,
+      "total": 1
+    }
+  },
+  "known_failures": [
+    "cli_root/zfs_get/zfs_get_005_neg::inval_prop:MOUNTED",
+    "cli_root/zfs_get/zfs_get_005_neg::inval_prop:Type",
+    "cli_root/zfs_get/zfs_get_005_neg::inval_prop:USED"
+  ],
+  "cases": {
+    "cli_root/zdb/smoke::bbcc": "pass",
+    "cli_root/zdb/smoke::label_json": "pass",
+    "cli_root/zdb/smoke::uberblocks": "pass",
+    "cli_root/zdb/zdb_args_neg::-": "pass",
+    "cli_root/zdb/zdb_args_neg::--": "pass",
+    "cli_root/zdb/zdb_args_neg::-E": "pass",
+    "cli_root/zdb/zdb_args_neg::-H": "pass",
+    "cli_root/zdb/zdb_args_neg::-I": "pass",
+    "cli_root/zdb/zdb_args_neg::-J": "pass",
+    "cli_root/zdb/zdb_args_neg::-Q": "pass",
+    "cli_root/zdb/zdb_args_neg::-R": "pass",
+    "cli_root/zdb/zdb_args_neg::-W": "pass",
+    "cli_root/zdb/zdb_args_neg::-a": "pass",
+    "cli_root/zdb/zdb_args_neg::-f": "pass",
+    "cli_root/zdb/zdb_args_neg::-g": "pass",
+    "cli_root/zdb/zdb_args_neg::-j": "pass",
+    "cli_root/zdb/zdb_args_neg::-n": "pass",
+    "cli_root/zdb/zdb_args_neg::-o": "pass",
+    "cli_root/zdb/zdb_args_neg::-p": "pass",
+    "cli_root/zdb/zdb_args_neg::-p_tmp": "pass",
+    "cli_root/zdb/zdb_args_neg::-t": "pass",
+    "cli_root/zdb/zdb_args_neg::-w": "pass",
+    "cli_root/zdb/zdb_args_neg::-z": "pass",
+    "cli_root/zdb/zdb_args_neg::add": "pass",
+    "cli_root/zdb/zdb_args_neg::add_fakepool": "pass",
+    "cli_root/zdb/zdb_args_neg::add_fakepool_mirror": "pass",
+    "cli_root/zdb/zdb_args_neg::add_fakepool_raidz": "pass",
+    "cli_root/zdb/zdb_args_neg::add_fakepool_raidz1": "pass",
+    "cli_root/zdb/zdb_args_neg::add_fakepool_raidz2": "pass",
+    "cli_root/zdb/zdb_args_neg::add_mirror_fakepool": "pass",
+    "cli_root/zdb/zdb_args_neg::add_raidz1_fakepool": "pass",
+    "cli_root/zdb/zdb_args_neg::add_raidz2_fakepool": "pass",
+    "cli_root/zdb/zdb_args_neg::add_raidz_fakepool": "pass",
+    "cli_root/zdb/zdb_args_neg::blah_blah": "pass",
+    "cli_root/zdb/zdb_args_neg::create": "pass",
+    "cli_root/zdb/zdb_args_neg::create_fakepool": "pass",
+    "cli_root/zdb/zdb_args_neg::create_fakepool_mirror": "pass",
+    "cli_root/zdb/zdb_args_neg::create_fakepool_raidz": "pass",
+    "cli_root/zdb/zdb_args_neg::create_fakepool_raidz1": "pass",
+    "cli_root/zdb/zdb_args_neg::create_fakepool_raidz2": "pass",
+    "cli_root/zdb/zdb_args_neg::create_mirror": "pass",
+    "cli_root/zdb/zdb_args_neg::create_mirror_fakepool": "pass",
+    "cli_root/zdb/zdb_args_neg::create_raidz": "pass",
+    "cli_root/zdb/zdb_args_neg::create_raidz1_fakepool": "pass",
+    "cli_root/zdb/zdb_args_neg::create_raidz2_fakepool": "pass",
+    "cli_root/zdb/zdb_args_neg::create_raidz_fakepool": "pass",
+    "cli_root/zdb/zdb_args_neg::destroy": "pass",
+    "cli_root/zdb/zdb_args_neg::export_fakepool": "pass",
+    "cli_root/zdb/zdb_args_neg::import_fakepool": "pass",
+    "cli_root/zdb/zdb_args_neg::setvprop": "pass",
+    "cli_root/zdb/zdb_args_pos::imported:-A": "expected_gap",
+    "cli_root/zdb/zdb_args_pos::imported:-C": "expected_gap",
+    "cli_root/zdb/zdb_args_pos::imported:-D": "expected_gap",
+    "cli_root/zdb/zdb_args_pos::imported:-G": "expected_gap",
+    "cli_root/zdb/zdb_args_pos::imported:-L": "expected_gap",
+    "cli_root/zdb/zdb_args_pos::imported:-M": "expected_gap",
+    "cli_root/zdb/zdb_args_pos::imported:-P": "expected_gap",
+    "cli_root/zdb/zdb_args_pos::imported:-Y": "expected_gap",
+    "cli_root/zdb/zdb_args_pos::imported:-b": "pass",
+    "cli_root/zdb/zdb_args_pos::imported:-c": "expected_gap",
+    "cli_root/zdb/zdb_args_pos::imported:-d": "pass",
+    "cli_root/zdb/zdb_args_pos::imported:-h": "pass",
+    "cli_root/zdb/zdb_args_pos::imported:-i": "expected_gap",
+    "cli_root/zdb/zdb_args_pos::imported:-s": "expected_gap",
+    "cli_root/zdb/zdb_args_pos::imported:-v": "expected_gap",
+    "cli_root/zdb/zdb_args_pos::imported:-y": "expected_gap",
+    "cli_root/zdb/zdb_args_pos::metaslab:-A": "expected_gap",
+    "cli_root/zdb/zdb_args_pos::metaslab:-L": "expected_gap",
+    "cli_root/zdb/zdb_args_pos::metaslab:-P": "expected_gap",
+    "cli_root/zdb/zdb_args_pos::metaslab:-Y": "expected_gap",
+    "cli_root/zdb/zdb_args_pos::vdev:-A": "expected_gap",
+    "cli_root/zdb/zdb_args_pos::vdev:-Aqu": "expected_gap",
+    "cli_root/zdb/zdb_args_pos::vdev:-q": "expected_gap",
+    "cli_root/zdb/zdb_args_pos::vdev:-u": "pass",
+    "cli_root/zfs_get/zfs_get_005_neg::inval_opt:P": "pass",
+    "cli_root/zfs_get/zfs_get_005_neg::inval_opt:R": "pass",
+    "cli_root/zfs_get/zfs_get_005_neg::inval_opt:empty": "pass",
+    "cli_root/zfs_get/zfs_get_005_neg::inval_opt:h": "pass",
+    "cli_root/zfs_get/zfs_get_005_neg::inval_prop:--on": "pass",
+    "cli_root/zfs_get/zfs_get_005_neg::inval_prop:-on": "pass",
+    "cli_root/zfs_get/zfs_get_005_neg::inval_prop:0": "pass",
+    "cli_root/zfs_get/zfs_get_005_neg::inval_prop:MOUNTED": "fail",
+    "cli_root/zfs_get/zfs_get_005_neg::inval_prop:RATIO": "pass",
+    "cli_root/zfs_get/zfs_get_005_neg::inval_prop:Type": "fail",
+    "cli_root/zfs_get/zfs_get_005_neg::inval_prop:USED": "fail",
+    "cli_root/zfs_get/zfs_get_005_neg::inval_prop:empty": "pass",
+    "cli_root/zfs_get/zfs_get_005_neg::inval_prop:readonl": "pass",
+    "cli_root/zfs_get/zfs_get_005_neg::inval_prop:time": "pass",
+    "cli_root/zfs_get/zfs_get_005_neg::val_opt:H": "pass",
+    "cli_root/zfs_get/zfs_get_005_neg::val_opt:p": "pass",
+    "cli_root/zfs_get/zfs_get_005_neg::val_opt:r": "pass",
+    "cli_root/zfs_get/zfs_get_005_neg::val_prop:aclinherit": "expected_gap",
+    "cli_root/zfs_get/zfs_get_005_neg::val_prop:atime": "pass",
+    "cli_root/zfs_get/zfs_get_005_neg::val_prop:available": "pass",
+    "cli_root/zfs_get/zfs_get_005_neg::val_prop:canmount": "expected_gap",
+    "cli_root/zfs_get/zfs_get_005_neg::val_prop:checksum": "expected_gap",
+    "cli_root/zfs_get/zfs_get_005_neg::val_prop:compression": "pass",
+    "cli_root/zfs_get/zfs_get_005_neg::val_prop:compressratio": "pass",
+    "cli_root/zfs_get/zfs_get_005_neg::val_prop:creation": "pass",
+    "cli_root/zfs_get/zfs_get_005_neg::val_prop:devices": "expected_gap",
+    "cli_root/zfs_get/zfs_get_005_neg::val_prop:exec": "expected_gap",
+    "cli_root/zfs_get/zfs_get_005_neg::val_prop:mounted": "pass",
+    "cli_root/zfs_get/zfs_get_005_neg::val_prop:mountpoint": "pass",
+    "cli_root/zfs_get/zfs_get_005_neg::val_prop:origin": "expected_gap",
+    "cli_root/zfs_get/zfs_get_005_neg::val_prop:primarycache": "expected_gap",
+    "cli_root/zfs_get/zfs_get_005_neg::val_prop:quota": "expected_gap",
+    "cli_root/zfs_get/zfs_get_005_neg::val_prop:readonly": "pass",
+    "cli_root/zfs_get/zfs_get_005_neg::val_prop:recordsize": "pass",
+    "cli_root/zfs_get/zfs_get_005_neg::val_prop:referenced": "pass",
+    "cli_root/zfs_get/zfs_get_005_neg::val_prop:reservation": "expected_gap",
+    "cli_root/zfs_get/zfs_get_005_neg::val_prop:secondarycache": "expected_gap",
+    "cli_root/zfs_get/zfs_get_005_neg::val_prop:setuid": "expected_gap",
+    "cli_root/zfs_get/zfs_get_005_neg::val_prop:sharenfs": "expected_gap",
+    "cli_root/zfs_get/zfs_get_005_neg::val_prop:snapdir": "expected_gap",
+    "cli_root/zfs_get/zfs_get_005_neg::val_prop:type": "pass",
+    "cli_root/zfs_get/zfs_get_005_neg::val_prop:used": "pass",
+    "cli_root/zfs_get/zfs_get_005_neg::val_prop:usedbychildren": "expected_gap",
+    "cli_root/zfs_get/zfs_get_005_neg::val_prop:usedbydataset": "expected_gap",
+    "cli_root/zfs_get/zfs_get_005_neg::val_prop:usedbyrefreservation": "expected_gap",
+    "cli_root/zfs_get/zfs_get_005_neg::val_prop:usedbysnapshots": "expected_gap",
+    "cli_root/zfs_get/zfs_get_005_neg::val_prop:version": "expected_gap",
+    "cli_root/zfs_get/zfs_get_005_neg::val_prop:volsize": "expected_gap",
+    "cli_root/zfs_list/smoke::default": "pass",
+    "cli_root/zfs_list/smoke::scripted_parseable": "pass",
+    "cli_root/zpool_list/smoke::default": "pass",
+    "cli_root/zpool_status/smoke::default": "pass"
+  },
+  "prioritized_gaps": [
+    {
+      "name": "ZFS_IOC_POOL_DESTROY",
+      "priority": "P0",
+      "category": "ioctl",
+      "reason": "Required by nearly all ZTS cleanup.ksh scripts (`zpool destroy`)."
+    },
+    {
+      "name": "ZFS_IOC_POOL_CONFIGS",
+      "priority": "P0",
+      "category": "ioctl",
+      "reason": "Required by `libzfs` pool enumeration and `zpool list`/`status`."
+    },
+    {
+      "name": "ZFS_IOC_POOL_TRYIMPORT",
+      "priority": "P0",
+      "category": "ioctl",
+      "reason": "Required by `zpool import` discovery without mutating pool state."
+    },
+    {
+      "name": "ZFS_IOC_SET_PROP",
+      "priority": "P0",
+      "category": "ioctl",
+      "reason": "Required by `zfs set` and `zpool set` across ZTS setup scripts."
+    },
+    {
+      "name": "ZFS_IOC_INHERIT_PROP",
+      "priority": "P1",
+      "category": "ioctl",
+      "reason": "Required by `cli_root/zfs_inherit` and property reset tests."
+    },
+    {
+      "name": "ZFS_IOC_VDEV_ADD",
+      "priority": "P1",
+      "category": "ioctl",
+      "reason": "Required by `cli_root/zpool_add` and expansion tests."
+    },
+    {
+      "name": "ZFS_IOC_VDEV_SET_STATE",
+      "priority": "P1",
+      "category": "ioctl",
+      "reason": "Required by `cli_root/zpool_online`/`offline` and fault recovery."
+    },
+    {
+      "name": "ZFS_IOC_BOOKMARK",
+      "priority": "P1",
+      "category": "ioctl",
+      "reason": "Required by `zfs_bookmark`, `zfs_get_005_neg.ksh`, and incremental send."
+    },
+    {
+      "name": "ZFS_IOC_INJECT_FAULT",
+      "priority": "P1",
+      "category": "ioctl",
+      "reason": "Required by `zinject`, checksum/EIO, and scrub-repair ZTS suites."
+    },
+    {
+      "name": "ZFS_IOC_CHANNEL_PROGRAM",
+      "priority": "P2",
+      "category": "ioctl",
+      "reason": "Required by `cli_root/zfs_program` and `channel_program` suites."
+    },
+    {
+      "name": "zdb -A",
+      "priority": "P2",
+      "category": "cli_flag",
+      "reason": "Referenced by zdb_args_pos.ksh"
+    },
+    {
+      "name": "zdb -Aqu",
+      "priority": "P2",
+      "category": "cli_flag",
+      "reason": "Referenced by zdb_args_pos.ksh"
+    },
+    {
+      "name": "zdb -C",
+      "priority": "P2",
+      "category": "cli_flag",
+      "reason": "Referenced by zdb_args_pos.ksh"
+    },
+    {
+      "name": "zdb -D",
+      "priority": "P2",
+      "category": "cli_flag",
+      "reason": "Referenced by zdb_args_pos.ksh"
+    },
+    {
+      "name": "zdb -G",
+      "priority": "P2",
+      "category": "cli_flag",
+      "reason": "Referenced by zdb_args_pos.ksh"
+    },
+    {
+      "name": "zdb -L",
+      "priority": "P2",
+      "category": "cli_flag",
+      "reason": "Referenced by zdb_args_pos.ksh"
+    },
+    {
+      "name": "zdb -M",
+      "priority": "P2",
+      "category": "cli_flag",
+      "reason": "Referenced by zdb_args_pos.ksh"
+    },
+    {
+      "name": "zdb -P",
+      "priority": "P2",
+      "category": "cli_flag",
+      "reason": "Referenced by zdb_args_pos.ksh"
+    },
+    {
+      "name": "zdb -Y",
+      "priority": "P2",
+      "category": "cli_flag",
+      "reason": "Referenced by zdb_args_pos.ksh"
+    },
+    {
+      "name": "zdb -c",
+      "priority": "P2",
+      "category": "cli_flag",
+      "reason": "Referenced by zdb_args_pos.ksh"
+    },
+    {
+      "name": "zdb -i",
+      "priority": "P2",
+      "category": "cli_flag",
+      "reason": "Referenced by zdb_args_pos.ksh"
+    },
+    {
+      "name": "zdb -q",
+      "priority": "P2",
+      "category": "cli_flag",
+      "reason": "Referenced by zdb_args_pos.ksh"
+    },
+    {
+      "name": "zdb -s",
+      "priority": "P2",
+      "category": "cli_flag",
+      "reason": "Referenced by zdb_args_pos.ksh"
+    },
+    {
+      "name": "zdb -v",
+      "priority": "P2",
+      "category": "cli_flag",
+      "reason": "Referenced by zdb_args_pos.ksh"
+    },
+    {
+      "name": "zdb -y",
+      "priority": "P2",
+      "category": "cli_flag",
+      "reason": "Referenced by zdb_args_pos.ksh"
+    },
+    {
+      "name": "zfs get aclinherit",
+      "priority": "P1",
+      "category": "zfs_property",
+      "reason": "Referenced by zfs_get_005_neg.ksh"
+    },
+    {
+      "name": "zfs get canmount",
+      "priority": "P1",
+      "category": "zfs_property",
+      "reason": "Referenced by zfs_get_005_neg.ksh"
+    },
+    {
+      "name": "zfs get checksum",
+      "priority": "P1",
+      "category": "zfs_property",
+      "reason": "Referenced by zfs_get_005_neg.ksh"
+    },
+    {
+      "name": "zfs get devices",
+      "priority": "P1",
+      "category": "zfs_property",
+      "reason": "Referenced by zfs_get_005_neg.ksh"
+    },
+    {
+      "name": "zfs get exec",
+      "priority": "P1",
+      "category": "zfs_property",
+      "reason": "Referenced by zfs_get_005_neg.ksh"
+    },
+    {
+      "name": "zfs get origin",
+      "priority": "P1",
+      "category": "zfs_property",
+      "reason": "Referenced by zfs_get_005_neg.ksh"
+    },
+    {
+      "name": "zfs get primarycache",
+      "priority": "P1",
+      "category": "zfs_property",
+      "reason": "Referenced by zfs_get_005_neg.ksh"
+    },
+    {
+      "name": "zfs get quota",
+      "priority": "P1",
+      "category": "zfs_property",
+      "reason": "Referenced by zfs_get_005_neg.ksh"
+    },
+    {
+      "name": "zfs get reservation",
+      "priority": "P1",
+      "category": "zfs_property",
+      "reason": "Referenced by zfs_get_005_neg.ksh"
+    },
+    {
+      "name": "zfs get secondarycache",
+      "priority": "P1",
+      "category": "zfs_property",
+      "reason": "Referenced by zfs_get_005_neg.ksh"
+    },
+    {
+      "name": "zfs get setuid",
+      "priority": "P1",
+      "category": "zfs_property",
+      "reason": "Referenced by zfs_get_005_neg.ksh"
+    },
+    {
+      "name": "zfs get sharenfs",
+      "priority": "P1",
+      "category": "zfs_property",
+      "reason": "Referenced by zfs_get_005_neg.ksh"
+    },
+    {
+      "name": "zfs get snapdir",
+      "priority": "P1",
+      "category": "zfs_property",
+      "reason": "Referenced by zfs_get_005_neg.ksh"
+    },
+    {
+      "name": "zfs get usedbychildren",
+      "priority": "P1",
+      "category": "zfs_property",
+      "reason": "Referenced by zfs_get_005_neg.ksh"
+    },
+    {
+      "name": "zfs get usedbydataset",
+      "priority": "P1",
+      "category": "zfs_property",
+      "reason": "Referenced by zfs_get_005_neg.ksh"
+    },
+    {
+      "name": "zfs get usedbyrefreservation",
+      "priority": "P1",
+      "category": "zfs_property",
+      "reason": "Referenced by zfs_get_005_neg.ksh"
+    },
+    {
+      "name": "zfs get usedbysnapshots",
+      "priority": "P1",
+      "category": "zfs_property",
+      "reason": "Referenced by zfs_get_005_neg.ksh"
+    },
+    {
+      "name": "zfs get version",
+      "priority": "P1",
+      "category": "zfs_property",
+      "reason": "Referenced by zfs_get_005_neg.ksh"
+    },
+    {
+      "name": "zfs get volsize",
+      "priority": "P1",
+      "category": "zfs_property",
+      "reason": "Referenced by zfs_get_005_neg.ksh"
+    }
+  ]
+}
