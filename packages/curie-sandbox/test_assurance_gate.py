@@ -140,6 +140,42 @@ class AssuranceGateTests(unittest.TestCase):
             self.assertFalse(oracle.kvm)
             self.assertFalse(oracle.scaffold)
 
+    def test_stage0_preflight_and_browser_oracle_are_wired(self):
+        by_name = {o.name: o for o in gate.ORACLES}
+        s0 = by_name["cyrene-stage0-preflight"]
+        self.assertEqual(s0.env, "CURIE_ASSURANCE_CYRENE_STAGE0_PREFLIGHT_BIN")
+        self.assertFalse(s0.kvm)
+        self.assertEqual(s0.json_artifact, "stage0-preflight.json")
+
+        br = by_name["curie-browser-oracle"]
+        self.assertEqual(br.env, "CURIE_ASSURANCE_BROWSER_ORACLE_BIN")
+        self.assertFalse(br.kvm)
+        self.assertEqual(br.json_artifact, "browser-oracle.json")
+
+        verdict, _ = gate._classify_with_artifact(
+            br,
+            2,
+            "",
+            {
+                "overall": {"verdict": "incomplete"},
+                "stage2_exemptions": 0,
+                "tiers": {"sandbox_probe": "pass"},
+            },
+        )
+        self.assertEqual(verdict, "skipped:no-live-browsers")
+
+        fail_verdict, _ = gate._classify_with_artifact(
+            br,
+            2,
+            "",
+            {
+                "overall": {"verdict": "incomplete"},
+                "stage2_exemptions": 1,
+                "tiers": {"sandbox_probe": "pass"},
+            },
+        )
+        self.assertEqual(fail_verdict, "fail")
+
     def test_zts_runner_skips_without_moss_zfs_cli_and_emits_artifact_when_set(self):
         by_name = {o.name: o for o in gate.ORACLES}
         oracle = by_name["curie-zts-runner"]

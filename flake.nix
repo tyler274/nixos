@@ -357,6 +357,21 @@
       curieTmrRdmaOracles = import ./packages/curie-sandbox/tmr-rdma-oracles.nix {
         pkgs = pinnedPkgs;
       };
+      curieBrowserOracle = import ./packages/curie-sandbox/browser-oracle.nix {
+        lib = nixpkgs.lib;
+        pkgs = pinnedPkgs;
+        curieFirecracker = curieSandbox.curie-firecracker;
+      };
+      cyreneSproutVerification = import ./tests/cyrene-sprout-eval.nix {
+        pkgs = pinnedPkgs;
+        inherit nixpkgs inputs system;
+      };
+      cyreneStage0Preflight = import ./packages/curie-sandbox/stage0-preflight.nix {
+        pkgs = pinnedPkgs;
+        inherit (cyreneSproutVerification) evalCheck elyldToolCheck ovmfTest;
+        sproutSrc = inputs.sprout;
+        useSproutDefault = self.nixosConfigurations.Cyrene.config.cyrene.boot.useSprout;
+      };
       curieAssuranceGate = import ./packages/curie-sandbox/assurance-gate.nix {
         lib = nixpkgs.lib;
         pkgs = pinnedPkgs;
@@ -374,12 +389,10 @@
           inherit (curieCyreneHwOracle) curie-cyrene-hw-oracle;
           inherit (curieCyreneReadiness) curie-cyrene-readiness;
           inherit (curieZtsRunner) curie-zts-runner;
+          inherit (curieBrowserOracle) curie-browser-oracle;
+          inherit (cyreneStage0Preflight) cyrene-stage0-preflight;
           elysian-realm = inputs.elysian-realm.packages.${system}.elysian-realm;
         };
-      };
-      cyreneSproutVerification = import ./tests/cyrene-sprout-eval.nix {
-        pkgs = pinnedPkgs;
-        inherit nixpkgs inputs system;
       };
       cyreneZfsProvision = pinnedPkgs.callPackage ./packages/cyrene-zfs-provision { };
       curieLiveUsbOracle = pinnedPkgs.callPackage ./packages/curie-live-usb-oracle {
@@ -488,7 +501,8 @@
         sprout-nixos-tool-elyld = cyreneSproutVerification.sproutNixosToolElyld;
         cyrene-zfs-provision = cyreneZfsProvision;
         curie-live-usb-oracle = curieLiveUsbOracle;
-        curie-browser-oracle = (import ./packages/curie-sandbox/browser-oracle.nix { lib = nixpkgs.lib; pkgs = pinnedPkgs; curieFirecracker = curieSandbox.curie-firecracker; }).curie-browser-oracle;
+        curie-browser-oracle = curieBrowserOracle.curie-browser-oracle;
+        cyrene-stage0-preflight = cyreneStage0Preflight.cyrene-stage0-preflight;
         cyrene-live-iso = self.nixosConfigurations.cyrene-live-usb.config.system.build.isoImage;
         elysian-realm = inputs.elysian-realm.packages.${system}.elysian-realm;
       };
@@ -607,6 +621,10 @@
         cyrene-sprout-ovmf-test = {
           type = "app";
           program = "${cyreneSproutVerification.ovmfTest}/bin/cyrene-sprout-ovmf-test";
+        };
+        cyrene-stage0-preflight = {
+          type = "app";
+          program = "${cyreneStage0Preflight.cyrene-stage0-preflight}/bin/cyrene-stage0-preflight";
         };
         elysian-realm = inputs.elysian-realm.apps.${system}.elysian-realm;
       };

@@ -125,11 +125,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797792653,
-        "narHash": "sha256-4sxIuD6YyU9+XqV6mqkLeyBZVSMsv+zdJ+aPrQZpMaw=",
+        "lastModified": 1797804879,
+        "narHash": "sha256-mN4AOBvhY62a5NK/ChyfDb45Ij1fD0A5rCIGEOaRVHQ=",
         "owner": "tyler274",
         "repo": "elysian-realm",
-        "rev": "2489eeb179e37bb3e31988eac7f716ebe904d864",
+        "rev": "64b1cd194e1baede86a93993be122fd4db7914ca",
         "type": "github"
       },
       "original": {
@@ -644,11 +644,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797385692,
-        "narHash": "sha256-pUL0lDM/pZTFQu1R4cVQMaDcDjxCUUnJByxNgAjEjDg=",
+        "lastModified": 1797805212,
+        "narHash": "sha256-Q1Jk3zWWV0ZXmKTsiFtgRfldSloe1RXR6mZ5jQFE5Zg=",
         "owner": "tyler274",
         "repo": "sprout",
-        "rev": "6745fd51cca84b60c6f3cb78afc25995b15f0318",
+        "rev": "9fb962e9f6774b0512b273a71912e55c9983b979",
         "type": "github"
       },
       "original": {
