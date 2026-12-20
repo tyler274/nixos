@@ -217,7 +217,7 @@ def _run_zdb_args_pos(cli: Path, zfs_src: Path, pool_img: Path) -> tuple[list[Ca
             else:
                 err = (proc.stderr or proc.stdout).strip().splitlines()
                 detail = err[0] if err else f"rc={proc.returncode}"
-                if "unsupported zdb flag" in detail:
+                if "unsupported zdb flag" in detail or "unexpected argument" in detail:
                     missing_flags.append(f"zdb {flag}")
                 results.append(CaseResult(cid, "cli_root/zdb", rel, "expected_gap", detail))
 
@@ -1367,15 +1367,6 @@ def _run_zfs_create_suite(cli: Path, zfs_src: Path, pool_img: Path, work_dir: Pa
         "BYND_NEST_LIMIT": "/".join(["d"] * 60),
     }
     args_009 = ["tank", "tank/fs", *_extract_ksh_set_a_args(text_009, "args")]
-    # Characters/path components OpenZFS rejects in ZFS dataset names that moss-zfs-ioctl
-    # does not yet restrict (recorded honestly as expected_gap until hardened).
-    known_name_gaps = (
-        "$TESTPOOL/blah^blah",
-        "$TESTPOOL/blah%blah",
-        "$TESTPOOL/blah*blah",
-        "$TESTPOOL/.",
-        "$TESTPOOL/..",
-    )
     for entry in args_009:
         substituted = _substitute_ksh_vars(entry, env_009)
         tokens = shlex.split(substituted)
@@ -1393,16 +1384,6 @@ def _run_zfs_create_suite(cli: Path, zfs_src: Path, pool_img: Path, work_dir: Pa
             cid = f"cli_root/zfs_create/zfs_create_009_neg::{suffix}:{label}"
             if proc.returncode != 0:
                 results.append(CaseResult(cid, "cli_root/zfs_create", rel_009, "pass"))
-            elif entry in known_name_gaps:
-                results.append(
-                    CaseResult(
-                        cid,
-                        "cli_root/zfs_create",
-                        rel_009,
-                        "expected_gap",
-                        f"validate_zfs_name does not yet reject `{entry}`",
-                    )
-                )
             else:
                 results.append(
                     CaseResult(
@@ -1492,6 +1473,184 @@ def _run_zfs_destroy_suite(cli: Path, zfs_src: Path, pool_img: Path, work_dir: P
         CaseResult("cli_root/zfs_destroy/roundtrip::zdb_bbcc", "cli_root/zfs_destroy", "synthetic_pool_smoke", "pass")
         if zdb_chk.returncode == 0
         else CaseResult("cli_root/zfs_destroy/roundtrip::zdb_bbcc", "cli_root/zfs_destroy", "synthetic_pool_smoke", "fail", _first_err_line(zdb_chk))
+    )
+    return results
+
+
+def _run_zfs_rename_suite(cli: Path, zfs_src: Path, pool_img: Path, work_dir: Path) -> list[CaseResult]:
+    results: list[CaseResult] = []
+    iso = _copy_pool_img(pool_img, work_dir, "zfs_rename_suite")
+    for argv in (
+        ["zfs", "create", str(iso), "tank/fs"],
+        ["zfs", "create", str(iso), "tank/fs1"],
+        ["zfs", "create", str(iso), "tank/ctr"],
+        ["zfs", "create", str(iso), "tank/ctr1"],
+        ["zfs", "create", str(iso), "tank/ctr/fs1"],
+        ["zfs", "snapshot", str(iso), "tank/fs@snapshot"],
+    ):
+        proc = _run_cli(cli, argv)
+        if proc.returncode != 0:
+            results.append(
+                CaseResult(
+                    "cli_root/zfs_rename/roundtrip::setup",
+                    "cli_root/zfs_rename",
+                    "synthetic_pool_smoke",
+                    "fail",
+                    f"setup {' '.join(argv)} failed: {_first_err_line(proc)}",
+                )
+            )
+            return results
+
+    env = {
+        "TESTPOOL": "tank",
+        "TESTPOOL1": "tank1",
+        "TESTFS": "fs",
+        "TESTFS1": "fs1",
+        "TESTCTR": "ctr",
+        "TESTCTR1": "ctr1",
+        "TESTVOL": "vol",
+        "RECVFS": "recvfs",
+        "TESTSNAP": "snapshot",
+    }
+
+    # 1. zfs_rename_004_neg.ksh: different dataset types / existing datasets (plain and -p).
+    rel_004 = "tests/zfs-tests/tests/functional/cli_root/zfs_rename/zfs_rename_004_neg.ksh"
+    text_004 = (zfs_src / rel_004).read_text(encoding="utf-8")
+    pairs_004 = _extract_ksh_set_a_args(text_004, "bad_dataset")
+    for idx in range(0, len(pairs_004) - 1, 2):
+        raw_src, raw_dst = pairs_004[idx], pairs_004[idx + 1]
+        src = _substitute_ksh_vars(raw_src, env)
+        dst = _substitute_ksh_vars(raw_dst, env)
+        label = _slug(f"{raw_src}_to_{raw_dst}")
+        for suffix, prefix in (("plain", []), ("parents", ["-p"])):
+            cid = f"cli_root/zfs_rename/zfs_rename_004_neg::{suffix}:{label}"
+            if suffix == "plain" and (src == "tank/vol" or dst == "tank/vol"):
+                results.append(
+                    CaseResult(
+                        cid,
+                        "cli_root/zfs_rename",
+                        rel_004,
+                        "skip",
+                        "requires pre-existing zvol (not yet supported by moss-zfs)",
+                    )
+                )
+                continue
+            # Isolate each plain pair so an unexpected rename never mutates subsequent pairs.
+            case_img = _copy_pool_img(iso, work_dir, f"zfs_r004_{label}") if suffix == "plain" else iso
+            proc = _run_cli(cli, ["zfs", "rename", *prefix, str(case_img), src, dst])
+            results.append(
+                CaseResult(cid, "cli_root/zfs_rename", rel_004, "pass")
+                if proc.returncode != 0
+                else CaseResult(cid, "cli_root/zfs_rename", rel_004, "fail", f"rc=0 for {src} -> {dst}")
+            )
+
+    # 2. zfs_rename_005_neg.ksh: cross-pool rename (plain and -p).
+    rel_005 = "tests/zfs-tests/tests/functional/cli_root/zfs_rename/zfs_rename_005_neg.ksh"
+    text_005 = (zfs_src / rel_005).read_text(encoding="utf-8")
+    srcs_005 = _extract_ksh_set_a_args(text_005, "src_dataset")
+    for raw_src in srcs_005:
+        src = _substitute_ksh_vars(raw_src, env)
+        rest = src.removeprefix("tank/")
+        dst = f"tank1@{rest.split('@', 1)[1]}" if "@" in rest else f"tank1/{rest}"
+        label = _slug(raw_src)
+        for suffix, prefix in (("plain", []), ("parents", ["-p"])):
+            proc = _run_cli(cli, ["zfs", "rename", *prefix, str(iso), src, dst])
+            cid = f"cli_root/zfs_rename/zfs_rename_005_neg::{suffix}:{label}"
+            results.append(
+                CaseResult(cid, "cli_root/zfs_rename", rel_005, "pass")
+                if proc.returncode != 0
+                else CaseResult(cid, "cli_root/zfs_rename", rel_005, "fail", f"rc=0 for cross-pool {src} -> {dst}")
+            )
+
+    # 3. zfs_rename_009_neg.ksh: recursive snapshot rename with colliding target name.
+    rel_009 = "tests/zfs-tests/tests/functional/cli_root/zfs_rename/zfs_rename_009_neg.ksh"
+    text_009 = (zfs_src / rel_009).read_text(encoding="utf-8")
+    ds_009 = _extract_ksh_set_a_args(text_009, "datasets")
+    for raw_ds in ds_009:
+        ds = _substitute_ksh_vars(raw_ds, env)
+        proc = _run_cli(cli, ["zfs", "rename", "-r", str(iso), f"{ds}@snap", f"{ds}@snap2"])
+        cid = f"cli_root/zfs_rename/zfs_rename_009_neg::{_slug(raw_ds)}"
+        results.append(
+            CaseResult(cid, "cli_root/zfs_rename", rel_009, "pass")
+            if proc.returncode != 0
+            else CaseResult(cid, "cli_root/zfs_rename", rel_009, "fail", "recursive snapshot rename returned rc=0")
+        )
+
+    # 4. zfs_rename_010_neg.ksh: -r / -r -p rejected on non-snapshot datasets.
+    rel_010 = "tests/zfs-tests/tests/functional/cli_root/zfs_rename/zfs_rename_010_neg.ksh"
+    text_010 = (zfs_src / rel_010).read_text(encoding="utf-8")
+    ds_010 = _extract_ksh_set_a_args(text_010, "datasets")
+    for suffix, opts in (("r", ["-r"]), ("r_p", ["-r", "-p"])):
+        for raw_ds in ds_010:
+            ds = _substitute_ksh_vars(raw_ds, env)
+            proc = _run_cli(cli, ["zfs", "rename", *opts, str(iso), ds, f"{ds}-new"])
+            cid = f"cli_root/zfs_rename/zfs_rename_010_neg::{suffix}:{_slug(raw_ds)}"
+            results.append(
+                CaseResult(cid, "cli_root/zfs_rename", rel_010, "pass")
+                if proc.returncode != 0
+                else CaseResult(cid, "cli_root/zfs_rename", rel_010, "fail", f"rc=0 for -r on {ds}")
+            )
+
+    # 5. zfs_rename_012_neg.ksh: bad options, missing dst, extra args, and overlong names.
+    rel_012 = "tests/zfs-tests/tests/functional/cli_root/zfs_rename/zfs_rename_012_neg.ksh"
+    text_012 = (zfs_src / rel_012).read_text(encoding="utf-8")
+    badopts_012 = _extract_ksh_paren_array(text_012, "badopts")
+    ds_012 = _extract_ksh_paren_array(text_012, "datasets")
+    longname = "a" * 260
+    for raw_ds in ds_012:
+        ds = _substitute_ksh_vars(raw_ds, env)
+        ds_slug = _slug(raw_ds)
+        for opt in badopts_012:
+            proc = _run_cli(cli, ["zfs", "rename", opt, str(iso), ds, f"{ds}-new"])
+            cid = f"cli_root/zfs_rename/zfs_rename_012_neg::{ds_slug}:opt_{_slug(opt)}"
+            results.append(
+                CaseResult(cid, "cli_root/zfs_rename", rel_012, "pass")
+                if proc.returncode != 0
+                else CaseResult(cid, "cli_root/zfs_rename", rel_012, "fail", f"rc=0 for badopt {opt!r} on {ds}")
+            )
+        for kind, argv in (
+            ("missing_dst", ["zfs", "rename", str(iso), ds]),
+            ("too_many_args", ["zfs", "rename", str(iso), ds, f"{ds}-new", f"{ds}-new1"]),
+            ("long_name", ["zfs", "rename", str(iso), ds, f"{ds}.{longname}"]),
+        ):
+            proc = _run_cli(cli, argv)
+            cid = f"cli_root/zfs_rename/zfs_rename_012_neg::{ds_slug}:{kind}"
+            results.append(
+                CaseResult(cid, "cli_root/zfs_rename", rel_012, "pass")
+                if proc.returncode != 0
+                else CaseResult(cid, "cli_root/zfs_rename", rel_012, "fail", f"rc=0 for {kind} on {ds}")
+            )
+
+    # 6. Positive live dataset + snapshot rename round-trips & zdb -bbcc integrity checks.
+    rt_img = _copy_pool_img(pool_img, work_dir, "zfs_rename_rt")
+    for label, argv in (
+        ("setup_parent", ["zfs", "create", str(rt_img), "tank/alpha"]),
+        ("setup_child", ["zfs", "create", str(rt_img), "tank/alpha/sub"]),
+        ("setup_snap", ["zfs", "snapshot", str(rt_img), "tank/alpha@s1"]),
+        ("reject_same", ["zfs", "rename", str(rt_img), "tank/alpha", "tank/alpha"]),
+        ("rename_dataset", ["zfs", "rename", str(rt_img), "tank/alpha", "tank/beta"]),
+        ("zdb_after_ds", ["zdb", "-bbcc", str(rt_img)]),
+        ("rename_snapshot", ["zfs", "rename", str(rt_img), "tank/beta@s1", "tank/beta@s2"]),
+        ("zdb_after_snap", ["zdb", "-bbcc", str(rt_img)]),
+    ):
+        proc = _run_cli(cli, argv)
+        expect_fail = label == "reject_same"
+        ok = (proc.returncode != 0) if expect_fail else (proc.returncode == 0)
+        cid = f"cli_root/zfs_rename/roundtrip::{label}"
+        results.append(
+            CaseResult(cid, "cli_root/zfs_rename", "synthetic_pool_smoke", "pass")
+            if ok
+            else CaseResult(cid, "cli_root/zfs_rename", "synthetic_pool_smoke", "fail", f"rc={proc.returncode} err={_first_err_line(proc)}")
+        )
+    listed = _run_cli(
+        cli, ["zfs", "list", "-H", "-r", "-t", "all", "-s", "name", "-o", "name", str(rt_img)]
+    )
+    want = ["tank", "tank/beta", "tank/beta/sub", "tank/beta@s2"]
+    got = [ln.strip() for ln in listed.stdout.splitlines() if ln.strip()]
+    results.append(
+        CaseResult("cli_root/zfs_rename/roundtrip::listed_after", "cli_root/zfs_rename", "synthetic_pool_smoke", "pass")
+        if listed.returncode == 0 and got == want
+        else CaseResult("cli_root/zfs_rename/roundtrip::listed_after", "cli_root/zfs_rename", "synthetic_pool_smoke", "fail", f"got={got!r} want={want!r}")
     )
     return results
 
@@ -1617,6 +1776,7 @@ def build_report(
         zfs_list_res = _run_zfs_list_matrix(cli, zfs_src, img, work_dir)
         zfs_create_res = _run_zfs_create_suite(cli, zfs_src, img, work_dir)
         zfs_destroy_res = _run_zfs_destroy_suite(cli, zfs_src, img, work_dir)
+        zfs_rename_res = _run_zfs_rename_suite(cli, zfs_src, img, work_dir)
         zfs_snapshot_neg = _run_zfs_snapshot_neg(cli, zfs_src, img)
         zfs_clone_neg = _run_zfs_clone_neg(cli, zfs_src, img)
         smoke_res = _run_core_cli_smoke(cli, img)
@@ -1640,6 +1800,7 @@ def build_report(
         all_results.extend(zfs_list_res)
         all_results.extend(zfs_create_res)
         all_results.extend(zfs_destroy_res)
+        all_results.extend(zfs_rename_res)
         all_results.extend(zfs_snapshot_neg)
         all_results.extend(zfs_clone_neg)
         all_results.extend(smoke_res)
