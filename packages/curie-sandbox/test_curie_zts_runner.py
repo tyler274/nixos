@@ -127,6 +127,30 @@ class CurieZtsRunnerTests(unittest.TestCase):
         slugs = [runner._slug(t) for t in tokens]
         self.assertEqual(len(slugs), len(set(slugs)))
 
+    def test_substitute_ksh_vars(self) -> None:
+        env = {
+            "TESTPOOL": "tank",
+            "TESTFS": "fs",
+            "TESTFS1": "fs1",
+            "TESTCTR": "ctr",
+            "TESTCTR1": "ctr1",
+            "TESTSNAP": "snap",
+            "TESTSNAP1": "snap1",
+            "SNAPFS": "tank/fs@snap",
+            "SNAPFS1": "tank/vol@snap",
+        }
+        self.assertEqual(
+            runner._substitute_ksh_vars("$TESTPOOL/$TESTFS@$TESTSNAP", env),
+            "tank/fs@snap",
+        )
+        self.assertEqual(runner._substitute_ksh_vars("$SNAPFS1", env), "tank/vol@snap")
+        self.assertEqual(runner._substitute_ksh_vars("$SNAPFS", env), "tank/fs@snap")
+        self.assertEqual(
+            runner._substitute_ksh_vars("$TESTPOOL/$TESTCTR1/$TESTFS1@$TESTSNAP1", env),
+            "tank/ctr1/fs1@snap1",
+        )
+        self.assertEqual(runner._substitute_ksh_vars("$UNKNOWN", env), "$UNKNOWN")
+
 
 if __name__ == "__main__":
     unittest.main()

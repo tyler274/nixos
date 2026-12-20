@@ -308,6 +308,181 @@ def _run_zfs_get_matrix(
     return results, sorted(set(missing_opts)), sorted(set(missing_props))
 
 
+def _substitute_ksh_vars(token: str, env: dict[str, str]) -> str:
+    """Single-pass ksh `$VAR` substitution (avoids prefix collisions and re-expansion)."""
+    return re.sub(
+        r"\$([A-Za-z_][A-Za-z0-9_]*)",
+        lambda m: env.get(m.group(1), m.group(0)),
+        token,
+    )
+
+
+def _run_zpool_get_matrix(
+    cli: Path, zfs_src: Path, pool_img: Path
+) -> tuple[list[CaseResult], list[str]]:
+    results: list[CaseResult] = []
+    missing_props: list[str] = []
+
+    # 1. zpool_get_001_pos.ksh: no-arg invocation must exit 2 with "usage".
+    rel_001 = "tests/zfs-tests/tests/functional/cli_root/zpool_get/zpool_get_001_pos.ksh"
+    proc = _run_cli(cli, ["zpool", "get"])
+    combined = (proc.stdout or "") + (proc.stderr or "")
+    has_usage = "usage" in combined.lower()
+    cid_001 = "cli_root/zpool_get/zpool_get_001_pos::no_args_exit2_usage"
+    if proc.returncode == 2 and has_usage:
+        results.append(CaseResult(cid_001, "cli_root/zpool_get", rel_001, "pass"))
+    else:
+        results.append(
+            CaseResult(
+                cid_001,
+                "cli_root/zpool_get",
+                rel_001,
+                "fail",
+                f"expected rc=2 with usage, got rc={proc.returncode} has_usage={has_usage}",
+            )
+        )
+
+    # 2. zpool_get_004_neg.ksh: malformed `zpool get` commands must fail.
+    rel_004 = "tests/zfs-tests/tests/functional/cli_root/zpool_get/zpool_get_004_neg.ksh"
+    text_004 = (zfs_src / rel_004).read_text(encoding="utf-8")
+    bad_cmds = _extract_ksh_set_a_args(text_004, "arguments")
+    env = {"TESTPOOL": str(pool_img)}
+    for entry in bad_cmds:
+        substituted = _substitute_ksh_vars(entry, env)
+        proc = _run_cli(cli, ["zpool", "get", *shlex.split(substituted)])
+        cid = f"cli_root/zpool_get/zpool_get_004_neg::{_slug(entry)}"
+        if proc.returncode != 0:
+            results.append(CaseResult(cid, "cli_root/zpool_get", rel_004, "pass"))
+        else:
+            results.append(
+                CaseResult(
+                    cid,
+                    "cli_root/zpool_get",
+                    rel_004,
+                    "fail",
+                    f"malformed zpool get `{entry}` unexpectedly returned rc=0",
+                )
+            )
+
+    # 3. zpool_get.cfg: probe every listed native / feature@* pool property.
+    rel_cfg = "tests/zfs-tests/tests/functional/cli_root/zpool_get/zpool_get.cfg"
+    text_cfg = (zfs_src / rel_cfg).read_text(encoding="utf-8")
+    props = _extract_ksh_paren_array(text_cfg, "properties")
+    for prop in props:
+        proc = _run_cli(cli, ["zpool", "get", prop, str(pool_img)])
+        cid = f"cli_root/zpool_get/zpool_get.cfg::prop:{_slug(prop)}"
+        if proc.returncode == 0:
+            results.append(CaseResult(cid, "cli_root/zpool_get", rel_cfg, "pass"))
+        else:
+            err = (proc.stderr or proc.stdout).strip().splitlines()
+            detail = err[0] if err else f"rc={proc.returncode}"
+            missing_props.append(f"zpool get {prop}")
+            results.append(CaseResult(cid, "cli_root/zpool_get", rel_cfg, "expected_gap", detail))
+
+    return results, sorted(set(missing_props))
+
+
+def _run_zpool_status_neg(cli: Path, zfs_src: Path) -> list[CaseResult]:
+    rel = "tests/zfs-tests/tests/functional/cli_root/zpool_status/zpool_status_001_pos.ksh"
+    text = (zfs_src / rel).read_text(encoding="utf-8")
+    raw_args = _extract_ksh_set_a_args(text, "args")
+    env = {"TESTPOOL": "tank", "TESTFS": "fs"}
+    results: list[CaseResult] = []
+    # Upstream loop starts at index 1 (index 0 is "").
+    for entry in raw_args[1:]:
+        substituted = _substitute_ksh_vars(entry, env)
+        proc = _run_cli(cli, ["zpool", "status", *shlex.split(substituted)])
+        cid = f"cli_root/zpool_status/zpool_status_001_pos::{_slug(entry)}"
+        if proc.returncode != 0:
+            results.append(CaseResult(cid, "cli_root/zpool_status", rel, "pass"))
+        else:
+            results.append(
+                CaseResult(
+                    cid,
+                    "cli_root/zpool_status",
+                    rel,
+                    "fail",
+                    f"bad zpool status args `{entry}` returned rc=0",
+                )
+            )
+    return results
+
+
+def _run_zfs_snapshot_neg(cli: Path, zfs_src: Path, pool_img: Path) -> list[CaseResult]:
+    rel = "tests/zfs-tests/tests/functional/cli_root/zfs_snapshot/zfs_snapshot_001_neg.ksh"
+    text = (zfs_src / rel).read_text(encoding="utf-8")
+    raw_args = _extract_ksh_set_a_args(text, "args")
+    env = {
+        "TESTPOOL": "tank",
+        "TESTFS": "fs",
+        "TESTVOL": "vol",
+        "TESTSNAP": "snap",
+        "TESTSNAP1": "snap1",
+        "SNAPFS": "tank/fs@snap",
+        "SNAPFS1": "tank/vol@snap",
+    }
+    results: list[CaseResult] = []
+    for entry in raw_args:
+        if not entry:
+            continue
+        substituted = _substitute_ksh_vars(entry, env)
+        proc = _run_cli(cli, ["zfs", "snapshot", str(pool_img), *shlex.split(substituted)])
+        cid = f"cli_root/zfs_snapshot/zfs_snapshot_001_neg::{_slug(entry)}"
+        if proc.returncode != 0:
+            results.append(CaseResult(cid, "cli_root/zfs_snapshot", rel, "pass"))
+        else:
+            results.append(
+                CaseResult(
+                    cid,
+                    "cli_root/zfs_snapshot",
+                    rel,
+                    "fail",
+                    f"bad zfs snapshot arg `{entry}` returned rc=0",
+                )
+            )
+    return results
+
+
+def _run_zfs_clone_neg(cli: Path, zfs_src: Path, pool_img: Path) -> list[CaseResult]:
+    rel = "tests/zfs-tests/tests/functional/cli_root/zfs_clone/zfs_clone_001_neg.ksh"
+    text = (zfs_src / rel).read_text(encoding="utf-8")
+    raw_args = _extract_ksh_set_a_args(text, "args")
+    more_args = _extract_ksh_set_a_args(text, "moreargs")
+    env = {
+        "TESTPOOL": "tank",
+        "TESTFS": "fs",
+        "TESTFS1": "fs1",
+        "TESTCTR": "ctr",
+        "TESTCTR1": "ctr1",
+        "TESTVOL": "vol",
+        "NONEXISTPOOLNAME": "nonexistpool",
+        "target1": "tank/fs1",
+        "target2": "tank/ctr1/fs1",
+        "SNAPFS": "tank/fs@snap",
+        "SNAPFS1": "tank/vol@snap",
+    }
+    results: list[CaseResult] = []
+    for entry in [*raw_args, *more_args]:
+        if not entry:
+            continue
+        substituted = _substitute_ksh_vars(entry, env)
+        proc = _run_cli(cli, ["zfs", "clone", str(pool_img), *shlex.split(substituted)])
+        cid = f"cli_root/zfs_clone/zfs_clone_001_neg::{_slug(entry)}"
+        if proc.returncode != 0:
+            results.append(CaseResult(cid, "cli_root/zfs_clone", rel, "pass"))
+        else:
+            results.append(
+                CaseResult(
+                    cid,
+                    "cli_root/zfs_clone",
+                    rel,
+                    "fail",
+                    f"bad zfs clone arg `{entry}` returned rc=0",
+                )
+            )
+    return results
+
+
 def _run_core_cli_smoke(cli: Path, pool_img: Path) -> list[CaseResult]:
     checks = (
         ("cli_root/zdb/smoke::label_json", "cli_root/zdb", ["zdb", "-l", "--json", str(pool_img)], True),
@@ -361,11 +536,19 @@ def build_report(
         zdb_neg, _ = _run_zdb_args_neg(cli, zfs_src, img)
         zdb_pos, missing_zdb_flags = _run_zdb_args_pos(cli, zfs_src, img)
         zfs_get_res, missing_get_opts, missing_get_props = _run_zfs_get_matrix(cli, zfs_src, img)
+        zpool_get_res, missing_zpool_get_props = _run_zpool_get_matrix(cli, zfs_src, img)
+        zpool_status_neg = _run_zpool_status_neg(cli, zfs_src)
+        zfs_snapshot_neg = _run_zfs_snapshot_neg(cli, zfs_src, img)
+        zfs_clone_neg = _run_zfs_clone_neg(cli, zfs_src, img)
         smoke_res = _run_core_cli_smoke(cli, img)
 
         all_results.extend(zdb_neg)
         all_results.extend(zdb_pos)
         all_results.extend(zfs_get_res)
+        all_results.extend(zpool_get_res)
+        all_results.extend(zpool_status_neg)
+        all_results.extend(zfs_snapshot_neg)
+        all_results.extend(zfs_clone_neg)
         all_results.extend(smoke_res)
 
     summary = {"passed": 0, "failed": 0, "skipped": 0, "expected_gaps": 0, "total": len(all_results)}
@@ -404,6 +587,11 @@ def build_report(
     for prop in missing_get_props:
         prioritized_gaps.append(
             {"name": prop, "priority": "P1", "category": "zfs_property", "reason": "Referenced by zfs_get_005_neg.ksh"}
+        )
+    for prop in missing_zpool_get_props:
+        prio = "P2" if "feature@" in prop else "P1"
+        prioritized_gaps.append(
+            {"name": prop, "priority": prio, "category": "zpool_property", "reason": "Referenced by zpool_get.cfg"}
         )
 
     return {
