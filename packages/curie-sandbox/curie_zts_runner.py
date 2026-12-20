@@ -309,10 +309,12 @@ def _run_zfs_get_matrix(
 
 
 def _substitute_ksh_vars(token: str, env: dict[str, str]) -> str:
-    out = token
-    for k, v in env.items():
-        out = out.replace(f"${k}", v)
-    return out
+    """Single-pass ksh `$VAR` substitution (avoids prefix collisions and re-expansion)."""
+    return re.sub(
+        r"\$([A-Za-z_][A-Za-z0-9_]*)",
+        lambda m: env.get(m.group(1), m.group(0)),
+        token,
+    )
 
 
 def _run_zpool_get_matrix(
