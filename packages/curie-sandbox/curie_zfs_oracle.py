@@ -290,6 +290,22 @@ def parse_child_key_specs(specs: Sequence[str]) -> list[tuple[str, Path]]:
     return parsed
 
 
+def read_passphrase_file(path: Path) -> str:
+    """Read a passphrase file and strip trailing newlines without exposing its contents."""
+    if not path.is_file():
+        raise ValueError(f"missing passphrase file: {path}")
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except OSError:
+        raise ValueError(f"unreadable passphrase file: {path}") from None
+    except UnicodeDecodeError:
+        raise ValueError(f"invalid UTF-8 in passphrase file: {path}") from None
+    passphrase = raw.rstrip("\r\n")
+    if not passphrase:
+        raise ValueError(f"empty passphrase file: {path}")
+    return passphrase
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--guest-dir", default=os.environ.get("CURIE_ZFS_ORACLE_GUEST"))
@@ -332,6 +348,12 @@ def build_parser() -> argparse.ArgumentParser:
             help="Optional raw encryption key file to load before mount/scrub",
         )
         p_ver.add_argument("--passphrase", default=None, help="Optional encryption passphrase to load")
+        p_ver.add_argument(
+            "--passphrase-file",
+            default=None,
+            metavar="PATH",
+            help="Optional file containing encryption passphrase (trailing newline stripped)",
+        )
         p_ver.add_argument(
             "--child-key",
             action="append",
@@ -509,6 +531,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         except ValueError as err:
             sys.stderr.write(f"curie-zfs-oracle: {err}\n")
             return 2
+        if args.passphrase is not None and args.passphrase_file is not None:
+            sys.stderr.write(
+                "curie-zfs-oracle: cannot specify both --passphrase and --passphrase-file\n"
+            )
+            return 2
+        passphrase = args.passphrase
         if not args.dry_run:
             for pool_src in pool_srcs:
                 if not pool_src.is_file():
@@ -517,6 +545,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             if args.key and not Path(args.key).is_file():
                 sys.stderr.write(f"curie-zfs-oracle: missing raw key file: {args.key}\n")
                 return 2
+            if args.passphrase_file is not None:
+                try:
+                    passphrase = read_passphrase_file(Path(args.passphrase_file))
+                except ValueError as err:
+                    sys.stderr.write(f"curie-zfs-oracle: {err}\n")
+                    return 2
             for dataset, key_path in child_key_specs:
                 if not key_path.is_file():
                     sys.stderr.write(
@@ -533,7 +567,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "pool_name": args.pool_name,
             "disk_count": len(pool_srcs),
             "has_raw_key": bool(args.key),
-            "passphrase": args.passphrase,
+            "passphrase": passphrase,
             "child_keys": child_keys,
         }
         pool_mb = sum(
@@ -547,7 +581,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                 json.dumps(
                     {
                         "dry_run": True,
-                        "request": {k: ("<redacted>" if k == "passphrase" and v else v) for k, v in request.items()},
+                        "request": {
+                            k: (
+                                "<redacted>"
+                                if k == "passphrase" and (v or args.passphrase_file is not None)
+                                else v
+                            )
+                            for k, v in request.items()
+                        },
                         "pool_img": str(pool_srcs[0]),
                         "pool_imgs": [str(p) for p in pool_srcs],
                         "exchange_mb": exchange_mb,
