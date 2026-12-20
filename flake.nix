@@ -373,6 +373,7 @@
           inherit (curieChaosMonkey) curie-chaos-monkey;
           inherit (curieCyreneHwOracle) curie-cyrene-hw-oracle;
           inherit (curieCyreneReadiness) curie-cyrene-readiness;
+          elysian-realm = inputs.elysian-realm.packages.${system}.elysian-realm;
         };
       };
       cyreneSproutVerification = import ./tests/cyrene-sprout-eval.nix {

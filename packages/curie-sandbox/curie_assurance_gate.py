@@ -74,6 +74,8 @@ ORACLES: tuple[Oracle, ...] = (
         kvm=False,
         json_artifact="cyrene-hw-oracle.json",
     ),
+    Oracle("elysian-realm-info", "elysian-realm", ("info", "--json"), kvm=False),
+    Oracle("elysian-realm-privilege-probe", "elysian-realm", ("privilege", "probe", "--json"), kvm=False),
     Oracle("curie-abi-oracle", "curie-abi-oracle", ("--linux-oracle", "--quiet")),
     Oracle("curie-abi-oracle-capability", "curie-abi-oracle", ("--capability-sandbox", "--linux-oracle", "--quiet")),
     Oracle("curie-abi-oracle-desktop", "curie-abi-oracle", ("--desktop-runtime-test", "--linux-oracle", "--quiet")),
