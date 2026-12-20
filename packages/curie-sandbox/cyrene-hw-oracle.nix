@@ -11,7 +11,7 @@ let
   '';
 
   runner = pkgs.writeShellScriptBin "curie-cyrene-hw-oracle" ''
-    export PATH="${lib.makeBinPath [ pkgs.qemu_kvm pkgs.python3 pkgs.coreutils ]}:$PATH"
+    export PATH="${lib.makeBinPath [ pkgs.qemu_kvm pkgs.swtpm pkgs.python3 pkgs.coreutils ]}:$PATH"
     exec ${pkgs.python3}/bin/python3 -B ${pyLib}/curie_cyrene_hw_oracle.py "$@"
   '';
 in

@@ -9,13 +9,15 @@ emulation support, and emits structured JSON for `.#curie-assurance-gate`.
 Verification tiers are strictly separated and never conflated:
   static_source_matrix   VID:PID / ACPI ID / quirk token checks in `moss-kernel`
   emulated_qemu_q35      local QEMU q35 topology/device-model probe (no HW claims)
-  bare_metal_cyrene      always reported as `unverified` by this host oracle
+  emulated_qemu_q35_boot headless QEMU q35 Moss guest boot + serial marker check
+  bare_metal_cyrene      sysfs inventory & driver binding check (`unverified` if omitted)
 """
 
 from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -23,6 +25,8 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import time
 from typing import Sequence
 
 SCHEMA = "curie-cyrene-hw-oracle/v1"
@@ -535,6 +539,282 @@ def probe_qemu_q35_topology(
     }
 
 
+QEMU_BOOT_MARKER_PATTERNS: tuple[tuple[str, str], ...] = (
+    ("pcie", r"pcie:\s+[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]\s+"),
+    ("nvme", r"nvme:\s+attached\s+nvme\d+n\d+"),
+    ("xhci", r"pcie:\s+\S+\s+\S+\s+class=0c\.03\.30\b"),
+    ("hda", r"pcie:\s+\S+\s+\S+\s+class=04\.03\.[0-9a-f]{2}\b"),
+    ("kernel_boot", r"MOSS_NVME_GPU_SMOKE_PASS"),
+)
+
+QEMU_BOOT_DISK_BYTES = 64 * 1024 * 1024
+_KVM_GET_API_VERSION = 0xAE00
+
+
+def _kvm_usable(path: str = "/dev/kvm") -> bool:
+    try:
+        fd = os.open(path, os.O_RDWR | os.O_CLOEXEC)
+    except OSError:
+        return False
+    try:
+        return fcntl.ioctl(fd, _KVM_GET_API_VERSION) == 12
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+
+
+def build_qemu_boot_cmd(
+    qemu_bin: str,
+    kernel_path: Path,
+    nvme_disk: Path,
+    *,
+    tpm_sock: Path | None = None,
+    append: str = "--nvme-gpu-smoke",
+    use_kvm: bool = False,
+) -> list[str]:
+    cmd = [
+        qemu_bin,
+        "-machine",
+        "q35",
+        "-smp",
+        "2",
+        "-m",
+        "512",
+        "-no-reboot",
+        "-nodefaults",
+        "-display",
+        "none",
+        "-serial",
+        "stdio",
+        "-kernel",
+        str(kernel_path.resolve()),
+        "-append",
+        append,
+    ]
+    if use_kvm:
+        cmd.extend(["-enable-kvm", "-cpu", "host"])
+    else:
+        cmd.extend(["-accel", "tcg", "-cpu", "max"])
+    cmd.extend(
+        [
+            "-device",
+            "pcie-root-port,id=rp0,chassis=0,slot=0",
+            "-drive",
+            f"id=nvme0,file={nvme_disk.resolve()},format=raw,if=none",
+            "-device",
+            "nvme,drive=nvme0,serial=CURIEZFS0,bus=rp0",
+            "-device",
+            "pcie-root-port,id=rp1,chassis=1,slot=1",
+            "-device",
+            "qemu-xhci,id=xhci,bus=rp1",
+            "-device",
+            "usb-kbd,bus=xhci.0",
+            "-device",
+            "pcie-root-port,id=rp2,chassis=2,slot=2",
+            "-device",
+            "virtio-gpu-pci,bus=rp2",
+            "-device",
+            "pcie-root-port,id=rp3,chassis=3,slot=3",
+            "-device",
+            "ich9-intel-hda,bus=rp3",
+        ]
+    )
+    if tpm_sock is not None:
+        cmd.extend(
+            [
+                "-chardev",
+                f"socket,id=chrtpm,path={tpm_sock}",
+                "-tpmdev",
+                "emulator,id=tpm0,chardev=chrtpm",
+                "-device",
+                "tpm-crb,tpmdev=tpm0",
+            ]
+        )
+    return cmd
+
+
+def parse_qemu_boot_markers(serial_log: str) -> dict:
+    markers: dict[str, bool] = {}
+    missing: list[str] = []
+    for name, pattern in QEMU_BOOT_MARKER_PATTERNS:
+        found = re.search(pattern, serial_log, re.IGNORECASE) is not None
+        markers[name] = found
+        if not found:
+            missing.append(name)
+    return {"markers": markers, "missing_markers": missing}
+
+
+def _start_ephemeral_swtpm(tpm_dir: Path) -> tuple[subprocess.Popen, Path]:
+    swtpm_bin = shutil.which("swtpm")
+    if not swtpm_bin:
+        raise FileNotFoundError("swtpm not found on PATH")
+    tpm_dir.mkdir(parents=True, exist_ok=True)
+    sock = tpm_dir / "swtpm.sock"
+    proc = subprocess.Popen(
+        [
+            swtpm_bin,
+            "socket",
+            "--tpm2",
+            "--tpmstate",
+            f"dir={tpm_dir}",
+            "--ctrl",
+            f"type=unixio,path={sock}",
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        if sock.exists():
+            return proc, sock
+        if proc.poll() is not None:
+            raise RuntimeError(f"swtpm exited early with code {proc.returncode}")
+        time.sleep(0.05)
+    proc.terminate()
+    proc.wait(timeout=3)
+    raise TimeoutError("timed out waiting for swtpm socket")
+
+
+def probe_qemu_q35_boot(
+    kernel_path: Path,
+    *,
+    qemu_bin: str | None = None,
+    timeout: float = 45.0,
+    use_swtpm: bool = False,
+    use_kvm: bool | None = None,
+    popen=subprocess.Popen,
+) -> dict:
+    if not kernel_path.is_file():
+        return {
+            "status": "fail",
+            "kernel_path": str(kernel_path),
+            "error": f"kernel image does not exist: {kernel_path}",
+            "markers": {name: False for name, _ in QEMU_BOOT_MARKER_PATTERNS},
+            "missing_markers": [name for name, _ in QEMU_BOOT_MARKER_PATTERNS],
+        }
+
+    resolved_qemu = qemu_bin or shutil.which("qemu-system-x86_64")
+    if not resolved_qemu:
+        return {
+            "status": "skipped:no-qemu",
+            "kernel_path": str(kernel_path),
+            "markers": {name: False for name, _ in QEMU_BOOT_MARKER_PATTERNS},
+            "missing_markers": [name for name, _ in QEMU_BOOT_MARKER_PATTERNS],
+            "note": "qemu-system-x86_64 not on PATH; run inside nix develop for live q35 guest boot",
+        }
+
+    kvm_enabled = _kvm_usable() if use_kvm is None else use_kvm
+    start = time.monotonic()
+    swtpm_proc: subprocess.Popen | None = None
+    swtpm_status = "skipped:not-requested"
+    serial_text = ""
+    timed_out = False
+    rc: int | None = None
+    cmd: list[str] = []
+
+    with tempfile.TemporaryDirectory(prefix="curie-hw-q35-boot.") as td:
+        td_path = Path(td)
+        nvme_disk = td_path / "nvme.img"
+        with nvme_disk.open("wb") as fh:
+            fh.truncate(QEMU_BOOT_DISK_BYTES)
+
+        tpm_sock: Path | None = None
+        if use_swtpm:
+            try:
+                swtpm_proc, tpm_sock = _start_ephemeral_swtpm(td_path / "tpm")
+                swtpm_status = "enabled"
+            except FileNotFoundError:
+                swtpm_status = "skipped:no-swtpm"
+            except (OSError, RuntimeError, TimeoutError) as err:
+                return {
+                    "status": "fail",
+                    "kernel_path": str(kernel_path),
+                    "swtpm": "fail",
+                    "error": f"swtpm startup failed: {err}",
+                    "markers": {name: False for name, _ in QEMU_BOOT_MARKER_PATTERNS},
+                    "missing_markers": [name for name, _ in QEMU_BOOT_MARKER_PATTERNS],
+                }
+
+        cmd = build_qemu_boot_cmd(
+            resolved_qemu,
+            kernel_path,
+            nvme_disk,
+            tpm_sock=tpm_sock,
+            use_kvm=kvm_enabled,
+        )
+        serial_file = td_path / "serial.log"
+        qemu_proc: subprocess.Popen | None = None
+        try:
+            with serial_file.open("wb") as log_out:
+                qemu_proc = popen(
+                    cmd,
+                    stdin=subprocess.DEVNULL,
+                    stdout=log_out,
+                    stderr=subprocess.STDOUT,
+                )
+                deadline = start + timeout
+                while qemu_proc.poll() is None:
+                    if time.monotonic() >= deadline:
+                        timed_out = True
+                        break
+                    try:
+                        chunk = serial_file.read_text(encoding="utf-8", errors="replace")
+                        if "MOSS_NVME_GPU_SMOKE_PASS" in chunk:
+                            break
+                    except OSError:
+                        pass
+                    time.sleep(0.2)
+                if qemu_proc.poll() is None:
+                    qemu_proc.terminate()
+                    try:
+                        qemu_proc.wait(timeout=3)
+                    except subprocess.TimeoutExpired:
+                        qemu_proc.kill()
+                        qemu_proc.wait(timeout=3)
+                rc = qemu_proc.returncode
+        except OSError as err:
+            return {
+                "status": "fail",
+                "kernel_path": str(kernel_path),
+                "qemu_bin": resolved_qemu,
+                "error": str(err),
+                "markers": {name: False for name, _ in QEMU_BOOT_MARKER_PATTERNS},
+                "missing_markers": [name for name, _ in QEMU_BOOT_MARKER_PATTERNS],
+            }
+        finally:
+            if swtpm_proc is not None and swtpm_proc.poll() is None:
+                swtpm_proc.terminate()
+                try:
+                    swtpm_proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    swtpm_proc.kill()
+                    swtpm_proc.wait(timeout=3)
+
+        if serial_file.is_file():
+            serial_text = serial_file.read_text(encoding="utf-8", errors="replace")
+
+    parsed = parse_qemu_boot_markers(serial_text)
+    passed = (not timed_out) and (not parsed["missing_markers"])
+    result: dict = {
+        "status": "pass" if passed else "fail",
+        "kernel_path": str(kernel_path),
+        "qemu_bin": resolved_qemu,
+        "kvm": kvm_enabled,
+        "swtpm": swtpm_status,
+        "timed_out": timed_out,
+        "rc": rc,
+        "duration_s": round(time.monotonic() - start, 2),
+        "command": cmd,
+        "markers": parsed["markers"],
+        "missing_markers": parsed["missing_markers"],
+        "note": "headless QEMU q35 guest boot only; does not validate bare-metal Cyrene silicon",
+    }
+    if not passed:
+        result["serial_tail"] = serial_text.splitlines()[-20:]
+    return result
+
+
 def _read_trimmed(path: Path) -> str | None:
     try:
         return path.read_text(encoding="utf-8", errors="replace").strip()
@@ -717,23 +997,27 @@ def build_report(
     *,
     matrix_result: dict | None,
     qemu_result: dict | None,
+    qemu_boot_result: dict | None = None,
     sysfs_result: dict | None = None,
     strict_gaps: bool,
 ) -> dict:
     tiers = {
         "static_source_matrix": matrix_result["verdict"] if matrix_result else "skipped:not-requested",
         "emulated_qemu_q35": qemu_result["status"] if qemu_result else "skipped:not-requested",
+        "emulated_qemu_q35_boot": qemu_boot_result["status"] if qemu_boot_result else "skipped:not-requested",
         "bare_metal_cyrene": sysfs_result["verdict"] if sysfs_result else "unverified",
     }
 
     has_fail = (
         (matrix_result is not None and matrix_result["verdict"] == "fail")
         or (qemu_result is not None and qemu_result["status"] == "fail")
+        or (qemu_boot_result is not None and qemu_boot_result["status"] == "fail")
         or (sysfs_result is not None and sysfs_result["verdict"] == "fail")
     )
     has_incomplete = (
-        (matrix_result is None and sysfs_result is None)
+        (matrix_result is None and sysfs_result is None and qemu_boot_result is None)
         or (qemu_result is not None and qemu_result["status"].startswith("skipped:"))
+        or (qemu_boot_result is not None and qemu_boot_result["status"].startswith("skipped:"))
     )
     if has_fail:
         overall_verdict = "fail"
@@ -773,6 +1057,8 @@ def build_report(
         report["moss_kernel_path"] = matrix_result["moss_kernel_path"]
     if qemu_result is not None:
         report["qemu_q35_probe"] = qemu_result
+    if qemu_boot_result is not None:
+        report["qemu_q35_boot"] = qemu_boot_result
     if sysfs_result is not None:
         report["sysfs_inventory"] = sysfs_result
     return report
@@ -805,6 +1091,22 @@ def build_parser() -> argparse.ArgumentParser:
         "--qemu-topology-check",
         action="store_true",
         help="Probe local qemu-system-x86_64 -M q35 for modeled Cyrene device types.",
+    )
+    ap.add_argument(
+        "--qemu-boot-kernel",
+        default=None,
+        help="Boot a Moss x86_64 kernel image under headless QEMU q35 and verify serial boot markers.",
+    )
+    ap.add_argument(
+        "--qemu-boot-timeout",
+        type=float,
+        default=45.0,
+        help="Timeout in seconds for --qemu-boot-kernel (default: 45).",
+    )
+    ap.add_argument(
+        "--qemu-boot-swtpm",
+        action="store_true",
+        help="Attach an ephemeral swtpm CRB device during --qemu-boot-kernel if swtpm is available.",
     )
     ap.add_argument(
         "--compare-sysfs",
@@ -861,9 +1163,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(json.dumps(payload, indent=2))
         return EXIT_PASS
 
-    if not args.check_matrix and not args.qemu_topology_check and not args.compare_sysfs:
+    if (
+        not args.check_matrix
+        and not args.qemu_topology_check
+        and not args.qemu_boot_kernel
+        and not args.compare_sysfs
+    ):
         print(
-            "ERROR: specify --check-matrix, --qemu-topology-check, --compare-sysfs, or --list",
+            "ERROR: specify --check-matrix, --qemu-topology-check, --qemu-boot-kernel, --compare-sysfs, or --list",
             file=sys.stderr,
         )
         return EXIT_FAIL
@@ -883,6 +1190,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.qemu_topology_check:
         qemu_result = probe_qemu_q35_topology()
 
+    qemu_boot_result: dict | None = None
+    if args.qemu_boot_kernel:
+        qemu_boot_result = probe_qemu_q35_boot(
+            Path(args.qemu_boot_kernel),
+            timeout=args.qemu_boot_timeout,
+            use_swtpm=args.qemu_boot_swtpm,
+        )
+
     sysfs_result: dict | None = None
     if args.compare_sysfs:
         try:
@@ -894,6 +1209,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     report = build_report(
         matrix_result=matrix_result,
         qemu_result=qemu_result,
+        qemu_boot_result=qemu_boot_result,
         sysfs_result=sysfs_result,
         strict_gaps=args.strict_gaps,
     )
@@ -910,6 +1226,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"pass={c['pass']} expected_gap={c['expected_gap']} fail={c['fail']} "
             f"total={report['overall']['total']} "
             f"qemu={report['tiers']['emulated_qemu_q35']} "
+            f"qemu_boot={report['tiers']['emulated_qemu_q35_boot']} "
             f"bare_metal={report['tiers']['bare_metal_cyrene']}"
         )
 
