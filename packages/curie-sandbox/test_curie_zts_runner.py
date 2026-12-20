@@ -127,6 +127,12 @@ class CurieZtsRunnerTests(unittest.TestCase):
         slugs = [runner._slug(t) for t in tokens]
         self.assertEqual(len(slugs), len(set(slugs)))
 
+    def test_dedupe_preserve_order(self) -> None:
+        self.assertEqual(
+            runner._dedupe_preserve_order(["-W", "-X", "-W", "-Z", "-X"]),
+            ["-W", "-X", "-Z"],
+        )
+
     def test_substitute_ksh_vars(self) -> None:
         env = {
             "TESTPOOL": "tank",
