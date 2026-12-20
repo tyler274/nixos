@@ -131,6 +131,15 @@ class AssuranceGateTests(unittest.TestCase):
         for app in {o.app for o in gate.ORACLES}:
             self.assertIn(f" {app}", flake, app)
 
+    def test_elysian_realm_oracles_are_host_only_and_wired(self):
+        by_name = {o.name: o for o in gate.ORACLES}
+        for name in ("elysian-realm-info", "elysian-realm-privilege-probe"):
+            oracle = by_name[name]
+            self.assertEqual(oracle.app, "elysian-realm")
+            self.assertEqual(oracle.env, "CURIE_ASSURANCE_ELYSIAN_REALM_BIN")
+            self.assertFalse(oracle.kvm)
+            self.assertFalse(oracle.scaffold)
+
     def test_list_cli(self):
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
