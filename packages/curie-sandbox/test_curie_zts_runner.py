@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""Unit tests for `curie_zts_runner.py` and `zts-ratchet.json`."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+import curie_zts_runner as runner  # noqa: E402
+
+
+class CurieZtsRunnerTests(unittest.TestCase):
+    def test_extract_ksh_set_a_args_and_paren_arrays(self) -> None:
+        import textwrap
+
+        sample = textwrap.dedent(
+            """\
+            set -A args "create" "import fakepool" \\
+                "-a" "-f"
+            function test_imported_pool
+            {
+                typeset -a args=("-A" "-b" "-d" "-h")
+                echo "${args[@]}"
+            }
+            typeset inval_opts=(P R h ? *)
+            """
+        )
+        self.assertEqual(
+            runner._extract_ksh_set_a_args(sample, "args"),
+            ["create", "import fakepool", "-a", "-f"],
+        )
+        body = runner._extract_function_body(sample, "test_imported_pool")
+        self.assertEqual(
+            runner._extract_ksh_paren_array(body, "args"),
+            ["-A", "-b", "-d", "-h"],
+        )
+        self.assertEqual(
+            runner._extract_ksh_paren_array(sample, "inval_opts"),
+            ["P", "R", "h", "?", "*"],
+        )
+
+    def test_inventory_functional_suites(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            zdb_dir = root / "tests" / "zfs-tests" / "tests" / "functional" / "cli_root" / "zdb"
+            raidz_dir = root / "tests" / "zfs-tests" / "tests" / "functional" / "raidz"
+            zdb_dir.mkdir(parents=True)
+            raidz_dir.mkdir(parents=True)
+            (zdb_dir / "setup.ksh").write_text("", encoding="utf-8")
+            (zdb_dir / "cleanup.ksh").write_text("", encoding="utf-8")
+            (zdb_dir / "zdb_args_neg.ksh").write_text("", encoding="utf-8")
+            (raidz_dir / "raidz_001_pos.ksh").write_text("", encoding="utf-8")
+
+            inv = runner.inventory_functional_suites(root)
+            self.assertEqual(inv["total_ksh_tests"], 2)
+            self.assertEqual(inv["suite_count"], 2)
+            self.assertEqual(inv["suites"]["cli_root/zdb"], 1)
+            self.assertEqual(inv["suites"]["raidz"], 1)
+
+    def test_ratchet_enforces_monotonic_pass_and_zero_failures(self) -> None:
+        manifest = {
+            "summary": {"passed": 2, "failed": 0, "skipped": 0, "expected_gaps": 1, "total": 3},
+            "cases": {"a": "pass", "b": "pass", "c": "expected_gap"},
+        }
+        # Gain passes cleanly.
+        gain = {
+            "summary": {"passed": 3, "failed": 0, "skipped": 0, "expected_gaps": 0, "total": 3},
+            "cases": {"a": "pass", "b": "pass", "c": "pass"},
+        }
+        self.assertEqual(runner.check_ratchet(gain, manifest), [])
+
+        # Regression fails.
+        regressed = {
+            "summary": {"passed": 1, "failed": 0, "skipped": 0, "expected_gaps": 2, "total": 3},
+            "cases": {"a": "pass", "b": "expected_gap", "c": "expected_gap"},
+        }
+        errs = runner.check_ratchet(regressed, manifest)
+        self.assertTrue(any("passed count dropped" in e for e in errs))
+        self.assertTrue(any("regression on `b`" in e for e in errs))
+
+        # Unexpected failure fails even if passed count matches.
+        unexpected = {
+            "summary": {"passed": 2, "failed": 1, "skipped": 0, "expected_gaps": 0, "total": 3},
+            "cases": {"a": "pass", "b": "pass", "c": "fail"},
+        }
+        self.assertTrue(
+            any("new unexpected failure on `c`" in e for e in runner.check_ratchet(unexpected, manifest))
+        )
+
+        # Known failure is tolerated without hiding it from the summary.
+        manifest_known = {**manifest, "known_failures": ["c"]}
+        self.assertEqual(runner.check_ratchet(unexpected, manifest_known), [])
+
+    def test_checked_in_ratchet_manifest_schema(self) -> None:
+        ratchet_path = HERE / "zts-ratchet.json"
+        self.assertTrue(ratchet_path.is_file(), "zts-ratchet.json missing")
+        data = json.loads(ratchet_path.read_text(encoding="utf-8"))
+        self.assertEqual(data["schema_version"], 1)
+        self.assertEqual(data["openzfs_version"], "2.4.5")
+        self.assertEqual(data["summary"]["failed"], len(data["known_failures"]))
+        self.assertGreater(data["summary"]["passed"], 50)
+        self.assertGreater(data["inventory"]["total_ksh_tests"], 1000)
+        self.assertTrue(len(data["prioritized_gaps"]) >= 10)
+        cases = data["cases"]
+        summary = data["summary"]
+        self.assertEqual(len(cases), summary["total"])
+        self.assertEqual(sum(1 for v in cases.values() if v == "pass"), summary["passed"])
+        self.assertEqual(sum(1 for v in cases.values() if v == "fail"), summary["failed"])
+        self.assertEqual(sum(1 for v in cases.values() if v == "skip"), summary["skipped"])
+        self.assertEqual(
+            sum(1 for v in cases.values() if v == "expected_gap"),
+            summary["expected_gaps"],
+        )
+        self.assertEqual(
+            sorted(k for k, v in cases.items() if v == "fail"),
+            data["known_failures"],
+        )
+
+    def test_slug_is_injective_for_punctuation_tokens(self) -> None:
+        tokens = ["-%", "-*", "-=", "?", "*", "-", "empty", "", "a_b", "a-b", "a_5fb"]
+        slugs = [runner._slug(t) for t in tokens]
+        self.assertEqual(len(slugs), len(set(slugs)))
+
+
+if __name__ == "__main__":
+    unittest.main()
