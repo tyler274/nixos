@@ -285,6 +285,14 @@ jobs:
         run: |
           nix run .#curie-perf-bench -- --linux-oracle --quiet
           nix run .#curie-ttd-check -- --self-test --quiet
+      - name: Run curie-cyrene-hw-oracle --qemu-topology-check
+        run: |
+          set -euo pipefail
+          nix shell nixpkgs#python3 -c python3 -W error -m unittest discover -s packages/curie-sandbox -p test_curie_cyrene_hw_oracle.py
+          rc=0
+          nix run .#curie-cyrene-hw-oracle -- --qemu-topology-check --emit-json "$RUNNER_TEMP/cyrene-hw-oracle.json" || rc=$?
+          test "$rc" -eq 2 || { echo "::error::curie-cyrene-hw-oracle exited $rc, expected 2 (incomplete without CURIE_MOSS_KERNEL_DIR)"; exit 1; }
+          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["schema"]=="curie-cyrene-hw-oracle/v1" and d["tiers"]["emulated_qemu_q35"]=="pass" and d["tiers"]["static_source_matrix"]=="skipped:not-requested" and d["tiers"]["bare_metal_cyrene"]=="unverified"' "$RUNNER_TEMP/cyrene-hw-oracle.json"
       - name: Upload Firecracker serial log
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
