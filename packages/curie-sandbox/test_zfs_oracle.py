@@ -1,6 +1,6 @@
 """Offline unit tests for curie_zfs_oracle zdb parsers, bit-flip helpers, and CLI dry-run."""
 
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 from pathlib import Path
@@ -505,6 +505,123 @@ class ZfsOracleTests(unittest.TestCase):
         with patch.object(guest, "run", return_value=bad):
             with self.assertRaisesRegex(RuntimeError, "Malformed zfs list output line"):
                 guest.list_zfs_datasets_and_snapshots("tank")
+
+    def test_passphrase_file_cli_strips_newline_redacts_and_rejects_conflicts(self):
+        with tempfile.TemporaryDirectory() as td:
+            guest_dir = Path(td) / "guest"
+            guest_dir.mkdir()
+            pool_img = Path(td) / "pool.img"
+            pool_img.write_bytes(b"img")
+            pass_file = Path(td) / "pass.txt"
+            secret = "fixture-secret-passphrase"
+            pass_file.write_text(secret + "\r\n", encoding="utf-8")
+
+            # Direct helper strips trailing CR/LF and preserves interior spaces.
+            spaced = Path(td) / "spaced.txt"
+            spaced.write_text("leading and trailing \n", encoding="utf-8")
+            self.assertEqual(czo.read_passphrase_file(pass_file), secret)
+            self.assertEqual(czo.read_passphrase_file(spaced), "leading and trailing ")
+
+            # Dry-run redacts passphrase and never prints file path contents.
+            out = io.StringIO()
+            err = io.StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                rc = czo.main(
+                    [
+                        "--guest-dir",
+                        str(guest_dir),
+                        "--dry-run",
+                        "verify",
+                        str(pool_img),
+                        "--passphrase-file",
+                        str(pass_file),
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            plan = json.loads(out.getvalue())
+            self.assertEqual(plan["request"]["passphrase"], "<redacted>")
+            self.assertNotIn(secret, out.getvalue())
+            self.assertNotIn(secret, err.getvalue())
+
+            # Mutual exclusion with --passphrase (including empty string).
+            for inline in (secret, ""):
+                err = io.StringIO()
+                with redirect_stderr(err):
+                    rc = czo.main(
+                        [
+                            "--guest-dir",
+                            str(guest_dir),
+                            "--dry-run",
+                            "verify",
+                            str(pool_img),
+                            "--passphrase",
+                            inline,
+                            "--passphrase-file",
+                            str(pass_file),
+                        ]
+                    )
+                self.assertEqual(rc, 2)
+                self.assertIn("cannot specify both --passphrase and --passphrase-file", err.getvalue())
+                self.assertNotIn(secret, err.getvalue())
+
+            # Non-dry-run stages stripped passphrase into request.json without logging it.
+            captured: dict = {}
+
+            def fake_make_ext4(stage_dir, _img_path, _size_mb):
+                captured["request"] = json.loads((stage_dir / "request.json").read_text(encoding="utf-8"))
+
+            def fake_extract(_img_path, out_dir):
+                out_dir.mkdir(parents=True, exist_ok=True)
+                (out_dir / "verify-report.json").write_text('{"verified": true}\n', encoding="utf-8")
+
+            out = io.StringIO()
+            err = io.StringIO()
+            with (
+                redirect_stdout(out),
+                redirect_stderr(err),
+                patch.object(czo, "make_exchange_ext4", side_effect=fake_make_ext4),
+                patch.object(czo.subprocess, "call", return_value=0),
+                patch.object(czo, "extract_exchange_ext4", side_effect=fake_extract),
+            ):
+                rc = czo.main(
+                    [
+                        "--guest-dir",
+                        str(guest_dir),
+                        "verify",
+                        str(pool_img),
+                        "--passphrase-file",
+                        str(pass_file),
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            self.assertEqual(captured["request"]["passphrase"], secret)
+            self.assertNotIn(secret, out.getvalue())
+            self.assertNotIn(secret, err.getvalue())
+
+            # Missing, empty, and invalid-UTF-8 passphrase files fail closed with exit 2.
+            empty_file = Path(td) / "empty.txt"
+            empty_file.write_text("\r\n", encoding="utf-8")
+            bad_utf8 = Path(td) / "bad.bin"
+            bad_utf8.write_bytes(b"\xff\xfe\xfd")
+            for bad_path, expected in (
+                (Path(td) / "missing.txt", "missing passphrase file"),
+                (empty_file, "empty passphrase file"),
+                (bad_utf8, "invalid UTF-8 in passphrase file"),
+            ):
+                err = io.StringIO()
+                with redirect_stderr(err):
+                    rc = czo.main(
+                        [
+                            "--guest-dir",
+                            str(guest_dir),
+                            "verify",
+                            str(pool_img),
+                            "--passphrase-file",
+                            str(bad_path),
+                        ]
+                    )
+                self.assertEqual(rc, 2)
+                self.assertIn(expected, err.getvalue())
 
 
 if __name__ == "__main__":
