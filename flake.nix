@@ -622,7 +622,12 @@
           nix-output-monitor
           nh
           python3
+          qemu_kvm
+          swtpm
         ];
+
+        OVMF_CODE_PATH = "${nixpkgs.legacyPackages.${system}.OVMFFull.fd}/FV/OVMF_CODE.fd";
+        OVMF_VARS_PATH = "${nixpkgs.legacyPackages.${system}.OVMFFull.fd}/FV/OVMF_VARS.fd";
       };
     };
 }
