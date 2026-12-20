@@ -17,13 +17,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import curie_cyrene_hw_oracle as oracle
 
 
-def _write_synthetic_moss(root: Path, *, include_gap_igpu: bool = False) -> None:
+def _write_synthetic_moss(root: Path) -> None:
     """Writes minimal synthetic source files covering every matrix entry."""
     for entry in oracle.CYRENE_HARDWARE_MATRIX:
-        if entry.expected_gap and not include_gap_igpu:
-            continue
-        targets = entry.source_files if entry.required_in_source else (entry.source_files[0],)
-        for rel in targets:
+        for rel in entry.source_files:
             target = root / rel
             target.parent.mkdir(parents=True, exist_ok=True)
             existing = target.read_text(encoding="utf-8") if target.exists() else ""
@@ -43,14 +40,22 @@ class CyreneHwOracleTest(unittest.TestCase):
         self.assertEqual(len(dev_ids), len(set(dev_ids)))
         self.assertGreaterEqual(len(ids), 30)
 
-    def test_check_matrix_passes_with_expected_gap_and_honest_tiers(self) -> None:
+    def test_check_matrix_passes_31_of_31_with_strict_gaps_and_honest_tiers(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td) / "moss"
             out = Path(td) / "cyrene-hw-oracle.json"
             _write_synthetic_moss(root)
 
             rc = oracle.main(
-                ["--check-matrix", "--moss-kernel", str(root), "--emit-json", str(out), "--quiet"]
+                [
+                    "--check-matrix",
+                    "--moss-kernel",
+                    str(root),
+                    "--strict-gaps",
+                    "--emit-json",
+                    str(out),
+                    "--quiet",
+                ]
             )
             self.assertEqual(rc, oracle.EXIT_PASS)
 
@@ -60,31 +65,53 @@ class CyreneHwOracleTest(unittest.TestCase):
             self.assertEqual(payload["tiers"]["emulated_qemu_q35"], "skipped:not-requested")
             self.assertEqual(payload["tiers"]["bare_metal_cyrene"], "unverified")
             self.assertEqual(payload["overall"]["verdict"], "pass")
-            self.assertEqual(payload["overall"]["counts"]["fail"], 0)
-            self.assertEqual(payload["overall"]["counts"]["expected_gap"], 1)
-            self.assertEqual(payload["gaps"][0]["device_id"], "1002:13c0")
+            self.assertEqual(payload["overall"]["counts"], {"pass": 31, "expected_gap": 0, "fail": 0})
+            self.assertEqual(payload["gaps"], [])
 
-    def test_strict_gaps_fails_until_igpu_driver_present(self) -> None:
+    def test_any_source_file_accepts_extracted_or_facade_and_fails_when_both_missing(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td) / "moss"
-            _write_synthetic_moss(root, include_gap_igpu=False)
+            _write_synthetic_moss(root)
+            extracted = root / "crates/libkernel-pci/src/switch.rs"
+            facade = root / "src/drivers/pci/switch.rs"
+            extracted_text = extracted.read_text(encoding="utf-8")
+
+            # Legacy path only (pre-extraction).
+            extracted.unlink()
+            self.assertEqual(oracle.check_matrix(root)["verdict"], "pass")
+
+            # Extracted path only (post-extraction).
+            extracted.write_text(extracted_text, encoding="utf-8")
+            facade.unlink()
+            self.assertEqual(oracle.check_matrix(root)["verdict"], "pass")
+
+            # Neither path -> fails closed.
+            extracted.unlink()
+            res = oracle.check_matrix(root)
+            self.assertEqual(res["verdict"], "fail")
+            failed_ids = {d["id"] for d in res["devices"] if d["status"] == "fail"}
             self.assertEqual(
-                oracle.main(["--check-matrix", "--moss-kernel", str(root), "--strict-gaps", "--quiet"]),
-                oracle.EXIT_FAIL,
+                failed_ids,
+                {"promontory21-upstream", "promontory21-downstream", "asm4242-upstream", "asm4242-downstream"},
             )
 
-            _write_synthetic_moss(root, include_gap_igpu=True)
+    def test_missing_radeon_610m_igpu_now_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "moss"
+            _write_synthetic_moss(root)
+            (root / "crates/libkernel-pci/src/amd.rs").unlink()
             self.assertEqual(
-                oracle.main(["--check-matrix", "--moss-kernel", str(root), "--strict-gaps", "--quiet"]),
-                oracle.EXIT_PASS,
+                oracle.main(["--check-matrix", "--moss-kernel", str(root), "--quiet"]),
+                oracle.EXIT_FAIL,
             )
 
     def test_missing_required_vid_pid_fails_closed(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td) / "moss"
             _write_synthetic_moss(root)
-            rtl = root / "src/net/rtl8126.rs"
-            rtl.write_text(rtl.read_text(encoding="utf-8").replace("0x8126", "0x8125"), encoding="utf-8")
+            for rel in ("crates/libkernel-rtl8126/src/lib.rs", "src/net/rtl8126.rs"):
+                rtl = root / rel
+                rtl.write_text(rtl.read_text(encoding="utf-8").replace("0x8126", "0x8125"), encoding="utf-8")
 
             res = oracle.check_matrix(root)
             self.assertEqual(res["verdict"], "fail")

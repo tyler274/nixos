@@ -47,6 +47,7 @@ class HardwareEntry:
     required_quirks: tuple[str, ...] = ()
     expected_instances: int = 1
     required_in_source: bool = True
+    any_source_file: bool = False
     expected_gap: bool = False
     gap_reason: str = ""
     qemu_model: str | None = None
@@ -60,8 +61,9 @@ CYRENE_HARDWARE_MATRIX: tuple[HardwareEntry, ...] = (
         bus="pcie",
         device_id="1022:43f4",
         name="AMD Promontory21 PCIe Switch Upstream Port",
-        source_files=("src/drivers/pci/switch.rs",),
+        source_files=("crates/libkernel-pci/src/switch.rs", "src/drivers/pci/switch.rs"),
         required_tokens=("0x1022", "0x43F4"),
+        any_source_file=True,
         qemu_model="pcie-root-port",
     ),
     HardwareEntry(
@@ -70,8 +72,9 @@ CYRENE_HARDWARE_MATRIX: tuple[HardwareEntry, ...] = (
         bus="pcie",
         device_id="1022:43f5",
         name="AMD Promontory21 PCIe Switch Downstream Port",
-        source_files=("src/drivers/pci/switch.rs",),
+        source_files=("crates/libkernel-pci/src/switch.rs", "src/drivers/pci/switch.rs"),
         required_tokens=("0x1022", "0x43F5"),
+        any_source_file=True,
         qemu_model="pcie-root-port",
     ),
     HardwareEntry(
@@ -80,8 +83,9 @@ CYRENE_HARDWARE_MATRIX: tuple[HardwareEntry, ...] = (
         bus="pcie",
         device_id="1b21:2421",
         name="ASMedia ASM4242 USB4/PCIe Switch Upstream Port",
-        source_files=("src/drivers/pci/switch.rs",),
+        source_files=("crates/libkernel-pci/src/switch.rs", "src/drivers/pci/switch.rs"),
         required_tokens=("0x1B21", "0x2421"),
+        any_source_file=True,
         qemu_model="x3130-upstream",
     ),
     HardwareEntry(
@@ -90,8 +94,9 @@ CYRENE_HARDWARE_MATRIX: tuple[HardwareEntry, ...] = (
         bus="pcie",
         device_id="1b21:2423",
         name="ASMedia ASM4242 USB4/PCIe Switch Downstream Port",
-        source_files=("src/drivers/pci/switch.rs",),
+        source_files=("crates/libkernel-pci/src/switch.rs", "src/drivers/pci/switch.rs"),
         required_tokens=("0x1B21", "0x2423"),
+        any_source_file=True,
         qemu_model="xio3130-downstream",
     ),
     # M6.8b — Platform security, SMBus, hwmon
@@ -139,8 +144,9 @@ CYRENE_HARDWARE_MATRIX: tuple[HardwareEntry, ...] = (
         bus="pcie",
         device_id="10ec:8126",
         name="Realtek RTL8126 5GbE NIC (ASRock subsys 1849:8126)",
-        source_files=("src/net/rtl8126.rs",),
+        source_files=("crates/libkernel-rtl8126/src/lib.rs", "src/net/rtl8126.rs"),
         required_tokens=("0x8126", "0x1849"),
+        any_source_file=True,
     ),
     # M6.8d — USB xHCI, USB4 router marker, and HID peripherals
     HardwareEntry(
@@ -349,11 +355,10 @@ CYRENE_HARDWARE_MATRIX: tuple[HardwareEntry, ...] = (
         bus="pcie",
         device_id="1002:13c0",
         name="AMD Granite Ridge Radeon 610M iGPU",
-        source_files=("crates/libkernel-pci/src/amd.rs", "src/drivers/gpu/amd.rs"),
-        required_tokens=("0x13c0",),
-        required_in_source=False,
-        expected_gap=True,
-        gap_reason="no amdgpu/DC driver in moss-kernel yet; companion HDMI HDA 1002:1640 is present",
+        source_files=("crates/libkernel-pci/src/amd.rs",),
+        required_tokens=("0x1002", "0x13c0"),
+        required_in_source=True,
+        expected_gap=False,
     ),
     # Storage — generic PCIe NVMe class driver serving 4x Cyrene NVMe namespaces
     HardwareEntry(
@@ -397,9 +402,9 @@ def check_entry_against_source(entry: HardwareEntry, moss_root: Path) -> dict:
     missing_tokens = [tok for tok in entry.required_tokens if not _contains_token(combined, tok)]
     missing_quirks = [q for q in entry.required_quirks if not _contains_token(combined, q)]
 
-    # For required entries, every listed source file must exist. For optional/gap entries,
-    # any matching file containing all required tokens counts as covered.
-    if entry.required_in_source:
+    # For required entries, every listed source file must exist unless `any_source_file` is set
+    # (used for extracted crate + facade pairs where either path satisfies the driver check).
+    if entry.required_in_source and not entry.any_source_file:
         covered = not missing_files and not missing_tokens and not missing_quirks
     else:
         covered = bool(existing_files) and not missing_tokens and not missing_quirks
