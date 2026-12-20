@@ -157,6 +157,47 @@ class CurieZtsRunnerTests(unittest.TestCase):
         )
         self.assertEqual(runner._substitute_ksh_vars("$UNKNOWN", env), "$UNKNOWN")
 
+    def test_extract_ksh_string_var(self) -> None:
+        import textwrap
+
+        sample = textwrap.dedent(
+            """\
+            typeset props_str="type used available \\
+                avail creation"
+            """
+        )
+        self.assertEqual(
+            runner._extract_ksh_string_var(sample, "props_str"),
+            ["type", "used", "available", "avail", "creation"],
+        )
+
+    def test_copy_pool_img_isolates_mutations(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "base.img"
+            src.write_bytes(b"original-pool-bytes")
+            dst_dir = root / "iso"
+            dst_dir.mkdir()
+            copy = runner._copy_pool_img(src, dst_dir, "zfs_set:comp/lz4")
+            self.assertNotEqual(copy, src)
+            self.assertEqual(copy.read_bytes(), b"original-pool-bytes")
+            copy.write_bytes(b"mutated")
+            self.assertEqual(src.read_bytes(), b"original-pool-bytes")
+
+    def test_prioritized_missing_ioctls_reflects_implemented_surface(self) -> None:
+        names = {entry["name"] for entry in runner.PRIORITIZED_MISSING_IOCTLS}
+        for implemented in (
+            "ZFS_IOC_POOL_CONFIGS",
+            "ZFS_IOC_POOL_TRYIMPORT",
+            "ZFS_IOC_POOL_GET_PROPS",
+            "ZFS_IOC_SET_PROP",
+            "ZFS_IOC_POOL_SET_PROPS",
+            "ZFS_IOC_INHERIT_PROP",
+        ):
+            self.assertNotIn(implemented, names)
+        destroy = next(e for e in runner.PRIORITIZED_MISSING_IOCTLS if e["name"] == "ZFS_IOC_POOL_DESTROY")
+        self.assertIn("force=1", destroy["reason"])
+
 
 if __name__ == "__main__":
     unittest.main()
