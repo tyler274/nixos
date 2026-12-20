@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -23,37 +24,16 @@ from typing import Any
 
 OPENZFS_VERSION_DEFAULT = "2.4.5"
 
-# Known missing OpenZFS ZFS_IOC_* ioctls relative to moss-zfs-ioctl's 27-command surface.
+# Known missing/partial OpenZFS ZFS_IOC_* ioctls relative to moss-kernel d2f84949.
+# Implemented at d2f84949: ZFS_IOC_POOL_CONFIGS, ZFS_IOC_POOL_TRYIMPORT,
+# ZFS_IOC_POOL_GET_PROPS, ZFS_IOC_SET_PROP, ZFS_IOC_POOL_SET_PROPS,
+# ZFS_IOC_INHERIT_PROP.
 PRIORITIZED_MISSING_IOCTLS: tuple[dict[str, str], ...] = (
     {
         "name": "ZFS_IOC_POOL_DESTROY",
         "priority": "P0",
         "category": "ioctl",
-        "reason": "Required by nearly all ZTS cleanup.ksh scripts (`zpool destroy`).",
-    },
-    {
-        "name": "ZFS_IOC_POOL_CONFIGS",
-        "priority": "P0",
-        "category": "ioctl",
-        "reason": "Required by `libzfs` pool enumeration and `zpool list`/`status`.",
-    },
-    {
-        "name": "ZFS_IOC_POOL_TRYIMPORT",
-        "priority": "P0",
-        "category": "ioctl",
-        "reason": "Required by `zpool import` discovery without mutating pool state.",
-    },
-    {
-        "name": "ZFS_IOC_SET_PROP",
-        "priority": "P0",
-        "category": "ioctl",
-        "reason": "Required by `zfs set` and `zpool set` across ZTS setup scripts.",
-    },
-    {
-        "name": "ZFS_IOC_INHERIT_PROP",
-        "priority": "P1",
-        "category": "ioctl",
-        "reason": "Required by `cli_root/zfs_inherit` and property reset tests.",
+        "reason": "Partial: non-force returns -EBUSY on live pool, force=1 returns -EOPNOTSUPP (blocks ZTS cleanup.ksh `zpool destroy -f`).",
     },
     {
         "name": "ZFS_IOC_VDEV_ADD",
@@ -348,9 +328,23 @@ def _run_zpool_get_matrix(
     bad_cmds = _extract_ksh_set_a_args(text_004, "arguments")
     env = {"TESTPOOL": str(pool_img)}
     for entry in bad_cmds:
+        cid = f"cli_root/zpool_get/zpool_get_004_neg::{_slug(entry)}"
+        # Upstream OpenZFS 2.4.5 zpool_get_004_neg.ksh:55,58 uses `for arg in $arguments`
+        # instead of `"${arguments[@]}"`, so element 12 (`bootfs,delegation $TESTPOOL`) is
+        # never executed upstream; both are valid pool properties and `zpool get` exits 0.
+        if entry == "bootfs,delegation $TESTPOOL":
+            results.append(
+                CaseResult(
+                    cid,
+                    "cli_root/zpool_get",
+                    rel_004,
+                    "skip",
+                    "upstream OpenZFS 2.4.5 bug in zpool_get_004_neg.ksh:55,58 (`for arg in $arguments` never executes this valid query)",
+                )
+            )
+            continue
         substituted = _substitute_ksh_vars(entry, env)
         proc = _run_cli(cli, ["zpool", "get", *shlex.split(substituted)])
-        cid = f"cli_root/zpool_get/zpool_get_004_neg::{_slug(entry)}"
         if proc.returncode != 0:
             results.append(CaseResult(cid, "cli_root/zpool_get", rel_004, "pass"))
         else:
@@ -544,6 +538,544 @@ def _run_zpool_export_neg(cli: Path, zfs_src: Path, pool_img: Path) -> list[Case
     return results
 
 
+def _copy_pool_img(pool_img: Path, dst_dir: Path, name: str) -> Path:
+    """Create an isolated writable copy of `pool_img` so mutating tests never pollute shared state."""
+    dst = dst_dir / f"{_slug(name)}.img"
+    shutil.copyfile(pool_img, dst)
+    return dst
+
+
+def _first_err_line(proc: subprocess.CompletedProcess[str]) -> str:
+    lines = (proc.stderr or proc.stdout).strip().splitlines()
+    return lines[0] if lines else f"rc={proc.returncode}"
+
+
+def _extract_ksh_string_var(text: str, var_name: str) -> list[str]:
+    joined = _strip_ksh_continuations(text)
+    match = re.search(rf'(?m)^\s*typeset\s+{re.escape(var_name)}="([^"]+)"', joined)
+    if not match:
+        raise ValueError(f'missing `typeset {var_name}="..."` in ksh script')
+    return match.group(1).split()
+
+
+def _run_zfs_set_matrix(
+    cli: Path, zfs_src: Path, pool_img: Path, work_dir: Path
+) -> tuple[list[CaseResult], list[str]]:
+    results: list[CaseResult] = []
+    missing_props: list[str] = []
+    env = {
+        "TESTPOOL": "tank",
+        "TESTCTR": "ctr",
+        "TESTFS": "fs",
+        "TESTDIR": "/tmp",
+    }
+
+    # 1. zfs_set_001_neg.ksh: invalid values for dataset properties must fail.
+    rel_001 = "tests/zfs-tests/tests/functional/cli_root/zfs_set/zfs_set_001_neg.ksh"
+    text_001 = (zfs_src / rel_001).read_text(encoding="utf-8")
+    props_001 = [*_extract_ksh_set_a_args(text_001, "props"), "zoned"]
+    vals_001 = _extract_ksh_set_a_args(text_001, "values")
+    iso_001 = _copy_pool_img(pool_img, work_dir, "zfs_set_001_neg")
+    for prop in props_001:
+        for val in vals_001:
+            sub_val = _substitute_ksh_vars(val, env)
+            proc = _run_cli(cli, ["zfs", "set", f"{prop}={sub_val}", str(iso_001), "tank"])
+            cid = f"cli_root/zfs_set/zfs_set_001_neg::{_slug(prop)}:{_slug(val)}"
+            if proc.returncode != 0:
+                results.append(CaseResult(cid, "cli_root/zfs_set", rel_001, "pass"))
+            else:
+                results.append(
+                    CaseResult(
+                        cid,
+                        "cli_root/zfs_set",
+                        rel_001,
+                        "fail",
+                        f"invalid zfs set `{prop}={sub_val}` unexpectedly returned rc=0",
+                    )
+                )
+                shutil.copyfile(pool_img, iso_001)
+    for val in ("32768K", "128B"):
+        proc = _run_cli(cli, ["zfs", "set", f"recordsize={val}", str(iso_001), "tank"])
+        cid = f"cli_root/zfs_set/zfs_set_001_neg::recordsize:{_slug(val)}"
+        if proc.returncode != 0:
+            results.append(CaseResult(cid, "cli_root/zfs_set", rel_001, "pass"))
+        else:
+            results.append(
+                CaseResult(
+                    cid,
+                    "cli_root/zfs_set",
+                    rel_001,
+                    "fail",
+                    f"invalid zfs set `recordsize={val}` unexpectedly returned rc=0",
+                )
+            )
+            shutil.copyfile(pool_img, iso_001)
+
+    # 2. zfs_set_002_neg.ksh: invalid flags/empty values must fail.
+    rel_002 = "tests/zfs-tests/tests/functional/cli_root/zfs_set/zfs_set_002_neg.ksh"
+    text_002 = (zfs_src / rel_002).read_text(encoding="utf-8")
+    editable_props = [*_extract_ksh_set_a_args(text_002, "editable_props"), "zoned"]
+    iso_002 = _copy_pool_img(pool_img, work_dir, "zfs_set_002_neg")
+    for badarg in ("", "-", "-?"):
+        for prop in editable_props:
+            argv = ["zfs", "set"]
+            if badarg:
+                argv.append(badarg)
+            argv.extend([f"{prop}=", str(iso_002), "tank"])
+            proc = _run_cli(cli, argv)
+            cid = f"cli_root/zfs_set/zfs_set_002_neg::{_slug(badarg)}:{_slug(prop)}"
+            if proc.returncode != 0:
+                results.append(CaseResult(cid, "cli_root/zfs_set", rel_002, "pass"))
+            else:
+                results.append(
+                    CaseResult(
+                        cid,
+                        "cli_root/zfs_set",
+                        rel_002,
+                        "fail",
+                        f"bad zfs set `{badarg} {prop}=` returned rc=0",
+                    )
+                )
+                shutil.copyfile(pool_img, iso_002)
+
+    # 3. ro_props_001_pos.ksh: read-only dataset properties must reject writes.
+    rel_ro = "tests/zfs-tests/tests/functional/cli_root/zfs_set/ro_props_001_pos.ksh"
+    text_ro = (zfs_src / rel_ro).read_text(encoding="utf-8")
+    ro_props = _extract_ksh_string_var(text_ro, "ro_props")
+    ro_vals = _extract_ksh_set_a_args(text_ro, "values")
+    iso_ro = _copy_pool_img(pool_img, work_dir, "ro_props_001_pos")
+    for prop in ro_props:
+        for val in ro_vals:
+            sub_val = _substitute_ksh_vars(val, env)
+            proc = _run_cli(cli, ["zfs", "set", f"{prop}={sub_val}", str(iso_ro), "tank"])
+            cid = f"cli_root/zfs_set/ro_props_001_pos::{_slug(prop)}:{_slug(val)}"
+            if proc.returncode != 0:
+                results.append(CaseResult(cid, "cli_root/zfs_set", rel_ro, "pass"))
+            else:
+                results.append(
+                    CaseResult(
+                        cid,
+                        "cli_root/zfs_set",
+                        rel_ro,
+                        "fail",
+                        f"readonly dataset property `{prop}={sub_val}` unexpectedly returned rc=0",
+                    )
+                )
+                shutil.copyfile(pool_img, iso_ro)
+
+    # 4. compression_001_pos.ksh: positive compression round-trips (isolated copy per test).
+    rel_comp = "tests/zfs-tests/tests/functional/cli_root/zfs_set/compression_001_pos.ksh"
+    props_lib = (zfs_src / "tests/zfs-tests/include/properties.shlib").read_text(encoding="utf-8")
+    comp_vals = _extract_ksh_paren_array(props_lib, "compress_prop_vals")
+    for prop in ("compression", "compress"):
+        for val in comp_vals:
+            iso = _copy_pool_img(pool_img, work_dir, f"zfs_set_comp_{prop}_{val}")
+            proc_s = _run_cli(cli, ["zfs", "set", f"{prop}={val}", str(iso), "tank"])
+            cid = f"cli_root/zfs_set/compression_001_pos::{_slug(prop)}:{_slug(val)}"
+            if proc_s.returncode != 0:
+                detail = _first_err_line(proc_s)
+                if "unsupported dataset property" in detail:
+                    missing_props.append(f"zfs set {prop}")
+                    results.append(CaseResult(cid, "cli_root/zfs_set", rel_comp, "expected_gap", detail))
+                else:
+                    results.append(CaseResult(cid, "cli_root/zfs_set", rel_comp, "fail", detail))
+                continue
+            proc_g = _run_cli(cli, ["zfs", "get", "-H", "-o", "value,source", prop, str(iso), "tank"])
+            expected = f"{val}\tlocal"
+            got = proc_g.stdout.strip()
+            if proc_g.returncode == 0 and got == expected:
+                results.append(CaseResult(cid, "cli_root/zfs_set", rel_comp, "pass"))
+            else:
+                detail = (
+                    f"expected {expected!r}, got {got!r}"
+                    if proc_g.returncode == 0
+                    else _first_err_line(proc_g)
+                )
+                results.append(CaseResult(cid, "cli_root/zfs_set", rel_comp, "fail", detail))
+
+    # 5. onoffs_001_pos.ksh: positive boolean property round-trips (isolated copy per test).
+    rel_onoff = "tests/zfs-tests/tests/functional/cli_root/zfs_set/onoffs_001_pos.ksh"
+    text_onoff = (zfs_src / rel_onoff).read_text(encoding="utf-8")
+    onoff_props = [*_extract_ksh_set_a_args(text_onoff, "props"), "zoned"]
+    onoff_vals = _extract_ksh_set_a_args(text_onoff, "values")
+    for prop in onoff_props:
+        for val in onoff_vals:
+            iso = _copy_pool_img(pool_img, work_dir, f"zfs_set_onoff_{prop}_{val}")
+            proc_s = _run_cli(cli, ["zfs", "set", f"{prop}={val}", str(iso), "tank"])
+            cid = f"cli_root/zfs_set/onoffs_001_pos::{_slug(prop)}:{_slug(val)}"
+            if proc_s.returncode != 0:
+                detail = _first_err_line(proc_s)
+                if "unsupported dataset property" in detail:
+                    missing_props.append(f"zfs set {prop}")
+                    results.append(CaseResult(cid, "cli_root/zfs_set", rel_onoff, "expected_gap", detail))
+                else:
+                    results.append(CaseResult(cid, "cli_root/zfs_set", rel_onoff, "fail", detail))
+                continue
+            proc_g = _run_cli(cli, ["zfs", "get", "-H", "-o", "value,source", prop, str(iso), "tank"])
+            expected = f"{val}\tlocal"
+            got = proc_g.stdout.strip()
+            if proc_g.returncode == 0 and got == expected:
+                results.append(CaseResult(cid, "cli_root/zfs_set", rel_onoff, "pass"))
+            else:
+                detail = (
+                    f"expected {expected!r}, got {got!r}"
+                    if proc_g.returncode == 0
+                    else _first_err_line(proc_g)
+                )
+                results.append(CaseResult(cid, "cli_root/zfs_set", rel_onoff, "fail", detail))
+
+    # 6. user_property_001_pos.ksh deterministic boundary cases.
+    rel_up1 = "tests/zfs-tests/tests/functional/cli_root/zfs_set/user_property_001_pos.ksh"
+    max_name = "x:" + ("a" * 253)
+    iso_up1a = _copy_pool_img(pool_img, work_dir, "zfs_set_up1_max_name")
+    proc_s = _run_cli(cli, ["zfs", "set", f"{max_name}=too-long-property-name", str(iso_up1a), "tank"])
+    proc_g = _run_cli(cli, ["zfs", "get", "-H", "-o", "value,source", max_name, str(iso_up1a), "tank"])
+    cid_up1a = "cli_root/zfs_set/user_property_001_pos::max_name_255"
+    if proc_s.returncode == 0 and proc_g.returncode == 0 and proc_g.stdout.strip() == "too-long-property-name\tlocal":
+        results.append(CaseResult(cid_up1a, "cli_root/zfs_set", rel_up1, "pass"))
+    else:
+        results.append(
+            CaseResult(
+                cid_up1a,
+                "cli_root/zfs_set",
+                rel_up1,
+                "fail",
+                f"set={proc_s.returncode} get={proc_g.stdout.strip()!r} err={_first_err_line(proc_s)}",
+            )
+        )
+
+    iso_up1b = _copy_pool_img(pool_img, work_dir, "zfs_set_up1_max_val")
+    proc_s = _run_cli(cli, ["zfs", "set", f"too:long:property:value={'A' * 8191}", str(iso_up1b), "tank"])
+    cid_up1b = "cli_root/zfs_set/user_property_001_pos::max_value_8191"
+    if proc_s.returncode == 0:
+        proc_g = _run_cli(cli, ["zfs", "get", "-H", "-o", "value,source", "too:long:property:value", str(iso_up1b), "tank"])
+        if proc_g.returncode == 0 and proc_g.stdout.strip() == f"{'A' * 8191}\tlocal":
+            results.append(CaseResult(cid_up1b, "cli_root/zfs_set", rel_up1, "pass"))
+        else:
+            results.append(CaseResult(cid_up1b, "cli_root/zfs_set", rel_up1, "fail", _first_err_line(proc_g)))
+    else:
+        results.append(CaseResult(cid_up1b, "cli_root/zfs_set", rel_up1, "expected_gap", _first_err_line(proc_s)))
+        missing_props.append("zfs set userprop >1024B value")
+
+    # 7. user_property_003_neg.ksh deterministic negative cases.
+    rel_up3 = "tests/zfs-tests/tests/functional/cli_root/zfs_set/user_property_003_neg.ksh"
+    for label, prop_name, prop_val in (
+        ("name_256_too_long", "x:" + ("a" * 254), "too-long-property-name"),
+        ("value_8192_too_long", "too:long:property:value", "A" * 8192),
+        ("invalid_char_at", "foo@bar:baz", "val"),
+    ):
+        iso = _copy_pool_img(pool_img, work_dir, f"zfs_set_up3_{label}")
+        proc = _run_cli(cli, ["zfs", "set", f"{prop_name}={prop_val}", str(iso), "tank"])
+        cid = f"cli_root/zfs_set/user_property_003_neg::{label}"
+        if proc.returncode != 0:
+            results.append(CaseResult(cid, "cli_root/zfs_set", rel_up3, "pass"))
+        else:
+            results.append(
+                CaseResult(
+                    cid,
+                    "cli_root/zfs_set",
+                    rel_up3,
+                    "fail",
+                    f"invalid user property `{label}` unexpectedly returned rc=0",
+                )
+            )
+
+    return results, sorted(set(missing_props))
+
+
+def _run_zfs_inherit_matrix(
+    cli: Path, zfs_src: Path, pool_img: Path, work_dir: Path
+) -> tuple[list[CaseResult], list[str]]:
+    results: list[CaseResult] = []
+    missing_gaps: list[str] = []
+
+    # 1. zfs_inherit_001_neg.ksh: non-inheritable properties must fail.
+    rel_001 = "tests/zfs-tests/tests/functional/cli_root/zfs_inherit/zfs_inherit_001_neg.ksh"
+    text_001 = (zfs_src / rel_001).read_text(encoding="utf-8")
+    non_inheritable = _extract_ksh_string_var(text_001, "props_str")
+    iso_001 = _copy_pool_img(pool_img, work_dir, "zfs_inherit_001_neg")
+    for prop in non_inheritable:
+        proc = _run_cli(cli, ["zfs", "inherit", prop, str(iso_001), "tank"])
+        cid = f"cli_root/zfs_inherit/zfs_inherit_001_neg::{_slug(prop)}"
+        if proc.returncode != 0:
+            results.append(CaseResult(cid, "cli_root/zfs_inherit", rel_001, "pass"))
+        else:
+            results.append(
+                CaseResult(
+                    cid,
+                    "cli_root/zfs_inherit",
+                    rel_001,
+                    "fail",
+                    f"un-inheritable property `{prop}` unexpectedly returned rc=0",
+                )
+            )
+            shutil.copyfile(pool_img, iso_001)
+
+    # 2. zfs_inherit_002_neg.ksh: bad flags, invalid properties, missing dataset, too many args.
+    rel_002 = "tests/zfs-tests/tests/functional/cli_root/zfs_inherit/zfs_inherit_002_neg.ksh"
+    text_002 = (zfs_src / rel_002).read_text(encoding="utf-8")
+    badopts = _extract_ksh_set_a_args(text_002, "badopts")
+    props_002 = [*_extract_ksh_set_a_args(text_002, "props"), "zoned"]
+    illprops = _extract_ksh_set_a_args(text_002, "illprops")
+    iso_002 = _copy_pool_img(pool_img, work_dir, "zfs_inherit_002_neg")
+    for opt in badopts:
+        proc = _run_cli(cli, ["zfs", "inherit", opt, "compression", str(iso_002), "tank"])
+        cid = f"cli_root/zfs_inherit/zfs_inherit_002_neg::badopt:{_slug(opt)}"
+        if proc.returncode != 0:
+            results.append(CaseResult(cid, "cli_root/zfs_inherit", rel_002, "pass"))
+        else:
+            results.append(
+                CaseResult(cid, "cli_root/zfs_inherit", rel_002, "fail", f"bad opt `{opt}` returned rc=0")
+            )
+            shutil.copyfile(pool_img, iso_002)
+    for prop in illprops:
+        for tag, extra in (("plain", []), ("rec", ["-r"])):
+            proc = _run_cli(cli, ["zfs", "inherit", *extra, prop, str(iso_002), "tank"])
+            cid = f"cli_root/zfs_inherit/zfs_inherit_002_neg::illprop:{tag}:{_slug(prop)}"
+            if proc.returncode != 0:
+                results.append(CaseResult(cid, "cli_root/zfs_inherit", rel_002, "pass"))
+            else:
+                results.append(
+                    CaseResult(cid, "cli_root/zfs_inherit", rel_002, "fail", f"invalid prop `{prop}` ({tag}) returned rc=0")
+                )
+    for prop in props_002:
+        for tag, extra in (("plain", []), ("rec", ["-r"])):
+            proc = _run_cli(cli, ["zfs", "inherit", *extra, prop])
+            cid = f"cli_root/zfs_inherit/zfs_inherit_002_neg::missing_ds:{tag}:{_slug(prop)}"
+            if proc.returncode != 0:
+                results.append(CaseResult(cid, "cli_root/zfs_inherit", rel_002, "pass"))
+            else:
+                results.append(
+                    CaseResult(cid, "cli_root/zfs_inherit", rel_002, "fail", f"missing dataset `{prop}` ({tag}) returned rc=0")
+                )
+    idx = 0
+    while idx < len(props_002) - 1:
+        p1, p2 = props_002[idx], props_002[idx + 1]
+        for tag, extra in (("plain", []), ("rec", ["-r"])):
+            proc = _run_cli(cli, ["zfs", "inherit", *extra, p1, p2, str(iso_002), "tank"])
+            cid = f"cli_root/zfs_inherit/zfs_inherit_002_neg::too_many:{tag}:{_slug(p1)}_{_slug(p2)}"
+            if proc.returncode != 0:
+                results.append(CaseResult(cid, "cli_root/zfs_inherit", rel_002, "pass"))
+            else:
+                results.append(
+                    CaseResult(cid, "cli_root/zfs_inherit", rel_002, "fail", f"too many args `{p1} {p2}` ({tag}) returned rc=0")
+                )
+        idx += 2
+
+    # 3. zfs_inherit_003_pos.ksh: snapshot user-property inheritance probe (isolated copy).
+    rel_003 = "tests/zfs-tests/tests/functional/cli_root/zfs_inherit/zfs_inherit_003_pos.ksh"
+    iso_003 = _copy_pool_img(pool_img, work_dir, "zfs_inherit_003_pos")
+    proc_p = _run_cli(cli, ["zfs", "set", "com.curie:s=parent", str(iso_003), "tank"])
+    proc_sn = _run_cli(cli, ["zfs", "snapshot", str(iso_003), "tank@s1"])
+    proc_sg = _run_cli(cli, ["zfs", "get", "-H", "-o", "value,source", "com.curie:s", str(iso_003), "tank@s1"])
+    cid_003 = "cli_root/zfs_inherit/zfs_inherit_003_pos::snapshot_inherit"
+    if proc_p.returncode == 0 and proc_sn.returncode == 0 and proc_sg.returncode != 0 and "does not exist" in _first_err_line(proc_sg):
+        results.append(CaseResult(cid_003, "cli_root/zfs_inherit", rel_003, "expected_gap", _first_err_line(proc_sg)))
+        missing_gaps.append("zfs get <dataset@snap>")
+    elif proc_sg.returncode == 0 and proc_sg.stdout.strip() == "parent\tinherited from tank":
+        results.append(CaseResult(cid_003, "cli_root/zfs_inherit", rel_003, "pass"))
+    else:
+        results.append(CaseResult(cid_003, "cli_root/zfs_inherit", rel_003, "fail", _first_err_line(proc_sg)))
+
+    # 4. Persistent `zfs set` -> `zfs inherit` -> `zfs get` round-trips on isolated copies.
+    round_trips = (
+        ("compression", "lz4", "lz4\tlocal", "on\tdefault"),
+        ("atime", "off", "off\tlocal", "on\tdefault"),
+        ("readonly", "on", "on\tlocal", "off\tdefault"),
+        ("xattr", "sa", "sa\tlocal", "on\tdefault"),
+        ("mountpoint", "/custom", "/custom\tlocal", "/tank\tdefault"),
+        ("com.curie:tag", "alpha", "alpha\tlocal", "-\t-"),
+    )
+    for prop, set_val, expect_after_set, expect_after_inherit in round_trips:
+        iso = _copy_pool_img(pool_img, work_dir, f"zfs_inherit_rt_{prop}")
+        cid = f"cli_root/zfs_inherit/roundtrip::{_slug(prop)}"
+        p_set = _run_cli(cli, ["zfs", "set", f"{prop}={set_val}", str(iso), "tank"])
+        p_g1 = _run_cli(cli, ["zfs", "get", "-H", "-o", "value,source", prop, str(iso), "tank"])
+        p_inh = _run_cli(cli, ["zfs", "inherit", prop, str(iso), "tank"])
+        p_g2 = _run_cli(cli, ["zfs", "get", "-H", "-o", "value,source", prop, str(iso), "tank"])
+        if (
+            p_set.returncode == 0
+            and p_g1.returncode == 0
+            and p_g1.stdout.strip() == expect_after_set
+            and p_inh.returncode == 0
+            and p_g2.returncode == 0
+            and p_g2.stdout.strip() == expect_after_inherit
+        ):
+            results.append(CaseResult(cid, "cli_root/zfs_inherit", rel_003, "pass"))
+        else:
+            results.append(
+                CaseResult(
+                    cid,
+                    "cli_root/zfs_inherit",
+                    rel_003,
+                    "fail",
+                    f"set={p_set.returncode} g1={p_g1.stdout.strip()!r} inh={p_inh.returncode} g2={p_g2.stdout.strip()!r}",
+                )
+            )
+
+    return results, sorted(set(missing_gaps))
+
+
+def _run_zpool_set_pos(
+    cli: Path, zfs_src: Path, pool_img: Path, work_dir: Path
+) -> tuple[list[CaseResult], list[str]]:
+    results: list[CaseResult] = []
+    missing_gaps: list[str] = []
+
+    # 1. zpool_set_001_pos.ksh: no-arg invocation must exit 2 with "usage".
+    rel_001 = "tests/zfs-tests/tests/functional/cli_root/zpool_set/zpool_set_001_pos.ksh"
+    proc = _run_cli(cli, ["zpool", "set"])
+    combined = (proc.stdout or "") + (proc.stderr or "")
+    has_usage = "usage" in combined.lower()
+    cid_001 = "cli_root/zpool_set/zpool_set_001_pos::no_args_exit2_usage"
+    if proc.returncode == 2 and has_usage:
+        results.append(CaseResult(cid_001, "cli_root/zpool_set", rel_001, "pass"))
+    else:
+        results.append(
+            CaseResult(
+                cid_001,
+                "cli_root/zpool_set",
+                rel_001,
+                "fail",
+                f"expected rc=2 with usage, got rc={proc.returncode} has_usage={has_usage}",
+            )
+        )
+
+    # 2. zpool_set_clear_userprop.ksh: set then clear user property on isolated copy.
+    rel_clr = "tests/zfs-tests/tests/functional/cli_root/zpool_set/zpool_set_clear_userprop.ksh"
+    iso_clr = _copy_pool_img(pool_img, work_dir, "zpool_set_clear_userprop")
+    p_s1 = _run_cli(cli, ["zpool", "set", "cool:pool=hello", str(iso_clr)])
+    p_g1 = _run_cli(cli, ["zpool", "get", "-H", "-o", "value,source", "cool:pool", str(iso_clr)])
+    cid_clr_set = "cli_root/zpool_set/zpool_set_clear_userprop::set_cool_pool"
+    if p_s1.returncode == 0 and p_g1.returncode == 0 and p_g1.stdout.strip() == "hello\tlocal":
+        results.append(CaseResult(cid_clr_set, "cli_root/zpool_set", rel_clr, "pass"))
+    else:
+        results.append(
+            CaseResult(
+                cid_clr_set,
+                "cli_root/zpool_set",
+                rel_clr,
+                "fail",
+                f"set={p_s1.returncode} get={p_g1.stdout.strip()!r} err={_first_err_line(p_s1)}",
+            )
+        )
+    p_s2 = _run_cli(cli, ["zpool", "set", "cool:pool=", str(iso_clr)])
+    p_g2 = _run_cli(cli, ["zpool", "get", "-H", "-o", "value,source", "cool:pool", str(iso_clr)])
+    cid_clr_del = "cli_root/zpool_set/zpool_set_clear_userprop::clear_cool_pool"
+    if p_s2.returncode == 0 and p_g2.returncode == 0 and p_g2.stdout.strip() == "-\tdefault":
+        results.append(CaseResult(cid_clr_del, "cli_root/zpool_set", rel_clr, "pass"))
+    else:
+        results.append(
+            CaseResult(
+                cid_clr_del,
+                "cli_root/zpool_set",
+                rel_clr,
+                "fail",
+                f"expected '-\\tdefault', got {p_g2.stdout.strip()!r} (set rc={p_s2.returncode})",
+            )
+        )
+
+    # 3. user_property_001_pos.ksh deterministic boundary cases.
+    rel_up1 = "tests/zfs-tests/tests/functional/cli_root/zpool_set/user_property_001_pos.ksh"
+    max_name = "x:" + ("a" * 253)
+    iso_up1a = _copy_pool_img(pool_img, work_dir, "zpool_set_up1_max_name")
+    p_s = _run_cli(cli, ["zpool", "set", f"{max_name}=long-property-name", str(iso_up1a)])
+    p_g = _run_cli(cli, ["zpool", "get", "-H", "-o", "value,source", max_name, str(iso_up1a)])
+    cid_up1a = "cli_root/zpool_set/user_property_001_pos::max_name_255"
+    if p_s.returncode == 0 and p_g.returncode == 0 and p_g.stdout.strip() == "long-property-name\tlocal":
+        results.append(CaseResult(cid_up1a, "cli_root/zpool_set", rel_up1, "pass"))
+    else:
+        results.append(
+            CaseResult(
+                cid_up1a,
+                "cli_root/zpool_set",
+                rel_up1,
+                "fail",
+                f"set={p_s.returncode} get={p_g.stdout.strip()!r} err={_first_err_line(p_s)}",
+            )
+        )
+    iso_up1b = _copy_pool_img(pool_img, work_dir, "zpool_set_up1_max_val")
+    p_s = _run_cli(cli, ["zpool", "set", f"long:property:value={'A' * 8191}", str(iso_up1b)])
+    cid_up1b = "cli_root/zpool_set/user_property_001_pos::max_value_8191"
+    if p_s.returncode == 0:
+        p_g = _run_cli(cli, ["zpool", "get", "-H", "-o", "value,source", "long:property:value", str(iso_up1b)])
+        if p_g.returncode == 0 and p_g.stdout.strip() == f"{'A' * 8191}\tlocal":
+            results.append(CaseResult(cid_up1b, "cli_root/zpool_set", rel_up1, "pass"))
+        else:
+            results.append(CaseResult(cid_up1b, "cli_root/zpool_set", rel_up1, "fail", _first_err_line(p_g)))
+    else:
+        results.append(CaseResult(cid_up1b, "cli_root/zpool_set", rel_up1, "expected_gap", _first_err_line(p_s)))
+        missing_gaps.append("zpool set userprop >1024B value")
+
+    # 4. user_property_002_neg.ksh deterministic negative cases.
+    rel_up2 = "tests/zfs-tests/tests/functional/cli_root/zpool_set/user_property_002_neg.ksh"
+    for label, prop_name, prop_val in (
+        ("name_256_too_long", "x:" + ("a" * 254), "too-long-property-name"),
+        ("value_8192_too_long", "too:long:property:value", "A" * 8192),
+        ("invalid_char_at", "foo@bar:baz", "val"),
+    ):
+        iso = _copy_pool_img(pool_img, work_dir, f"zpool_set_up2_{label}")
+        proc = _run_cli(cli, ["zpool", "set", f"{prop_name}={prop_val}", str(iso)])
+        cid = f"cli_root/zpool_set/user_property_002_neg::{label}"
+        if proc.returncode != 0:
+            results.append(CaseResult(cid, "cli_root/zpool_set", rel_up2, "pass"))
+        else:
+            results.append(
+                CaseResult(
+                    cid,
+                    "cli_root/zpool_set",
+                    rel_up2,
+                    "fail",
+                    f"invalid pool user property `{label}` unexpectedly returned rc=0",
+                )
+            )
+
+    # 5. Native pool property persistent round-trips on isolated per-test copies.
+    native_rt = (
+        ("autoreplace", "on", "on\tlocal"),
+        ("autoexpand", "on", "on\tlocal"),
+        ("listsnapshots", "on", "on\tlocal"),
+        ("autotrim", "on", "on\tlocal"),
+        ("failmode", "continue", "continue\tlocal"),
+        ("comment", "curie-test", "curie-test\tlocal"),
+    )
+    for prop, val, expect in native_rt:
+        iso = _copy_pool_img(pool_img, work_dir, f"zpool_set_rt_{prop}")
+        cid = f"cli_root/zpool_set/roundtrip::{_slug(prop)}"
+        p_s = _run_cli(cli, ["zpool", "set", f"{prop}={val}", str(iso)])
+        p_g = _run_cli(cli, ["zpool", "get", "-H", "-o", "value,source", prop, str(iso)])
+        if p_s.returncode == 0 and p_g.returncode == 0 and p_g.stdout.strip() == expect:
+            results.append(CaseResult(cid, "cli_root/zpool_set", rel_001, "pass"))
+        else:
+            results.append(
+                CaseResult(
+                    cid,
+                    "cli_root/zpool_set",
+                    rel_001,
+                    "fail",
+                    f"set={p_s.returncode} get={p_g.stdout.strip()!r} err={_first_err_line(p_s)}",
+                )
+            )
+        if prop == "comment":
+            p_sc = _run_cli(cli, ["zpool", "set", "comment=", str(iso)])
+            p_gc = _run_cli(cli, ["zpool", "get", "-H", "-o", "value,source", "comment", str(iso)])
+            cid_c = "cli_root/zpool_set/roundtrip::comment_clear"
+            if p_sc.returncode == 0 and p_gc.returncode == 0 and p_gc.stdout.strip() == "-\tdefault":
+                results.append(CaseResult(cid_c, "cli_root/zpool_set", rel_001, "pass"))
+            else:
+                results.append(
+                    CaseResult(
+                        cid_c,
+                        "cli_root/zpool_set",
+                        rel_001,
+                        "fail",
+                        f"set={p_sc.returncode} get={p_gc.stdout.strip()!r} err={_first_err_line(p_sc)}",
+                    )
+                )
+
+    return results, sorted(set(missing_gaps))
+
+
 def _run_zpool_set_neg(cli: Path, zfs_src: Path, pool_img: Path) -> list[CaseResult]:
     results: list[CaseResult] = []
 
@@ -699,6 +1231,8 @@ def build_report(
                     f"failed to create synthetic pool with {cli}: {(proc.stderr or proc.stdout).strip()}"
                 )
 
+        work_dir = Path(tmp) / "isolated"
+        work_dir.mkdir()
         all_results: list[CaseResult] = []
         zdb_neg, _ = _run_zdb_args_neg(cli, zfs_src, img)
         zdb_pos, missing_zdb_flags = _run_zdb_args_pos(cli, zfs_src, img)
@@ -708,6 +1242,9 @@ def build_report(
         zpool_scrub_neg = _run_zpool_scrub_neg(cli, zfs_src)
         zpool_export_neg = _run_zpool_export_neg(cli, zfs_src, img)
         zpool_set_neg = _run_zpool_set_neg(cli, zfs_src, img)
+        zpool_set_pos, missing_zpool_set_gaps = _run_zpool_set_pos(cli, zfs_src, img, work_dir)
+        zfs_set_res, missing_zfs_set_props = _run_zfs_set_matrix(cli, zfs_src, img, work_dir)
+        zfs_inherit_res, missing_inherit_gaps = _run_zfs_inherit_matrix(cli, zfs_src, img, work_dir)
         zpool_import_neg = _run_zpool_import_neg(cli, zfs_src)
         zpool_list_neg = _run_zpool_list_neg(cli, zfs_src)
         zfs_snapshot_neg = _run_zfs_snapshot_neg(cli, zfs_src, img)
@@ -722,6 +1259,9 @@ def build_report(
         all_results.extend(zpool_scrub_neg)
         all_results.extend(zpool_export_neg)
         all_results.extend(zpool_set_neg)
+        all_results.extend(zpool_set_pos)
+        all_results.extend(zfs_set_res)
+        all_results.extend(zfs_inherit_res)
         all_results.extend(zpool_import_neg)
         all_results.extend(zpool_list_neg)
         all_results.extend(zfs_snapshot_neg)
@@ -769,6 +1309,18 @@ def build_report(
         prio = "P2" if "feature@" in prop else "P1"
         prioritized_gaps.append(
             {"name": prop, "priority": prio, "category": "zpool_property", "reason": "Referenced by zpool_get.cfg"}
+        )
+    for prop in missing_zfs_set_props:
+        prioritized_gaps.append(
+            {"name": prop, "priority": "P1", "category": "zfs_property", "reason": "Referenced by cli_root/zfs_set"}
+        )
+    for gap in missing_inherit_gaps:
+        prioritized_gaps.append(
+            {"name": gap, "priority": "P1", "category": "zfs_inherit", "reason": "Referenced by cli_root/zfs_inherit"}
+        )
+    for gap in missing_zpool_set_gaps:
+        prioritized_gaps.append(
+            {"name": gap, "priority": "P2", "category": "zpool_property", "reason": "Referenced by cli_root/zpool_set"}
         )
 
     return {
