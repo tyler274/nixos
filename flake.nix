@@ -488,6 +488,7 @@
         sprout-nixos-tool-elyld = cyreneSproutVerification.sproutNixosToolElyld;
         cyrene-zfs-provision = cyreneZfsProvision;
         curie-live-usb-oracle = curieLiveUsbOracle;
+        curie-browser-oracle = (import ./packages/curie-sandbox/browser-oracle.nix { lib = nixpkgs.lib; pkgs = pinnedPkgs; curieFirecracker = curieSandbox.curie-firecracker; }).curie-browser-oracle;
         cyrene-live-iso = self.nixosConfigurations.cyrene-live-usb.config.system.build.isoImage;
         elysian-realm = inputs.elysian-realm.packages.${system}.elysian-realm;
       };
@@ -602,6 +603,7 @@
           type = "app";
           program = "${curieAssuranceGate.curie-assurance-gate}/bin/curie-assurance-gate";
         };
+        curie-browser-oracle = { type = "app"; program = "${self.packages.${system}.curie-browser-oracle}/bin/curie-browser-oracle"; };
         cyrene-sprout-ovmf-test = {
           type = "app";
           program = "${cyreneSproutVerification.ovmfTest}/bin/cyrene-sprout-ovmf-test";
