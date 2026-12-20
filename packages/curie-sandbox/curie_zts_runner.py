@@ -1285,6 +1285,217 @@ def _run_zfs_list_matrix(cli: Path, zfs_src: Path, pool_img: Path, work_dir: Pat
     return results
 
 
+def _run_zfs_create_suite(cli: Path, zfs_src: Path, pool_img: Path, work_dir: Path) -> list[CaseResult]:
+    results: list[CaseResult] = []
+    iso = _copy_pool_img(pool_img, work_dir, "zfs_create_suite")
+    seed = _run_cli(cli, ["zfs", "create", str(iso), "tank/fs"])
+    if seed.returncode != 0:
+        results.append(
+            CaseResult(
+                "cli_root/zfs_create/roundtrip::seed_fs",
+                "cli_root/zfs_create",
+                "synthetic_pool_smoke",
+                "fail",
+                _first_err_line(seed),
+            )
+        )
+        return results
+    results.append(CaseResult("cli_root/zfs_create/roundtrip::seed_fs", "cli_root/zfs_create", "synthetic_pool_smoke", "pass"))
+
+    nested = _run_cli(cli, ["zfs", "create", str(iso), "tank/fs/nested"])
+    listed = _run_cli(cli, ["zfs", "list", "-H", "-r", "-s", "name", "-o", "name", str(iso)])
+    if nested.returncode == 0 and listed.returncode == 0 and listed.stdout.strip() == "tank\ntank/fs\ntank/fs/nested":
+        results.append(CaseResult("cli_root/zfs_create/roundtrip::nested_list", "cli_root/zfs_create", "synthetic_pool_smoke", "pass"))
+    else:
+        results.append(
+            CaseResult(
+                "cli_root/zfs_create/roundtrip::nested_list",
+                "cli_root/zfs_create",
+                "synthetic_pool_smoke",
+                "fail",
+                f"rc={nested.returncode} list={listed.stdout.strip()!r} err={_first_err_line(nested)}",
+            )
+        )
+
+    dup = _run_cli(cli, ["zfs", "create", str(iso), "tank/fs"])
+    results.append(
+        CaseResult("cli_root/zfs_create/roundtrip::duplicate_rejected", "cli_root/zfs_create", "synthetic_pool_smoke", "pass")
+        if dup.returncode != 0
+        else CaseResult("cli_root/zfs_create/roundtrip::duplicate_rejected", "cli_root/zfs_create", "synthetic_pool_smoke", "fail", "duplicate create returned rc=0")
+    )
+
+    zdb_chk = _run_cli(cli, ["zdb", "-bbcc", str(iso)])
+    results.append(
+        CaseResult("cli_root/zfs_create/roundtrip::zdb_bbcc", "cli_root/zfs_create", "synthetic_pool_smoke", "pass")
+        if zdb_chk.returncode == 0
+        else CaseResult("cli_root/zfs_create/roundtrip::zdb_bbcc", "cli_root/zfs_create", "synthetic_pool_smoke", "fail", _first_err_line(zdb_chk))
+    )
+
+    # 1. zfs_create_008_neg.ksh: malformed options & property combos (with and without -p).
+    rel_008 = "tests/zfs-tests/tests/functional/cli_root/zfs_create/zfs_create_008_neg.ksh"
+    text_008 = (zfs_src / rel_008).read_text(encoding="utf-8")
+    env_008 = {"TESTPOOL": "tank", "TESTFS1": "fs1", "VOLSIZE": "100m"}
+    args_008 = _extract_ksh_set_a_args(text_008, "args")
+    for entry in args_008:
+        substituted = _substitute_ksh_vars(entry, env_008)
+        tokens = shlex.split(substituted)
+        label = _slug(entry)
+        for suffix, prefix in (("plain", []), ("parents", ["-p"])):
+            proc = _run_cli(cli, ["zfs", "create", *prefix, *tokens, str(iso), "tank/fs1"])
+            cid = f"cli_root/zfs_create/zfs_create_008_neg::{suffix}:{label}"
+            if proc.returncode != 0:
+                results.append(CaseResult(cid, "cli_root/zfs_create", rel_008, "pass"))
+            else:
+                results.append(
+                    CaseResult(
+                        cid,
+                        "cli_root/zfs_create",
+                        rel_008,
+                        "fail",
+                        f"malformed zfs create ({suffix}) `{label}` returned rc=0",
+                    )
+                )
+
+    # 2. zfs_create_009_neg.ksh: invalid dataset names (with and without -p).
+    rel_009 = "tests/zfs-tests/tests/functional/cli_root/zfs_create/zfs_create_009_neg.ksh"
+    text_009 = (zfs_src / rel_009).read_text(encoding="utf-8")
+    env_009 = {
+        "TESTPOOL": "tank",
+        "TESTFS": "fs",
+        "TESTFS1": "fs1",
+        "BYND_MAX_NAME": "a" * 260,
+        "BYND_NEST_LIMIT": "/".join(["d"] * 60),
+    }
+    args_009 = ["tank", "tank/fs", *_extract_ksh_set_a_args(text_009, "args")]
+    # Characters/path components OpenZFS rejects in ZFS dataset names that moss-zfs-ioctl
+    # does not yet restrict (recorded honestly as expected_gap until hardened).
+    known_name_gaps = (
+        "$TESTPOOL/blah^blah",
+        "$TESTPOOL/blah%blah",
+        "$TESTPOOL/blah*blah",
+        "$TESTPOOL/.",
+        "$TESTPOOL/..",
+    )
+    for entry in args_009:
+        substituted = _substitute_ksh_vars(entry, env_009)
+        tokens = shlex.split(substituted)
+        label = _slug(entry)
+        for suffix, prefix in (("plain", []), ("parents", ["-p"])):
+            # Copy per plain case so MOS object exhaustion never masks an accepted invalid name.
+            case_img = _copy_pool_img(iso, work_dir, f"zfs_c009_{label}") if suffix == "plain" else iso
+            # Single-token entries are dataset names placed after `<pool.img>`.
+            argv = (
+                ["zfs", "create", *prefix, str(case_img), *tokens]
+                if len(tokens) == 1 and not tokens[0].startswith("-")
+                else ["zfs", "create", *prefix, *tokens[:-1], str(case_img), tokens[-1]]
+            )
+            proc = _run_cli(cli, argv)
+            cid = f"cli_root/zfs_create/zfs_create_009_neg::{suffix}:{label}"
+            if proc.returncode != 0:
+                results.append(CaseResult(cid, "cli_root/zfs_create", rel_009, "pass"))
+            elif entry in known_name_gaps:
+                results.append(
+                    CaseResult(
+                        cid,
+                        "cli_root/zfs_create",
+                        rel_009,
+                        "expected_gap",
+                        f"validate_zfs_name does not yet reject `{entry}`",
+                    )
+                )
+            else:
+                results.append(
+                    CaseResult(
+                        cid,
+                        "cli_root/zfs_create",
+                        rel_009,
+                        "fail",
+                        f"invalid zfs create ({suffix}) `{label}` returned rc=0",
+                    )
+                )
+    return results
+
+
+def _run_zfs_destroy_suite(cli: Path, zfs_src: Path, pool_img: Path, work_dir: Path) -> list[CaseResult]:
+    results: list[CaseResult] = []
+    iso = _copy_pool_img(pool_img, work_dir, "zfs_destroy_suite")
+    for argv in (
+        ["zfs", "create", str(iso), "tank/fs"],
+        ["zfs", "create", str(iso), "tank/fs/nested"],
+        ["zfs", "snapshot", str(iso), "tank/fs@s1"],
+    ):
+        proc = _run_cli(cli, argv)
+        if proc.returncode != 0:
+            results.append(
+                CaseResult(
+                    "cli_root/zfs_destroy/roundtrip::setup",
+                    "cli_root/zfs_destroy",
+                    "synthetic_pool_smoke",
+                    "fail",
+                    f"{' '.join(argv)} failed: {_first_err_line(proc)}",
+                )
+            )
+            return results
+
+    # 1. zfs_destroy_006_neg.ksh: malformed destroy invocations.
+    rel_006 = "tests/zfs-tests/tests/functional/cli_root/zfs_destroy/zfs_destroy_006_neg.ksh"
+    text_006 = (zfs_src / rel_006).read_text(encoding="utf-8")
+    env_006 = {"TESTPOOL": "tank", "TESTFS": "fs"}
+    for entry in _extract_ksh_set_a_args(text_006, "args"):
+        substituted = _substitute_ksh_vars(entry, env_006)
+        tokens = shlex.split(substituted)
+        label = _slug(entry)
+        flags = [t for t in tokens if t.startswith("-")]
+        pos = [t for t in tokens if not t.startswith("-")]
+        argv = ["zfs", "destroy", *flags, str(iso), *pos]
+        proc = _run_cli(cli, argv)
+        cid = f"cli_root/zfs_destroy/zfs_destroy_006_neg::{label}"
+        if proc.returncode != 0:
+            results.append(CaseResult(cid, "cli_root/zfs_destroy", rel_006, "pass"))
+        else:
+            results.append(
+                CaseResult(
+                    cid,
+                    "cli_root/zfs_destroy",
+                    rel_006,
+                    "fail",
+                    f"malformed zfs destroy `{label}` returned rc=0",
+                )
+            )
+
+    # 2. Positive teardown order + fail-closed guards.
+    guards = (
+        ("reject_parent_with_child", ["zfs", "destroy", str(iso), "tank/fs"], False),
+        ("destroy_nested", ["zfs", "destroy", str(iso), "tank/fs/nested"], True),
+        ("reject_parent_with_snap", ["zfs", "destroy", str(iso), "tank/fs"], False),
+        ("destroy_snap", ["zfs", "destroy", str(iso), "tank/fs@s1"], True),
+        ("destroy_empty_fs", ["zfs", "destroy", str(iso), "tank/fs"], True),
+    )
+    for label, argv, expect_ok in guards:
+        proc = _run_cli(cli, argv)
+        cid = f"cli_root/zfs_destroy/roundtrip::{label}"
+        ok = (proc.returncode == 0) if expect_ok else (proc.returncode != 0)
+        results.append(
+            CaseResult(cid, "cli_root/zfs_destroy", "synthetic_pool_smoke", "pass")
+            if ok
+            else CaseResult(cid, "cli_root/zfs_destroy", "synthetic_pool_smoke", "fail", f"rc={proc.returncode} err={_first_err_line(proc)}")
+        )
+
+    listed = _run_cli(cli, ["zfs", "list", "-H", "-t", "all", "-o", "name", str(iso)])
+    results.append(
+        CaseResult("cli_root/zfs_destroy/roundtrip::empty_after_destroy", "cli_root/zfs_destroy", "synthetic_pool_smoke", "pass")
+        if listed.returncode == 0 and listed.stdout.strip() == "tank"
+        else CaseResult("cli_root/zfs_destroy/roundtrip::empty_after_destroy", "cli_root/zfs_destroy", "synthetic_pool_smoke", "fail", f"list={listed.stdout.strip()!r}")
+    )
+    zdb_chk = _run_cli(cli, ["zdb", "-bbcc", str(iso)])
+    results.append(
+        CaseResult("cli_root/zfs_destroy/roundtrip::zdb_bbcc", "cli_root/zfs_destroy", "synthetic_pool_smoke", "pass")
+        if zdb_chk.returncode == 0
+        else CaseResult("cli_root/zfs_destroy/roundtrip::zdb_bbcc", "cli_root/zfs_destroy", "synthetic_pool_smoke", "fail", _first_err_line(zdb_chk))
+    )
+    return results
+
+
 def _run_zfs_get_depth_neg(cli: Path, zfs_src: Path, pool_img: Path) -> list[CaseResult]:
     rel = "tests/zfs-tests/tests/functional/cli_root/zfs_get/zfs_get_010_neg.ksh"
     text = (zfs_src / rel).read_text(encoding="utf-8")
@@ -1404,6 +1615,8 @@ def build_report(
         zpool_list_neg = _run_zpool_list_neg(cli, zfs_src)
         zpool_list_pos, missing_zpool_list_props = _run_zpool_list_pos(cli, zfs_src, img)
         zfs_list_res = _run_zfs_list_matrix(cli, zfs_src, img, work_dir)
+        zfs_create_res = _run_zfs_create_suite(cli, zfs_src, img, work_dir)
+        zfs_destroy_res = _run_zfs_destroy_suite(cli, zfs_src, img, work_dir)
         zfs_snapshot_neg = _run_zfs_snapshot_neg(cli, zfs_src, img)
         zfs_clone_neg = _run_zfs_clone_neg(cli, zfs_src, img)
         smoke_res = _run_core_cli_smoke(cli, img)
@@ -1425,6 +1638,8 @@ def build_report(
         all_results.extend(zpool_list_neg)
         all_results.extend(zpool_list_pos)
         all_results.extend(zfs_list_res)
+        all_results.extend(zfs_create_res)
+        all_results.extend(zfs_destroy_res)
         all_results.extend(zfs_snapshot_neg)
         all_results.extend(zfs_clone_neg)
         all_results.extend(smoke_res)
