@@ -107,6 +107,25 @@ class CurieZtsRunnerTests(unittest.TestCase):
         self.assertGreater(data["summary"]["passed"], 50)
         self.assertGreater(data["inventory"]["total_ksh_tests"], 1000)
         self.assertTrue(len(data["prioritized_gaps"]) >= 10)
+        cases = data["cases"]
+        summary = data["summary"]
+        self.assertEqual(len(cases), summary["total"])
+        self.assertEqual(sum(1 for v in cases.values() if v == "pass"), summary["passed"])
+        self.assertEqual(sum(1 for v in cases.values() if v == "fail"), summary["failed"])
+        self.assertEqual(sum(1 for v in cases.values() if v == "skip"), summary["skipped"])
+        self.assertEqual(
+            sum(1 for v in cases.values() if v == "expected_gap"),
+            summary["expected_gaps"],
+        )
+        self.assertEqual(
+            sorted(k for k, v in cases.items() if v == "fail"),
+            data["known_failures"],
+        )
+
+    def test_slug_is_injective_for_punctuation_tokens(self) -> None:
+        tokens = ["-%", "-*", "-=", "?", "*", "-", "empty", "", "a_b", "a-b", "a_5fb"]
+        slugs = [runner._slug(t) for t in tokens]
+        self.assertEqual(len(slugs), len(set(slugs)))
 
 
 if __name__ == "__main__":

@@ -185,7 +185,13 @@ def _run_cli(cli: Path, args: list[str], timeout: int = 15) -> subprocess.Comple
 
 
 def _slug(token: str) -> str:
-    return re.sub(r"[^a-zA-Z0-9_.-]+", "_", token).strip("_") or "empty"
+    """Injectively encode `token` into `[A-Za-z0-9._-]` so distinct args never collide."""
+    if not token:
+        return "_empty"
+    return "".join(
+        ch if ch.isascii() and (ch.isalnum() or ch in ".-") else "".join(f"_{b:02x}" for b in ch.encode("utf-8"))
+        for ch in token
+    )
 
 
 def _run_zdb_args_neg(cli: Path, zfs_src: Path, pool_img: Path) -> tuple[list[CaseResult], list[str]]:
@@ -382,6 +388,8 @@ def build_report(
         elif res.status == "expected_gap":
             summary["expected_gaps"] += 1
             bucket["expected_gaps"] += 1
+        if res.case_id in cases_map:
+            raise ValueError(f"duplicate case_id detected: {res.case_id}")
         cases_map[res.case_id] = res.status
 
     prioritized_gaps: list[dict[str, str]] = list(PRIORITIZED_MISSING_IOCTLS)
@@ -477,13 +485,14 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help="OpenZFS release version label",
     )
     parser.add_argument("--json-out", type=Path, default=None, help="Write full JSON verdict to file")
-    parser.add_argument(
+    ratchet_group = parser.add_mutually_exclusive_group()
+    ratchet_group.add_argument(
         "--check-ratchet",
         type=Path,
         default=None,
         help="Fail non-zero if any previously passing case regresses or unexpected failures appear",
     )
-    parser.add_argument(
+    ratchet_group.add_argument(
         "--update-ratchet",
         type=Path,
         default=None,
