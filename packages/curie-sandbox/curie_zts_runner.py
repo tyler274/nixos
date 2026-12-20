@@ -1941,6 +1941,229 @@ def _run_core_cli_smoke(cli: Path, pool_img: Path) -> list[CaseResult]:
     return results
 
 
+def _run_zpool_history_suite(cli: Path, zfs_src: Path, pool_img: Path) -> list[CaseResult]:
+    results: list[CaseResult] = []
+    # 1. zpool_history_001_neg.ksh: reject invalid flags / non-existent pools / datasets.
+    rel_001 = "tests/zfs-tests/tests/functional/cli_root/zpool_history/zpool_history_001_neg.ksh"
+    text_001 = (zfs_src / rel_001).read_text(encoding="utf-8")
+    env = {
+        "TESTPOOL": "tank",
+        "TESTCTR": "ctr",
+        "TESTVOL": "vol",
+        "snap": "tank/fs@snap",
+        "clone": "tank/clone",
+    }
+    for entry in _extract_ksh_set_a_args(text_001, "neg_opt"):
+        sub = _substitute_ksh_vars(entry, env)
+        tokens = shlex.split(sub)
+        argv = ["zpool", "history", *tokens]
+        # Replace bare `$TESTPOOL` with a nonexistent pool token only when testing bad options;
+        # dataset/pool-name entries stay verbatim so non-existent paths must fail.
+        if "tank" in tokens:
+            argv = ["zpool", "history", *[str(pool_img) if t == "tank" else t for t in tokens]]
+        proc = _run_cli(cli, argv)
+        cid = f"cli_root/zpool_history/zpool_history_001_neg::{_slug(entry)}"
+        results.append(
+            CaseResult(cid, "cli_root/zpool_history", rel_001, "pass")
+            if proc.returncode != 0
+            else CaseResult(cid, "cli_root/zpool_history", rel_001, "fail", f"rc=0 for {entry!r}")
+        )
+
+    # 2. zpool_history_002_pos.ksh: all `-i` / `-l` flag combinations succeed.
+    rel_002 = "tests/zfs-tests/tests/functional/cli_root/zpool_history/zpool_history_002_pos.ksh"
+    text_002 = (zfs_src / rel_002).read_text(encoding="utf-8")
+    m = re.search(r'(?m)^options="([^"]+)"', text_002)
+    opts = m.group(1).split() if m else ["-i", "-l", "-il", "-li", "-lil", "-ili", "-lli", "-iill", "-liil"]
+    for opt in opts:
+        proc = _run_cli(cli, ["zpool", "history", opt, str(pool_img)])
+        cid = f"cli_root/zpool_history/zpool_history_002_pos::{_slug(opt)}"
+        results.append(
+            CaseResult(cid, "cli_root/zpool_history", rel_002, "pass")
+            if proc.returncode == 0 and "History for 'tank':" in proc.stdout
+            else CaseResult(cid, "cli_root/zpool_history", rel_002, "fail", f"rc={proc.returncode} err={_first_err_line(proc)}")
+        )
+    return results
+
+
+def _run_zfs_holds_suite(cli: Path, pool_img: Path, work_dir: Path) -> list[CaseResult]:
+    results: list[CaseResult] = []
+    iso = _copy_pool_img(pool_img, work_dir, "zfs_holds_suite")
+    steps: tuple[tuple[str, list[str], bool], ...] = (
+        ("setup_fs", ["zfs", "create", str(iso), "tank/hfs"], False),
+        ("setup_snap", ["zfs", "snapshot", str(iso), "tank/hfs@s1"], False),
+        ("bad_tag_rejected", ["zfs", "hold", "bad/tag", str(iso), "tank/hfs@s1"], True),
+        ("missing_snap_rejected", ["zfs", "hold", "t1", str(iso), "tank/hfs@missing"], True),
+        ("release_missing_rejected", ["zfs", "release", "t1", str(iso), "tank/hfs@s1"], True),
+        ("hold_tag1", ["zfs", "hold", "tag1", str(iso), "tank/hfs@s1"], False),
+        ("dup_hold_rejected", ["zfs", "hold", "tag1", str(iso), "tank/hfs@s1"], True),
+        ("hold_tag2", ["zfs", "hold", "tag2", str(iso), "tank/hfs@s1"], False),
+        ("destroy_blocked_2", ["zfs", "destroy", str(iso), "tank/hfs@s1"], True),
+        ("zdb_held", ["zdb", "-bbcc", str(iso)], False),
+        ("release_tag1", ["zfs", "release", "tag1", str(iso), "tank/hfs@s1"], False),
+        ("destroy_blocked_1", ["zfs", "destroy", str(iso), "tank/hfs@s1"], True),
+        ("release_tag2", ["zfs", "release", "tag2", str(iso), "tank/hfs@s1"], False),
+        ("destroy_after_release", ["zfs", "destroy", str(iso), "tank/hfs@s1"], False),
+        ("zdb_after_destroy", ["zdb", "-bbcc", str(iso)], False),
+    )
+    for label, argv, expect_fail in steps:
+        proc = _run_cli(cli, argv)
+        ok = (proc.returncode != 0) if expect_fail else (proc.returncode == 0)
+        cid = f"cli_root/zfs_holds/roundtrip::{label}"
+        results.append(
+            CaseResult(cid, "cli_root/zfs_holds", "synthetic_pool_smoke", "pass")
+            if ok
+            else CaseResult(cid, "cli_root/zfs_holds", "synthetic_pool_smoke", "fail", f"rc={proc.returncode} err={_first_err_line(proc)}")
+        )
+        if label == "hold_tag2":
+            listed = _run_cli(cli, ["zfs", "holds", "-H", str(iso), "tank/hfs@s1"])
+            lns = [ln.strip() for ln in listed.stdout.splitlines() if ln.strip()]
+            ok_list = (
+                listed.returncode == 0
+                and len(lns) == 2
+                and lns[0].startswith("tank/hfs@s1\ttag1\t")
+                and lns[1].startswith("tank/hfs@s1\ttag2\t")
+            )
+            results.append(
+                CaseResult("cli_root/zfs_holds/roundtrip::holds_list_two", "cli_root/zfs_holds", "synthetic_pool_smoke", "pass")
+                if ok_list
+                else CaseResult("cli_root/zfs_holds/roundtrip::holds_list_two", "cli_root/zfs_holds", "synthetic_pool_smoke", "fail", f"out={listed.stdout!r}")
+            )
+        if label == "release_tag2":
+            listed = _run_cli(cli, ["zfs", "holds", "-H", str(iso), "tank/hfs@s1"])
+            results.append(
+                CaseResult("cli_root/zfs_holds/roundtrip::holds_list_empty", "cli_root/zfs_holds", "synthetic_pool_smoke", "pass")
+                if listed.returncode == 0 and listed.stdout.strip() == ""
+                else CaseResult("cli_root/zfs_holds/roundtrip::holds_list_empty", "cli_root/zfs_holds", "synthetic_pool_smoke", "fail", f"out={listed.stdout!r}")
+            )
+    return results
+
+
+def _run_zfs_list_extra_suite(cli: Path, zfs_src: Path, pool_img: Path, work_dir: Path) -> list[CaseResult]:
+    results: list[CaseResult] = []
+    iso = _copy_pool_img(pool_img, work_dir, "zfs_list_extra")
+    # Seed 5 datasets covering uppercase-before-lowercase C-locale sorting from zfs_list_002_pos.ksh
+    # plus 1 snapshot (stays within moss-zfs's current 96-object single-level MOS meta_dnode ceiling).
+    seed_names = ["Apple", "Banana", "Carrot", "Orange", "apple"]
+    for name in seed_names:
+        proc = _run_cli(cli, ["zfs", "create", str(iso), f"tank/{name}"])
+        if proc.returncode != 0:
+            results.append(
+                CaseResult("cli_user/zfs_list/setup", "cli_user/zfs_list", "synthetic_pool_smoke", "fail", _first_err_line(proc))
+            )
+            return results
+    proc = _run_cli(cli, ["zfs", "snapshot", str(iso), "tank/Apple@snap"])
+    if proc.returncode != 0:
+        results.append(
+            CaseResult("cli_user/zfs_list/setup", "cli_user/zfs_list", "synthetic_pool_smoke", "fail", _first_err_line(proc))
+        )
+        return results
+
+    # 1. zfs_list_001_pos.ksh: valid option combos crossed with depth_options (-d 0/1/2/4/32)
+    #    and parseable (-p) / type (-t all) variants.
+    rel_001 = "tests/zfs-tests/tests/functional/cli_user/zfs_list/zfs_list_001_pos.ksh"
+    base_forms = [
+        [],
+        ["-r"],
+        ["-H"],
+        ["-rH"],
+        ["-Hr"],
+        ["-o", "name"],
+        ["-r", "-o", "name"],
+        ["-H", "-o", "name"],
+        ["-rH", "-o", "name"],
+        ["-Hr", "-o", "name"],
+        ["-p", "-o", "name,used,refer"],
+        ["-H", "-t", "all", "-o", "name"],
+        ["-H", "-t", "snapshot", "-o", "name"],
+        ["-H", "-t", "filesystem", "-s", "name", "-o", "name"],
+        ["-H", "-t", "filesystem", "-S", "name", "-o", "name"],
+        ["-H", "-p", "-t", "all", "-s", "creation", "-o", "name,creation"],
+        ["-H", "-p", "-t", "all", "-S", "used", "-o", "name,used"],
+    ]
+    depths = [[], ["-d", "0"], ["-d", "1"], ["-d", "2"], ["-d", "4"], ["-d", "32"]]
+    for d_idx, d_flags in enumerate(depths):
+        d_label = "none" if not d_flags else f"d{d_flags[1]}"
+        for f_idx, flags in enumerate(base_forms):
+            # Deduplicate `-r` with `-d` only by running them as upstream does.
+            argv = ["zfs", "list", *d_flags, *flags, str(iso)]
+            proc = _run_cli(cli, argv)
+            cid = f"cli_user/zfs_list/zfs_list_001_pos::{d_label}:f{f_idx}_{_slug('_'.join(flags) or 'default')}"
+            results.append(
+                CaseResult(cid, "cli_user/zfs_list", rel_001, "pass")
+                if proc.returncode == 0
+                else CaseResult(cid, "cli_user/zfs_list", rel_001, "fail", f"rc={proc.returncode} err={_first_err_line(proc)}")
+            )
+
+    # 2. zfs_list_002_pos.ksh: C-locale name sorting ascending & descending (and with -d 1).
+    rel_002 = "tests/zfs-tests/tests/functional/cli_user/zfs_list/zfs_list_002_pos.ksh"
+    want_asc = ["tank", *[f"tank/{n}" for n in sorted(seed_names)]]
+    want_desc = list(reversed(want_asc))
+    for label, flags, want in (
+        ("name_asc", ["-H", "-d", "1", "-t", "filesystem", "-s", "name", "-o", "name"], want_asc),
+        ("name_desc", ["-H", "-d", "1", "-t", "filesystem", "-S", "name", "-o", "name"], want_desc),
+        ("name_asc_all", ["-H", "-r", "-t", "filesystem", "-s", "name", "-o", "name"], sorted(["tank", *[f"tank/{n}" for n in seed_names]])),
+        ("snap_only", ["-H", "-r", "-t", "snapshot", "-o", "name"], ["tank/Apple@snap"]),
+        ("d0_root_only", ["-H", "-d", "0", "-t", "filesystem", "-o", "name"], ["tank"]),
+        ("all_with_snap", ["-H", "-r", "-t", "all", "-s", "name", "-o", "name"], sorted(["tank", "tank/Apple@snap", *[f"tank/{n}" for n in seed_names]])),
+    ):
+        proc = _run_cli(cli, ["zfs", "list", *flags, str(iso)])
+        got = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
+        cid = f"cli_user/zfs_list/zfs_list_002_pos::{label}"
+        results.append(
+            CaseResult(cid, "cli_user/zfs_list", rel_002, "pass")
+            if proc.returncode == 0 and got == want
+            else CaseResult(cid, "cli_user/zfs_list", rel_002, "fail", f"got={got!r} want={want!r}")
+        )
+
+    # 3. zfs_list_004_neg.ksh: non-existent datasets and non-ZFS paths rejected.
+    rel_004 = "tests/zfs-tests/tests/functional/cli_user/zfs_list/zfs_list_004_neg.ksh"
+    bad_paths = [
+        "tank/NONEXISTFS",
+        "tank/fs/NONEXISTFS",
+        "/nonexist/NONEXISTFS",
+        "/devices",
+        "/tmp",
+        "./../devices",
+        "./../tmp",
+    ]
+    for path in bad_paths:
+        for suffix, flags in (("plain", []), ("recursive", ["-r"])):
+            proc = _run_cli(cli, ["zfs", "list", *flags, path])
+            cid = f"cli_user/zfs_list/zfs_list_004_neg::{suffix}:{_slug(path)}"
+            results.append(
+                CaseResult(cid, "cli_user/zfs_list", rel_004, "pass")
+                if proc.returncode != 0
+                else CaseResult(cid, "cli_user/zfs_list", rel_004, "fail", f"rc=0 for {path!r}")
+            )
+    return results
+
+
+def _run_zdb_new_flag_checks(cli: Path, pool_img: Path) -> list[CaseResult]:
+    checks = (
+        ("flag_A", ["zdb", "-A", str(pool_img)], "Dataset tank"),
+        ("flag_D", ["zdb", "-D", str(pool_img)], "no DDT entries"),
+        ("flag_G", ["zdb", "-G", str(pool_img)], "ZFS_DBGMSG (no entries)"),
+        ("flag_Y", ["zdb", "-Y", str(pool_img)], "Dataset tank"),
+        ("flag_i", ["zdb", "-i", str(pool_img)], "no active intent log"),
+        ("flag_y", ["zdb", "-y", str(pool_img)], "metaslab_verify: ok"),
+        ("flag_m_A", ["zdb", "-m", "-A", str(pool_img)], "metaslab_shift="),
+        ("flag_m_Y", ["zdb", "-m", "-Y", str(pool_img)], "metaslab_shift="),
+        ("flag_l_A", ["zdb", "-l", "-A", str(pool_img)], "pool_guid"),
+        ("flag_l_Aqu", ["zdb", "-l", "-Aqu", str(pool_img)], ""),
+    )
+    results: list[CaseResult] = []
+    for label, argv, expect in checks:
+        proc = _run_cli(cli, argv)
+        cid = f"cli_root/zdb/new_flags::{label}"
+        ok = proc.returncode == 0 and (expect == "" or expect in proc.stdout)
+        results.append(
+            CaseResult(cid, "cli_root/zdb", "synthetic_pool_smoke", "pass")
+            if ok
+            else CaseResult(cid, "cli_root/zdb", "synthetic_pool_smoke", "fail", f"rc={proc.returncode} out={proc.stdout[:80]!r} err={_first_err_line(proc)}")
+        )
+    return results
+
+
 def build_report(
     cli: Path,
     zfs_src: Path,
@@ -1964,6 +2187,7 @@ def build_report(
         zdb_neg, _ = _run_zdb_args_neg(cli, zfs_src, img)
         zdb_pos, missing_zdb_flags = _run_zdb_args_pos(cli, zfs_src, img)
         zdb_flags = _run_zdb_flag_checks(cli, img)
+        zdb_new_flags = _run_zdb_new_flag_checks(cli, img)
         zfs_get_res, missing_get_opts, missing_get_props = _run_zfs_get_matrix(cli, zfs_src, img)
         zfs_get_depth_neg = _run_zfs_get_depth_neg(cli, zfs_src, img)
         zpool_get_res, missing_zpool_get_props = _run_zpool_get_matrix(cli, zfs_src, img)
@@ -1986,11 +2210,15 @@ def build_report(
         zfs_clone_neg = _run_zfs_clone_neg(cli, zfs_src, img)
         zfs_clone_extra = _run_zfs_clone_extra_suite(cli, img, work_dir)
         zfs_promote_res = _run_zfs_promote_suite(cli, zfs_src, img, work_dir)
+        zpool_history_res = _run_zpool_history_suite(cli, zfs_src, img)
+        zfs_holds_res = _run_zfs_holds_suite(cli, img, work_dir)
+        zfs_list_extra = _run_zfs_list_extra_suite(cli, zfs_src, img, work_dir)
         smoke_res = _run_core_cli_smoke(cli, img)
 
         all_results.extend(zdb_neg)
         all_results.extend(zdb_pos)
         all_results.extend(zdb_flags)
+        all_results.extend(zdb_new_flags)
         all_results.extend(zfs_get_res)
         all_results.extend(zfs_get_depth_neg)
         all_results.extend(zpool_get_res)
@@ -2013,6 +2241,9 @@ def build_report(
         all_results.extend(zfs_clone_neg)
         all_results.extend(zfs_clone_extra)
         all_results.extend(zfs_promote_res)
+        all_results.extend(zpool_history_res)
+        all_results.extend(zfs_holds_res)
+        all_results.extend(zfs_list_extra)
         all_results.extend(smoke_res)
 
     summary = {"passed": 0, "failed": 0, "skipped": 0, "expected_gaps": 0, "total": len(all_results)}
