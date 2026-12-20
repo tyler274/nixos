@@ -109,6 +109,35 @@
         "type": "github"
       }
     },
+    "elysian-realm": {
+      "inputs": {
+        "elyld": [
+          "elyld"
+        ],
+        "lanzaboote": [
+          "lanzaboote"
+        ],
+        "nixpkgs": [
+          "nixpkgs"
+        ],
+        "sprout": [
+          "sprout"
+        ]
+      },
+      "locked": {
+        "lastModified": 1797766409,
+        "narHash": "sha256-B2luhtUCXYn0ds/Zr5Q/v8ztJcz9IhNy6oL5WfurwNY=",
+        "owner": "tyler274",
+        "repo": "elysian-realm",
+        "rev": "52d539d4fe6a7be4dd98b9f8053ada4bb049c0d3",
+        "type": "github"
+      },
+      "original": {
+        "owner": "tyler274",
+        "repo": "elysian-realm",
+        "type": "github"
+      }
+    },
     "flake-compat": {
       "flake": false,
       "locked": {
@@ -514,6 +543,7 @@
         "aagl": "aagl",
         "elyld": "elyld",
         "elymalloc": "elymalloc",
+        "elysian-realm": "elysian-realm",
         "hermes-agent": "hermes-agent",
         "home-manager": "home-manager_2",
         "kde-wayland-agent-tools": "kde-wayland-agent-tools",

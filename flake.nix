@@ -91,6 +91,15 @@
       url = "github:tyler274/ungate";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    # Elysian-Realm OS stack CLI, LiveUSB builder, declarative ZFS provisioner,
+    # and NixOS/Elysia tooling.
+    elysian-realm = {
+      url = "github:tyler274/elysian-realm";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.lanzaboote.follows = "lanzaboote";
+      inputs.sprout.follows = "sprout";
+      inputs.elyld.follows = "elyld";
+    };
   };
 
   outputs =
@@ -478,6 +487,7 @@
         cyrene-zfs-provision = cyreneZfsProvision;
         curie-live-usb-oracle = curieLiveUsbOracle;
         cyrene-live-iso = self.nixosConfigurations.cyrene-live-usb.config.system.build.isoImage;
+        elysian-realm = inputs.elysian-realm.packages.${system}.elysian-realm;
       };
 
       checks.${system} = {
@@ -594,6 +604,7 @@
           type = "app";
           program = "${cyreneSproutVerification.ovmfTest}/bin/cyrene-sprout-ovmf-test";
         };
+        elysian-realm = inputs.elysian-realm.apps.${system}.elysian-realm;
       };
 
       nixosConfigurations = {
