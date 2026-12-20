@@ -6,8 +6,8 @@
     "suite_count": 181
   },
   "summary": {
-    "passed": 284,
-    "failed": 4,
+    "passed": 288,
+    "failed": 0,
     "skipped": 0,
     "expected_gaps": 92,
     "total": 380
@@ -28,8 +28,8 @@
       "total": 50
     },
     "cli_root/zpool_get": {
-      "passed": 21,
-      "failed": 3,
+      "passed": 24,
+      "failed": 0,
       "skipped": 0,
       "expected_gaps": 53,
       "total": 77
@@ -77,8 +77,8 @@
       "total": 5
     },
     "cli_root/zfs_snapshot": {
-      "passed": 17,
-      "failed": 1,
+      "passed": 18,
+      "failed": 0,
       "skipped": 0,
       "expected_gaps": 0,
       "total": 18
@@ -105,12 +105,7 @@
       "total": 1
     }
   },
-  "known_failures": [
-    "cli_root/zfs_snapshot/zfs_snapshot_001_neg::_40_24TESTSNAP",
-    "cli_root/zpool_get/zpool_get_001_pos::no_args_exit2_usage",
-    "cli_root/zpool_get/zpool_get_004_neg::bootfs_2cbootfs_20_24TESTPOOL",
-    "cli_root/zpool_get/zpool_get_004_neg::name_20_24TESTPOOL"
-  ],
+  "known_failures": [],
   "cases": {
     "cli_root/zdb/smoke::bbcc": "pass",
     "cli_root/zdb/smoke::label_json": "pass",
@@ -282,7 +277,7 @@
     "cli_root/zfs_snapshot/zfs_snapshot_001_neg::_24TESTPOOL_2f_2f_24TESTVOL_40_24TESTSNAP": "pass",
     "cli_root/zfs_snapshot/zfs_snapshot_001_neg::_2f_24TESTPOOL_2f_24TESTFS_40_24TESTSNAP": "pass",
     "cli_root/zfs_snapshot/zfs_snapshot_001_neg::_2f_24TESTPOOL_2f_24TESTVOL_40_24TESTSNAP": "pass",
-    "cli_root/zfs_snapshot/zfs_snapshot_001_neg::_40_24TESTSNAP": "fail",
+    "cli_root/zfs_snapshot/zfs_snapshot_001_neg::_40_24TESTSNAP": "pass",
     "cli_root/zfs_snapshot/zfs_snapshot_001_neg::blah_2fblah_40_24TESTSNAP": "pass",
     "cli_root/zpool_export/zpool_export_003_neg::-QWERTYUIO_20_24TESTPOOL": "pass",
     "cli_root/zpool_export/zpool_export_003_neg::-_3f_20_24TESTPOOL": "pass",
@@ -349,7 +344,7 @@
     "cli_root/zpool_get/zpool_get.cfg::prop:readonly": "pass",
     "cli_root/zpool_get/zpool_get.cfg::prop:size": "pass",
     "cli_root/zpool_get/zpool_get.cfg::prop:version": "pass",
-    "cli_root/zpool_get/zpool_get_001_pos::no_args_exit2_usage": "fail",
+    "cli_root/zpool_get/zpool_get_001_pos::no_args_exit2_usage": "pass",
     "cli_root/zpool_get/zpool_get_004_neg::--_24TESTPOOL": "pass",
     "cli_root/zpool_get/zpool_get_004_neg::-o_20name_3dgetsubopt_20allocated_20_24TESTPOOL": "pass",
     "cli_root/zpool_get/zpool_get_004_neg::-v_20_24TESTPOOL": "pass",
@@ -357,10 +352,10 @@
     "cli_root/zpool_get/zpool_get_004_neg::_24TESTPOOL_20rubbish": "pass",
     "cli_root/zpool_get/zpool_get_004_neg::all_20all": "pass",
     "cli_root/zpool_get/zpool_get_004_neg::bootfs_20_24TESTPOOL_40": "pass",
-    "cli_root/zpool_get/zpool_get_004_neg::bootfs_2cbootfs_20_24TESTPOOL": "fail",
+    "cli_root/zpool_get/zpool_get_004_neg::bootfs_2cbootfs_20_24TESTPOOL": "pass",
     "cli_root/zpool_get/zpool_get_004_neg::bootfs_2cdelegation_20_24TESTPOOL": "pass",
     "cli_root/zpool_get/zpool_get_004_neg::delegation_20_24TESTPOOL_40": "pass",
-    "cli_root/zpool_get/zpool_get_004_neg::name_20_24TESTPOOL": "fail",
+    "cli_root/zpool_get/zpool_get_004_neg::name_20_24TESTPOOL": "pass",
     "cli_root/zpool_get/zpool_get_004_neg::nosuchproperty_20_24TESTPOOL": "pass",
     "cli_root/zpool_get/zpool_get_004_neg::t_25d_25s": "pass",
     "cli_root/zpool_get/zpool_get_004_neg::type_20_24TESTPOOL": "pass",
