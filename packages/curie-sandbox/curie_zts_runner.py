@@ -1655,6 +1655,210 @@ def _run_zfs_rename_suite(cli: Path, zfs_src: Path, pool_img: Path, work_dir: Pa
     return results
 
 
+def _run_zfs_snapshot_extra_suite(cli: Path, zfs_src: Path, pool_img: Path, work_dir: Path) -> list[CaseResult]:
+    results: list[CaseResult] = []
+    iso = _copy_pool_img(pool_img, work_dir, "zfs_snap_extra")
+    for argv in (
+        ["zfs", "create", str(iso), "tank/fs"],
+        ["zfs", "create", str(iso), "tank/ctr"],
+        ["zfs", "create", str(iso), "tank/ctr/fs1"],
+        ["zfs", "snapshot", str(iso), "tank/ctr/fs1@snap"],
+    ):
+        proc = _run_cli(cli, argv)
+        if proc.returncode != 0:
+            results.append(
+                CaseResult(
+                    "cli_root/zfs_snapshot/roundtrip::setup",
+                    "cli_root/zfs_snapshot",
+                    "synthetic_pool_smoke",
+                    "fail",
+                    f"setup {' '.join(argv)} failed: {_first_err_line(proc)}",
+                )
+            )
+            return results
+
+    env = {
+        "TESTPOOL": "tank",
+        "TESTFS": "fs",
+        "TESTCTR": "ctr",
+        "TESTFS1": "fs1",
+        "TESTVOL": "vol",
+        "TESTSNAP": "snap",
+    }
+
+    # 1. zfs_snapshot_002_neg.ksh: `-r` invalid args & scenarios.
+    rel_002 = "tests/zfs-tests/tests/functional/cli_root/zfs_snapshot/zfs_snapshot_002_neg.ksh"
+    text_002 = (zfs_src / rel_002).read_text(encoding="utf-8")
+    for entry in _extract_ksh_set_a_args(text_002, "args"):
+        if not entry:
+            continue
+        sub = _substitute_ksh_vars(entry, env)
+        proc = _run_cli(cli, ["zfs", "snapshot", "-r", str(iso), *shlex.split(sub)])
+        cid = f"cli_root/zfs_snapshot/zfs_snapshot_002_neg::{_slug(entry)}"
+        results.append(
+            CaseResult(cid, "cli_root/zfs_snapshot", rel_002, "pass")
+            if proc.returncode != 0
+            else CaseResult(cid, "cli_root/zfs_snapshot", rel_002, "fail", f"rc=0 for -r {entry!r}")
+        )
+
+    # 2. zfs_snapshot_003_neg.ksh: bad options, too many args, and >256-char snapshot name.
+    rel_003 = "tests/zfs-tests/tests/functional/cli_root/zfs_snapshot/zfs_snapshot_003_neg.ksh"
+    text_003 = (zfs_src / rel_003).read_text(encoding="utf-8")
+    badopts_003 = _extract_ksh_set_a_args(text_003, "badopts")
+    long_snap = "a" * 260
+    for ds in ("tank/fs", "tank/ctr", "tank/vol"):
+        ds_slug = _slug(ds)
+        for opt in badopts_003:
+            proc = _run_cli(cli, ["zfs", "snapshot", opt, str(iso), f"{ds}@snap"])
+            cid = f"cli_root/zfs_snapshot/zfs_snapshot_003_neg::{ds_slug}:opt_{_slug(opt)}"
+            results.append(
+                CaseResult(cid, "cli_root/zfs_snapshot", rel_003, "pass")
+                if proc.returncode != 0
+                else CaseResult(cid, "cli_root/zfs_snapshot", rel_003, "fail", f"rc=0 for badopt {opt!r}")
+            )
+        for kind, argv in (
+            ("too_many", ["zfs", "snapshot", str(iso), f"{ds}@snap", f"{ds}@snap1"]),
+            ("too_many_r", ["zfs", "snapshot", "-r", str(iso), f"{ds}@snap", f"{ds}@snap1"]),
+            ("long_name", ["zfs", "snapshot", str(iso), f"{ds}@{long_snap}"]),
+            ("long_name_r", ["zfs", "snapshot", "-r", str(iso), f"{ds}@{long_snap}"]),
+        ):
+            proc = _run_cli(cli, argv)
+            cid = f"cli_root/zfs_snapshot/zfs_snapshot_003_neg::{ds_slug}:{kind}"
+            results.append(
+                CaseResult(cid, "cli_root/zfs_snapshot", rel_003, "pass")
+                if proc.returncode != 0
+                else CaseResult(cid, "cli_root/zfs_snapshot", rel_003, "fail", f"rc=0 for {kind}")
+            )
+
+    # 3. Positive snapshot -> list -t snapshot -> duplicate rejected -> destroy -> zdb -bbcc.
+    for label, argv, expect_fail in (
+        ("create_snap", ["zfs", "snapshot", str(iso), "tank/fs@s1"], False),
+        ("dup_rejected", ["zfs", "snapshot", str(iso), "tank/fs@s1"], True),
+        ("destroy_snap", ["zfs", "destroy", str(iso), "tank/fs@s1"], False),
+        ("zdb_bbcc", ["zdb", "-bbcc", str(iso)], False),
+    ):
+        proc = _run_cli(cli, argv)
+        ok = (proc.returncode != 0) if expect_fail else (proc.returncode == 0)
+        cid = f"cli_root/zfs_snapshot/roundtrip::{label}"
+        results.append(
+            CaseResult(cid, "cli_root/zfs_snapshot", "synthetic_pool_smoke", "pass")
+            if ok
+            else CaseResult(cid, "cli_root/zfs_snapshot", "synthetic_pool_smoke", "fail", f"rc={proc.returncode} err={_first_err_line(proc)}")
+        )
+    return results
+
+
+def _run_zfs_clone_extra_suite(cli: Path, pool_img: Path, work_dir: Path) -> list[CaseResult]:
+    results: list[CaseResult] = []
+    iso = _copy_pool_img(pool_img, work_dir, "zfs_clone_extra")
+    for label, argv, expect_fail in (
+        ("create_src", ["zfs", "create", str(iso), "tank/clsrc"], False),
+        ("create_snap", ["zfs", "snapshot", str(iso), "tank/clsrc@base"], False),
+        ("cross_parent_rejected", ["zfs", "clone", str(iso), "tank/clsrc@base", "tank/other/cl"], True),
+        ("create_clone", ["zfs", "clone", str(iso), "tank/clsrc@base", "tank/clsrc/cl"], False),
+        ("origin_destroy_busy", ["zfs", "destroy", str(iso), "tank/clsrc@base"], True),
+        ("zdb_bbcc", ["zdb", "-bbcc", str(iso)], False),
+    ):
+        proc = _run_cli(cli, argv)
+        ok = (proc.returncode != 0) if expect_fail else (proc.returncode == 0)
+        cid = f"cli_root/zfs_clone/roundtrip::{label}"
+        results.append(
+            CaseResult(cid, "cli_root/zfs_clone", "synthetic_pool_smoke", "pass")
+            if ok
+            else CaseResult(cid, "cli_root/zfs_clone", "synthetic_pool_smoke", "fail", f"rc={proc.returncode} err={_first_err_line(proc)}")
+        )
+    listed = _run_cli(cli, ["zfs", "list", "-H", "-r", "-t", "all", "-s", "name", "-o", "name", str(iso)])
+    want = ["tank", "tank/clsrc", "tank/clsrc/cl", "tank/clsrc@base"]
+    got = [ln.strip() for ln in listed.stdout.splitlines() if ln.strip()]
+    results.append(
+        CaseResult("cli_root/zfs_clone/roundtrip::listed_after", "cli_root/zfs_clone", "synthetic_pool_smoke", "pass")
+        if listed.returncode == 0 and got == want
+        else CaseResult("cli_root/zfs_clone/roundtrip::listed_after", "cli_root/zfs_clone", "synthetic_pool_smoke", "fail", f"got={got!r} want={want!r}")
+    )
+    return results
+
+
+def _run_zfs_promote_suite(cli: Path, zfs_src: Path, pool_img: Path, work_dir: Path) -> list[CaseResult]:
+    results: list[CaseResult] = []
+    iso = _copy_pool_img(pool_img, work_dir, "zfs_promote_suite")
+    for argv in (
+        ["zfs", "create", str(iso), "tank/fs"],
+        ["zfs", "snapshot", str(iso), "tank/fs@snap"],
+        ["zfs", "clone", str(iso), "tank/fs@snap", "tank/fs/clone"],
+    ):
+        proc = _run_cli(cli, argv)
+        if proc.returncode != 0:
+            results.append(
+                CaseResult(
+                    "cli_root/zfs_promote/roundtrip::setup",
+                    "cli_root/zfs_promote",
+                    "synthetic_pool_smoke",
+                    "fail",
+                    f"setup {' '.join(argv)} failed: {_first_err_line(proc)}",
+                )
+            )
+            return results
+
+    env = {
+        "TESTPOOL": "tank",
+        "TESTFS": "fs",
+        "TESTVOL": "vol",
+        "TESTSNAP": "snap",
+        "TESTCLONE": "fs/clone",
+        "snap": "tank/fs@snap",
+        "clone": "tank/fs/clone",
+        "recvfs": "tank/recvfs",
+    }
+
+    # 1. zfs_promote_006_neg.ksh: invalid args, non-existent, non-clones, bad options, %recv.
+    rel_006 = "tests/zfs-tests/tests/functional/cli_root/zfs_promote/zfs_promote_006_neg.ksh"
+    text_006 = (zfs_src / rel_006).read_text(encoding="utf-8")
+    for entry in _extract_ksh_set_a_args(text_006, "args"):
+        if not entry:
+            continue
+        sub = _substitute_ksh_vars(entry, env)
+        proc = _run_cli(cli, ["zfs", "promote", str(iso), *shlex.split(sub)])
+        cid = f"cli_root/zfs_promote/zfs_promote_006_neg::{_slug(entry)}"
+        results.append(
+            CaseResult(cid, "cli_root/zfs_promote", rel_006, "pass")
+            if proc.returncode != 0
+            else CaseResult(cid, "cli_root/zfs_promote", rel_006, "fail", f"rc=0 for {entry!r}")
+        )
+
+    # 2. zfs_promote_007_neg.ksh: snapshot name conflict on clone fails closed.
+    rel_007 = "tests/zfs-tests/tests/functional/cli_root/zfs_promote/zfs_promote_007_neg.ksh"
+    col_img = _copy_pool_img(iso, work_dir, "zfs_promote_col")
+    c_snap = _run_cli(cli, ["zfs", "snapshot", str(col_img), "tank/fs/clone@snap"])
+    c_prom = _run_cli(cli, ["zfs", "promote", str(col_img), "tank/fs/clone"])
+    results.append(
+        CaseResult("cli_root/zfs_promote/zfs_promote_007_neg::name_conflict", "cli_root/zfs_promote", rel_007, "pass")
+        if c_snap.returncode == 0 and c_prom.returncode != 0
+        else CaseResult("cli_root/zfs_promote/zfs_promote_007_neg::name_conflict", "cli_root/zfs_promote", rel_007, "fail", f"snap_rc={c_snap.returncode} prom_rc={c_prom.returncode}")
+    )
+
+    # 3. Positive promote round-trip: ownership of @snap transfers tank/fs -> tank/fs/clone.
+    for label, argv, expect_fail in (
+        ("promote_clone", ["zfs", "promote", str(iso), "tank/fs/clone"], False),
+        ("destroy_promoted_snap_busy", ["zfs", "destroy", str(iso), "tank/fs/clone@snap"], True),
+        ("zdb_bbcc", ["zdb", "-bbcc", str(iso)], False),
+    ):
+        proc = _run_cli(cli, argv)
+        ok = (proc.returncode != 0) if expect_fail else (proc.returncode == 0)
+        cid = f"cli_root/zfs_promote/roundtrip::{label}"
+        results.append(
+            CaseResult(cid, "cli_root/zfs_promote", "synthetic_pool_smoke", "pass")
+            if ok
+            else CaseResult(cid, "cli_root/zfs_promote", "synthetic_pool_smoke", "fail", f"rc={proc.returncode} err={_first_err_line(proc)}")
+        )
+    snaps = _run_cli(cli, ["zfs", "list", "-H", "-r", "-t", "snapshot", "-s", "name", "-o", "name", str(iso)])
+    results.append(
+        CaseResult("cli_root/zfs_promote/roundtrip::snap_owner_moved", "cli_root/zfs_promote", "synthetic_pool_smoke", "pass")
+        if snaps.returncode == 0 and snaps.stdout.strip() == "tank/fs/clone@snap"
+        else CaseResult("cli_root/zfs_promote/roundtrip::snap_owner_moved", "cli_root/zfs_promote", "synthetic_pool_smoke", "fail", f"snaps={snaps.stdout.strip()!r}")
+    )
+    return results
+
+
 def _run_zfs_get_depth_neg(cli: Path, zfs_src: Path, pool_img: Path) -> list[CaseResult]:
     rel = "tests/zfs-tests/tests/functional/cli_root/zfs_get/zfs_get_010_neg.ksh"
     text = (zfs_src / rel).read_text(encoding="utf-8")
@@ -1778,7 +1982,10 @@ def build_report(
         zfs_destroy_res = _run_zfs_destroy_suite(cli, zfs_src, img, work_dir)
         zfs_rename_res = _run_zfs_rename_suite(cli, zfs_src, img, work_dir)
         zfs_snapshot_neg = _run_zfs_snapshot_neg(cli, zfs_src, img)
+        zfs_snapshot_extra = _run_zfs_snapshot_extra_suite(cli, zfs_src, img, work_dir)
         zfs_clone_neg = _run_zfs_clone_neg(cli, zfs_src, img)
+        zfs_clone_extra = _run_zfs_clone_extra_suite(cli, img, work_dir)
+        zfs_promote_res = _run_zfs_promote_suite(cli, zfs_src, img, work_dir)
         smoke_res = _run_core_cli_smoke(cli, img)
 
         all_results.extend(zdb_neg)
@@ -1802,7 +2009,10 @@ def build_report(
         all_results.extend(zfs_destroy_res)
         all_results.extend(zfs_rename_res)
         all_results.extend(zfs_snapshot_neg)
+        all_results.extend(zfs_snapshot_extra)
         all_results.extend(zfs_clone_neg)
+        all_results.extend(zfs_clone_extra)
+        all_results.extend(zfs_promote_res)
         all_results.extend(smoke_res)
 
     summary = {"passed": 0, "failed": 0, "skipped": 0, "expected_gaps": 0, "total": len(all_results)}
