@@ -373,6 +373,7 @@
           inherit (curieChaosMonkey) curie-chaos-monkey;
           inherit (curieCyreneHwOracle) curie-cyrene-hw-oracle;
           inherit (curieCyreneReadiness) curie-cyrene-readiness;
+          inherit (curieZtsRunner) curie-zts-runner;
           elysian-realm = inputs.elysian-realm.packages.${system}.elysian-realm;
         };
       };
@@ -612,6 +613,8 @@
         Cyrene = mkHost ./hosts/cyrene [
           lanzaboote.nixosModules.lanzaboote
           sprout.nixosModules.sprout
+          # Silence aagl release-branch mismatch warning (DAB-360) without touching hosts/cyrene/default.nix.
+          { aagl.enableNixpkgsReleaseBranchCheck = false; }
         ];
 
         CyreneMinimal = mkHost ./hosts/cyrene/minimal.nix [

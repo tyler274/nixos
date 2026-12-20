@@ -32,7 +32,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from typing import Callable, Sequence
+from typing import Callable, Mapping, Sequence
 
 SCHEMA = "curie-assurance-gate/v1"
 EXIT_PASS = 0
@@ -55,6 +55,7 @@ class Oracle:
     x86_64_v4: bool = False
     scaffold: bool = False
     json_artifact: str | None = None
+    requires_env: str | None = None
 
     @property
     def env(self) -> str:
@@ -76,6 +77,30 @@ ORACLES: tuple[Oracle, ...] = (
     ),
     Oracle("elysian-realm-info", "elysian-realm", ("info", "--json"), kvm=False),
     Oracle("elysian-realm-privilege-probe", "elysian-realm", ("privilege", "probe", "--json"), kvm=False),
+    Oracle(
+        "elysian-realm-sshd-dry-run",
+        "elysian-realm",
+        (
+            "sshd",
+            "--host-key",
+            "/etc/ssh/ssh_host_ed25519_key",
+            "--authorized-keys",
+            "/etc/ssh/authorized_keys",
+            "--sftp-root",
+            "/srv/sftp",
+            "--dry-run",
+            "--json",
+        ),
+        kvm=False,
+    ),
+    Oracle(
+        "curie-zts-runner",
+        "curie-zts-runner",
+        ("--json-out", "{tmp}/curie-zts-runner.json"),
+        kvm=False,
+        json_artifact="curie-zts-runner.json",
+        requires_env="CURIE_MOSS_ZFS_CLI",
+    ),
     Oracle("curie-abi-oracle", "curie-abi-oracle", ("--linux-oracle", "--quiet")),
     Oracle("curie-abi-oracle-capability", "curie-abi-oracle", ("--capability-sandbox", "--linux-oracle", "--quiet")),
     Oracle("curie-abi-oracle-desktop", "curie-abi-oracle", ("--desktop-runtime-test", "--linux-oracle", "--quiet")),
@@ -121,13 +146,22 @@ def x86_64_v4_available(cpuinfo: str = "/proc/cpuinfo") -> bool:
     return False
 
 
-def skip_reason(oracle: Oracle, *, excluded: bool, has_kvm: bool, has_v4: bool) -> str | None:
+def skip_reason(
+    oracle: Oracle,
+    *,
+    excluded: bool,
+    has_kvm: bool,
+    has_v4: bool,
+    has_required_env: bool = True,
+) -> str | None:
     if excluded:
         return "excluded"
     if oracle.kvm and not has_kvm:
         return "no-kvm"
     if oracle.x86_64_v4 and not has_v4:
         return "no-x86-64-v4"
+    if oracle.requires_env and not has_required_env:
+        return "no-" + oracle.requires_env.removeprefix("CURIE_").lower().replace("_", "-")
     return None
 
 
@@ -147,6 +181,9 @@ def classify(oracle: Oracle, rc: int, stdout: str) -> tuple[str, str | None]:
 
 
 def _extra_args_for(oracle: Oracle) -> list[str]:
+    if oracle.name == "curie-zts-runner":
+        moss_zfs_cli = os.environ.get("CURIE_MOSS_ZFS_CLI")
+        return ["--moss-zfs-cli", moss_zfs_cli] if moss_zfs_cli else []
     if oracle.name != "curie-cyrene-hw-oracle":
         return []
     extra: list[str] = []
@@ -192,6 +229,9 @@ def run_oracle(
 ) -> dict:
     with tempfile.TemporaryDirectory(prefix="curie-assurance-gate.") as td:
         tmp_out = Path(td) / "out"
+        if oracle.name == "curie-zts-runner":
+            # curie-zts-runner writes --json-out without creating parent directories.
+            tmp_out.mkdir(parents=True, exist_ok=True)
         cmd = [
             binary,
             *(a.replace("{tmp}", str(tmp_out)) for a in oracle.args),
@@ -221,13 +261,23 @@ def run_oracle(
         verdict, detail = _classify_with_artifact(oracle, proc.returncode, proc.stdout, artifact_payload)
         res = _result(oracle, verdict, proc.returncode, start, detail, cmd)
         if artifact_payload is not None and oracle.json_artifact:
-            summary: dict = {
-                "name": oracle.json_artifact,
-                "schema": artifact_payload.get("schema"),
-                "tiers": artifact_payload.get("tiers"),
-                "overall": artifact_payload.get("overall"),
-                "gaps": artifact_payload.get("gaps", []),
-            }
+            if oracle.name == "curie-zts-runner":
+                summary: dict = {
+                    "name": oracle.json_artifact,
+                    "schema_version": artifact_payload.get("schema_version"),
+                    "openzfs_version": artifact_payload.get("openzfs_version"),
+                    "inventory": artifact_payload.get("inventory"),
+                    "summary": artifact_payload.get("summary"),
+                    "prioritized_gaps": artifact_payload.get("prioritized_gaps", []),
+                }
+            else:
+                summary = {
+                    "name": oracle.json_artifact,
+                    "schema": artifact_payload.get("schema"),
+                    "tiers": artifact_payload.get("tiers"),
+                    "overall": artifact_payload.get("overall"),
+                    "gaps": artifact_payload.get("gaps", []),
+                }
             if artifact_out_dir is not None and artifact_path is not None:
                 artifact_out_dir.mkdir(parents=True, exist_ok=True)
                 dest = artifact_out_dir / oracle.json_artifact
@@ -280,11 +330,14 @@ def run_gate(
     resolve: Callable[[Oracle], str],
     progress: Callable[[str], None] = lambda _msg: None,
     artifact_out_dir: Path | None = None,
+    env: Mapping[str, str] | None = None,
 ) -> dict:
+    lookup = os.environ if env is None else env
     results = []
     for oracle in oracles:
         excluded = oracle.name in skip or bool(only and oracle.name not in only)
-        reason = skip_reason(oracle, excluded=excluded, has_kvm=has_kvm, has_v4=has_v4)
+        has_req = not oracle.requires_env or bool(lookup.get(oracle.requires_env))
+        reason = skip_reason(oracle, excluded=excluded, has_kvm=has_kvm, has_v4=has_v4, has_required_env=has_req)
         if reason:
             results.append({"oracle": oracle.name, "verdict": f"skipped:{reason}", "rc": None})
             continue
