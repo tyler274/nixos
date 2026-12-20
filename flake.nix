@@ -621,6 +621,7 @@
           nil
           nix-output-monitor
           nh
+          python3
         ];
       };
     };
