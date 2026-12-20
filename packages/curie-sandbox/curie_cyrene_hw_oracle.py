@@ -1,0 +1,705 @@
+#!/usr/bin/env python3
+"""Cyrene hardware matrix & source-coverage oracle (`.#curie-cyrene-hw-oracle`, DAB-215).
+
+Checks Cyrene's pinned PCIe, USB, HID, audio, media, wireless, GPU, storage, and
+platform hardware matrix (`M6.8a`–`M6.8f`) directly against a `moss-kernel`
+source tree, optionally inspects local `qemu-system-x86_64 -M q35` device
+emulation support, and emits structured JSON for `.#curie-assurance-gate`.
+
+Verification tiers are strictly separated and never conflated:
+  static_source_matrix   VID:PID / ACPI ID / quirk token checks in `moss-kernel`
+  emulated_qemu_q35      local QEMU q35 topology/device-model probe (no HW claims)
+  bare_metal_cyrene      always reported as `unverified` by this host oracle
+"""
+
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+from typing import Sequence
+
+SCHEMA = "curie-cyrene-hw-oracle/v1"
+EXIT_PASS = 0
+EXIT_FAIL = 1
+EXIT_INCOMPLETE = 2
+
+
+@dataclass(frozen=True)
+class HardwareEntry:
+    id: str
+    milestone: str
+    bus: str
+    device_id: str
+    name: str
+    source_files: tuple[str, ...]
+    required_tokens: tuple[str, ...]
+    required_quirks: tuple[str, ...] = ()
+    expected_instances: int = 1
+    required_in_source: bool = True
+    expected_gap: bool = False
+    gap_reason: str = ""
+    qemu_model: str | None = None
+
+
+CYRENE_HARDWARE_MATRIX: tuple[HardwareEntry, ...] = (
+    # M6.8a — PCIe switches
+    HardwareEntry(
+        id="promontory21-upstream",
+        milestone="M6.8a",
+        bus="pcie",
+        device_id="1022:43f4",
+        name="AMD Promontory21 PCIe Switch Upstream Port",
+        source_files=("src/drivers/pci/switch.rs",),
+        required_tokens=("0x1022", "0x43F4"),
+        qemu_model="pcie-root-port",
+    ),
+    HardwareEntry(
+        id="promontory21-downstream",
+        milestone="M6.8a",
+        bus="pcie",
+        device_id="1022:43f5",
+        name="AMD Promontory21 PCIe Switch Downstream Port",
+        source_files=("src/drivers/pci/switch.rs",),
+        required_tokens=("0x1022", "0x43F5"),
+        qemu_model="pcie-root-port",
+    ),
+    HardwareEntry(
+        id="asm4242-upstream",
+        milestone="M6.8a",
+        bus="pcie",
+        device_id="1b21:2421",
+        name="ASMedia ASM4242 USB4/PCIe Switch Upstream Port",
+        source_files=("src/drivers/pci/switch.rs",),
+        required_tokens=("0x1B21", "0x2421"),
+        qemu_model="x3130-upstream",
+    ),
+    HardwareEntry(
+        id="asm4242-downstream",
+        milestone="M6.8a",
+        bus="pcie",
+        device_id="1b21:2423",
+        name="ASMedia ASM4242 USB4/PCIe Switch Downstream Port",
+        source_files=("src/drivers/pci/switch.rs",),
+        required_tokens=("0x1B21", "0x2423"),
+        qemu_model="xio3130-downstream",
+    ),
+    # M6.8b — Platform security, SMBus, hwmon
+    HardwareEntry(
+        id="ftpm-crb",
+        milestone="M6.8b",
+        bus="acpi",
+        device_id="MSFT0101",
+        name="AMD fTPM 2.0 CRB",
+        source_files=("crates/libkernel-platform/src/ftpm_crb.rs", "crates/libkernel-platform/src/profiles.rs"),
+        required_tokens=("MSFT0101",),
+        qemu_model="tpm-crb",
+    ),
+    HardwareEntry(
+        id="amd-psp-ccp",
+        milestone="M6.8b",
+        bus="pcie",
+        device_id="1022:1649",
+        name="AMD Zen 5 PSP/CCP",
+        source_files=("crates/libkernel-platform/src/psp_ccp.rs", "crates/libkernel-platform/src/profiles.rs"),
+        required_tokens=("0x1649",),
+    ),
+    HardwareEntry(
+        id="amd-fch-smbus",
+        milestone="M6.8b",
+        bus="pcie",
+        device_id="1022:790b",
+        name="AMD FCH SMBus (i2c_piix4 / sp5100_tco)",
+        source_files=("crates/libkernel-platform/src/smbus_tco.rs", "crates/libkernel-platform/src/profiles.rs"),
+        required_tokens=("0x790b",),
+    ),
+    HardwareEntry(
+        id="amd-k10temp",
+        milestone="M6.8b",
+        bus="pcie",
+        device_id="1022:14e3",
+        name="AMD Zen 5 k10temp thermal sensor",
+        source_files=("crates/libkernel-platform/src/hwmon.rs", "crates/libkernel-platform/src/profiles.rs"),
+        required_tokens=("0x14e3",),
+    ),
+    # M6.8c — Networking
+    HardwareEntry(
+        id="rtl8126-5gbe",
+        milestone="M6.8c",
+        bus="pcie",
+        device_id="10ec:8126",
+        name="Realtek RTL8126 5GbE NIC (ASRock subsys 1849:8126)",
+        source_files=("src/net/rtl8126.rs",),
+        required_tokens=("0x8126", "0x1849"),
+    ),
+    # M6.8d — USB xHCI, USB4 router marker, and HID peripherals
+    HardwareEntry(
+        id="xhci-promontory21",
+        milestone="M6.8d",
+        bus="pcie",
+        device_id="1022:43fd",
+        name="AMD Promontory21 xHCI (dual chipset A/B)",
+        source_files=("crates/libkernel-usb/src/quirks.rs",),
+        required_tokens=("0x1022", "0x43fd"),
+        required_quirks=("RESET_ON_RESUME", "LINK_TRB_QUIRK", "SLOW_RESET"),
+        expected_instances=2,
+        qemu_model="qemu-xhci",
+    ),
+    HardwareEntry(
+        id="xhci-asm4242",
+        milestone="M6.8d",
+        bus="pcie",
+        device_id="1b21:2426",
+        name="ASMedia ASM4242 USB 3.2 xHCI",
+        source_files=("crates/libkernel-usb/src/quirks.rs",),
+        required_tokens=("0x1b21", "0x2426"),
+        required_quirks=("RESET_ON_RESUME", "SLOW_RESET", "REQUIRE_IOMMU_DMA_GUARD"),
+        qemu_model="qemu-xhci",
+    ),
+    HardwareEntry(
+        id="usb4-asm4242-router",
+        milestone="M6.8d",
+        bus="pcie",
+        device_id="1b21:2425",
+        name="ASMedia ASM4242 USB4 Host Router marker",
+        source_files=("crates/libkernel-usb/src/quirks.rs",),
+        required_tokens=("0x1b21", "0x2425"),
+        required_quirks=("USB4_HOST_ROUTER", "REQUIRE_IOMMU_DMA_GUARD"),
+    ),
+    HardwareEntry(
+        id="xhci-zen5-0",
+        milestone="M6.8d",
+        bus="pcie",
+        device_id="1022:15b6",
+        name="AMD Zen 5 Raphael/Granite Ridge xHCI #0",
+        source_files=("crates/libkernel-usb/src/quirks.rs",),
+        required_tokens=("0x1022", "0x15b6"),
+        required_quirks=("AVOID_BEI", "MISSING_CAS"),
+        qemu_model="qemu-xhci",
+    ),
+    HardwareEntry(
+        id="xhci-zen5-1",
+        milestone="M6.8d",
+        bus="pcie",
+        device_id="1022:15b7",
+        name="AMD Zen 5 Raphael/Granite Ridge xHCI #1",
+        source_files=("crates/libkernel-usb/src/quirks.rs",),
+        required_tokens=("0x1022", "0x15b7"),
+        required_quirks=("AVOID_BEI", "MISSING_CAS"),
+        qemu_model="qemu-xhci",
+    ),
+    HardwareEntry(
+        id="xhci-zen5-2",
+        milestone="M6.8d",
+        bus="pcie",
+        device_id="1022:15b8",
+        name="AMD Zen 5 Raphael/Granite Ridge xHCI #2",
+        source_files=("crates/libkernel-usb/src/quirks.rs",),
+        required_tokens=("0x1022", "0x15b8"),
+        required_quirks=("AVOID_BEI", "MISSING_CAS"),
+        qemu_model="qemu-xhci",
+    ),
+    HardwareEntry(
+        id="hid-keychron-q6-he",
+        milestone="M6.8d",
+        bus="usb",
+        device_id="3434:0b60",
+        name="Keychron Q6 HE keyboard",
+        source_files=("crates/libkernel-usb/src/hid.rs",),
+        required_tokens=("0x3434", "0x0b60"),
+        qemu_model="usb-kbd",
+    ),
+    HardwareEntry(
+        id="hid-nulea-m504",
+        milestone="M6.8d",
+        bus="usb",
+        device_id="093a:2533",
+        name="Nulea M504 mouse",
+        source_files=("crates/libkernel-usb/src/hid.rs",),
+        required_tokens=("0x093a", "0x2533"),
+        qemu_model="usb-mouse",
+    ),
+    HardwareEntry(
+        id="hid-asrock-led",
+        milestone="M6.8d",
+        bus="usb",
+        device_id="26ce:01a2",
+        name="ASRock LED controller HID",
+        source_files=("crates/libkernel-usb/src/hid.rs",),
+        required_tokens=("0x26ce", "0x01a2"),
+    ),
+    HardwareEntry(
+        id="hid-8bitdo-gamepad",
+        milestone="M6.8d",
+        bus="usb",
+        device_id="2dc8:3109",
+        name="8BitDo gamepad HID",
+        source_files=("crates/libkernel-usb/src/hid.rs",),
+        required_tokens=("0x2dc8", "0x3109"),
+    ),
+    HardwareEntry(
+        id="hid-cyberpower-ups",
+        milestone="M6.8d",
+        bus="usb",
+        device_id="0764:0601",
+        name="CyberPower UPS HID",
+        source_files=("crates/libkernel-usb/src/hid.rs",),
+        required_tokens=("0x0764", "0x0601"),
+    ),
+    # M6.8e — USB Audio, HD Audio, and UVC webcam
+    HardwareEntry(
+        id="uac-scarlett-4i4",
+        milestone="M6.8e",
+        bus="usb",
+        device_id="1235:821a",
+        name="Focusrite Scarlett 4i4 USB Audio",
+        source_files=("crates/libkernel-media/src/uac.rs",),
+        required_tokens=("0x1235", "0x821a"),
+    ),
+    HardwareEntry(
+        id="uac-alc408x",
+        milestone="M6.8e",
+        bus="usb",
+        device_id="26ce:0a0b",
+        name="Realtek/ASRock ALC408x USB Audio",
+        source_files=("crates/libkernel-media/src/uac.rs",),
+        required_tokens=("0x26ce", "0x0a0b"),
+    ),
+    HardwareEntry(
+        id="hda-nvidia-ad102",
+        milestone="M6.8e",
+        bus="pcie",
+        device_id="10de:22ba",
+        name="NVIDIA RTX 4090 HDMI/DP HD Audio",
+        source_files=("crates/libkernel-media/src/hda.rs",),
+        required_tokens=("0x10de", "0x22ba"),
+        qemu_model="ich9-intel-hda",
+    ),
+    HardwareEntry(
+        id="hda-amd-radeon-610m",
+        milestone="M6.8e",
+        bus="pcie",
+        device_id="1002:1640",
+        name="AMD Radeon 610M HDMI/DP HD Audio",
+        source_files=("crates/libkernel-media/src/hda.rs",),
+        required_tokens=("0x1002", "0x1640"),
+        qemu_model="ich9-intel-hda",
+    ),
+    HardwareEntry(
+        id="hda-amd-fch",
+        milestone="M6.8e",
+        bus="pcie",
+        device_id="1022:15e3",
+        name="AMD FCH HD Audio",
+        source_files=("crates/libkernel-media/src/hda.rs",),
+        required_tokens=("0x1022", "0x15e3"),
+        qemu_model="ich9-intel-hda",
+    ),
+    HardwareEntry(
+        id="uvc-emeet-c960",
+        milestone="M6.8e",
+        bus="usb",
+        device_id="328f:00e2",
+        name="EMEET SmartCam C960 UVC webcam",
+        source_files=("crates/libkernel-media/src/uvc.rs",),
+        required_tokens=("0x328f", "0x00e2"),
+    ),
+    # M6.8f — Wireless (Wi-Fi 7 + Bluetooth)
+    HardwareEntry(
+        id="mt7925-wifi",
+        milestone="M6.8f",
+        bus="pcie",
+        device_id="14c3:0717",
+        name="MediaTek MT7925 Wi-Fi 7",
+        source_files=("crates/libkernel-wireless/src/mt7925.rs",),
+        required_tokens=("0x14c3", "0x0717"),
+    ),
+    HardwareEntry(
+        id="mt7925-bt",
+        milestone="M6.8f",
+        bus="usb",
+        device_id="0e8d:0717",
+        name="MediaTek MT7925 Bluetooth USB",
+        source_files=("crates/libkernel-wireless/src/btmtk.rs",),
+        required_tokens=("0x0e8d", "0x0717"),
+    ),
+    # GPUs
+    HardwareEntry(
+        id="gpu-rtx-4090",
+        milestone="M6.8",
+        bus="pcie",
+        device_id="10de:2684",
+        name="NVIDIA GeForce RTX 4090 (AD102, GSP-RM)",
+        source_files=("crates/libkernel-pci/src/nvidia.rs",),
+        required_tokens=("0x2684",),
+    ),
+    HardwareEntry(
+        id="gpu-radeon-610m-igpu",
+        milestone="M6.8",
+        bus="pcie",
+        device_id="1002:13c0",
+        name="AMD Granite Ridge Radeon 610M iGPU",
+        source_files=("crates/libkernel-pci/src/amd.rs", "src/drivers/gpu/amd.rs"),
+        required_tokens=("0x13c0",),
+        required_in_source=False,
+        expected_gap=True,
+        gap_reason="no amdgpu/DC driver in moss-kernel yet; companion HDMI HDA 1002:1640 is present",
+    ),
+    # Storage — generic PCIe NVMe class driver serving 4x Cyrene NVMe namespaces
+    HardwareEntry(
+        id="nvme-storage-4x",
+        milestone="M6.8",
+        bus="pcie-class",
+        device_id="0108:02",
+        name="4x NVMe PCIe controllers (nvme0n1..nvme3n1)",
+        source_files=("src/drivers/nvme.rs",),
+        required_tokens=("nvme0n1", "nvme3n1"),
+        expected_instances=4,
+        qemu_model="nvme",
+    ),
+)
+
+QEMU_REQUIRED_MODELS: tuple[str, ...] = tuple(
+    sorted({entry.qemu_model for entry in CYRENE_HARDWARE_MATRIX if entry.qemu_model})
+)
+
+
+def _contains_token(text: str, token: str) -> bool:
+    """Case-insensitive token check with word boundary protection for hex IDs."""
+    pattern = r"(?<![0-9A-Za-z_])" + re.escape(token) + r"(?![0-9A-Za-z_])"
+    return re.search(pattern, text, re.IGNORECASE) is not None
+
+
+def check_entry_against_source(entry: HardwareEntry, moss_root: Path) -> dict:
+    existing_files: list[str] = []
+    missing_files: list[str] = []
+    combined_parts: list[str] = []
+
+    for rel in entry.source_files:
+        path = moss_root / rel
+        if path.is_file():
+            existing_files.append(rel)
+            combined_parts.append(path.read_text(encoding="utf-8", errors="replace"))
+        else:
+            missing_files.append(rel)
+
+    combined = "\n".join(combined_parts)
+    missing_tokens = [tok for tok in entry.required_tokens if not _contains_token(combined, tok)]
+    missing_quirks = [q for q in entry.required_quirks if not _contains_token(combined, q)]
+
+    # For required entries, every listed source file must exist. For optional/gap entries,
+    # any matching file containing all required tokens counts as covered.
+    if entry.required_in_source:
+        covered = not missing_files and not missing_tokens and not missing_quirks
+    else:
+        covered = bool(existing_files) and not missing_tokens and not missing_quirks
+
+    if covered:
+        status = "pass"
+    elif entry.expected_gap:
+        status = "expected_gap"
+    else:
+        status = "fail"
+
+    result: dict = {
+        "id": entry.id,
+        "milestone": entry.milestone,
+        "bus": entry.bus,
+        "device_id": entry.device_id,
+        "name": entry.name,
+        "expected_instances": entry.expected_instances,
+        "source_files": list(entry.source_files),
+        "found_files": existing_files,
+        "status": status,
+        "tier": "static_source_matrix",
+        "bare_metal_status": "unverified",
+    }
+    if missing_files and status != "pass":
+        result["missing_files"] = missing_files
+    if missing_tokens:
+        result["missing_tokens"] = missing_tokens
+    if missing_quirks:
+        result["missing_quirks"] = missing_quirks
+    if entry.gap_reason and status == "expected_gap":
+        result["gap_reason"] = entry.gap_reason
+    if entry.qemu_model:
+        result["qemu_model"] = entry.qemu_model
+    return result
+
+
+def check_matrix(
+    moss_root: Path,
+    matrix: Sequence[HardwareEntry] = CYRENE_HARDWARE_MATRIX,
+    *,
+    strict_gaps: bool = False,
+) -> dict:
+    if not moss_root.is_dir():
+        raise FileNotFoundError(f"moss-kernel directory does not exist: {moss_root}")
+
+    results = [check_entry_against_source(entry, moss_root) for entry in matrix]
+    counts = {"pass": 0, "expected_gap": 0, "fail": 0}
+    gaps: list[dict] = []
+    for item in results:
+        counts[item["status"]] += 1
+        if item["status"] in ("expected_gap", "fail"):
+            gaps.append(
+                {
+                    "id": item["id"],
+                    "device_id": item["device_id"],
+                    "status": item["status"],
+                    "reason": item.get("gap_reason") or "missing required driver file, ID, or quirk",
+                }
+            )
+
+    if counts["fail"] > 0 or (strict_gaps and counts["expected_gap"] > 0):
+        verdict = "fail"
+    else:
+        verdict = "pass"
+
+    return {
+        "verdict": verdict,
+        "moss_kernel_path": str(moss_root),
+        "counts": counts,
+        "total": len(results),
+        "devices": results,
+        "gaps": gaps,
+    }
+
+
+def probe_qemu_q35_topology(
+    *,
+    qemu_bin: str | None = None,
+    runner=subprocess.run,
+) -> dict:
+    resolved = qemu_bin or shutil.which("qemu-system-x86_64")
+    if not resolved:
+        return {
+            "status": "skipped:no-qemu",
+            "models_checked": list(QEMU_REQUIRED_MODELS),
+            "present_models": [],
+            "missing_models": [],
+            "note": "qemu-system-x86_64 not on PATH; run inside nix develop to execute emulated q35 probe",
+        }
+
+    try:
+        proc = runner(
+            [resolved, "-M", "q35", "-device", "?"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            stdin=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.TimeoutExpired) as err:
+        return {
+            "status": "fail",
+            "qemu_bin": resolved,
+            "error": str(err),
+            "models_checked": list(QEMU_REQUIRED_MODELS),
+            "present_models": [],
+            "missing_models": list(QEMU_REQUIRED_MODELS),
+        }
+
+    if proc.returncode != 0:
+        return {
+            "status": "fail",
+            "qemu_bin": resolved,
+            "error": f"qemu exited {proc.returncode}",
+            "stderr_tail": proc.stderr.splitlines()[-5:],
+            "models_checked": list(QEMU_REQUIRED_MODELS),
+            "present_models": [],
+            "missing_models": list(QEMU_REQUIRED_MODELS),
+        }
+
+    catalog = proc.stdout + "\n" + proc.stderr
+    present = []
+    missing = []
+    for model in QEMU_REQUIRED_MODELS:
+        if re.search(r'name\s+"' + re.escape(model) + r'"', catalog):
+            present.append(model)
+        else:
+            missing.append(model)
+
+    return {
+        "status": "pass" if not missing else "fail",
+        "qemu_bin": resolved,
+        "models_checked": list(QEMU_REQUIRED_MODELS),
+        "present_models": present,
+        "missing_models": missing,
+        "note": "emulated q35 device-model inventory only; does not validate bare-metal Cyrene silicon",
+    }
+
+
+def build_report(
+    *,
+    matrix_result: dict | None,
+    qemu_result: dict | None,
+    strict_gaps: bool,
+) -> dict:
+    tiers = {
+        "static_source_matrix": matrix_result["verdict"] if matrix_result else "skipped:not-requested",
+        "emulated_qemu_q35": qemu_result["status"] if qemu_result else "skipped:not-requested",
+        "bare_metal_cyrene": "unverified",
+    }
+
+    has_fail = (matrix_result is not None and matrix_result["verdict"] == "fail") or (
+        qemu_result is not None and qemu_result["status"] == "fail"
+    )
+    has_incomplete = (
+        (matrix_result is None)
+        or (qemu_result is not None and qemu_result["status"].startswith("skipped:"))
+    )
+    if has_fail:
+        overall_verdict = "fail"
+    elif has_incomplete:
+        overall_verdict = "incomplete"
+    else:
+        overall_verdict = "pass"
+
+    report: dict = {
+        "schema": SCHEMA,
+        "strict_gaps": strict_gaps,
+        "tiers": tiers,
+        "overall": {
+            "verdict": overall_verdict,
+            "counts": matrix_result["counts"] if matrix_result else {"pass": 0, "expected_gap": 0, "fail": 0},
+            "total": matrix_result["total"] if matrix_result else len(CYRENE_HARDWARE_MATRIX),
+        },
+        "gaps": matrix_result["gaps"] if matrix_result else [],
+        "devices": matrix_result["devices"] if matrix_result else [],
+    }
+    if matrix_result is not None:
+        report["moss_kernel_path"] = matrix_result["moss_kernel_path"]
+    if qemu_result is not None:
+        report["qemu_q35_probe"] = qemu_result
+    return report
+
+
+def exit_code_for_verdict(verdict: str) -> int:
+    if verdict == "pass":
+        return EXIT_PASS
+    if verdict == "fail":
+        return EXIT_FAIL
+    return EXIT_INCOMPLETE
+
+
+def build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(
+        prog="curie-cyrene-hw-oracle",
+        description=__doc__.splitlines()[0],
+    )
+    ap.add_argument(
+        "--check-matrix",
+        action="store_true",
+        help="Verify pinned Cyrene VID:PID, ACPI ID, and quirk coverage against --moss-kernel.",
+    )
+    ap.add_argument(
+        "--moss-kernel",
+        default=os.environ.get("CURIE_MOSS_KERNEL_DIR"),
+        help="Path to moss-kernel source tree (or CURIE_MOSS_KERNEL_DIR).",
+    )
+    ap.add_argument(
+        "--qemu-topology-check",
+        action="store_true",
+        help="Probe local qemu-system-x86_64 -M q35 for modeled Cyrene device types.",
+    )
+    ap.add_argument(
+        "--emit-json",
+        default=None,
+        help="Write the structured cyrene-hw-oracle.json report to this path.",
+    )
+    ap.add_argument(
+        "--strict-gaps",
+        action="store_true",
+        help="Treat expected source gaps (e.g. 1002:13c0) as failures.",
+    )
+    ap.add_argument(
+        "--list",
+        action="store_true",
+        help="Print the pinned Cyrene hardware matrix as JSON and exit 0.",
+    )
+    ap.add_argument(
+        "--quiet",
+        action="store_true",
+        help="Suppress human-readable summary output on stdout.",
+    )
+    return ap
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    if args.list:
+        payload = {
+            "schema": SCHEMA,
+            "total": len(CYRENE_HARDWARE_MATRIX),
+            "devices": [
+                {
+                    "id": e.id,
+                    "milestone": e.milestone,
+                    "bus": e.bus,
+                    "device_id": e.device_id,
+                    "name": e.name,
+                    "source_files": list(e.source_files),
+                    "required_quirks": list(e.required_quirks),
+                    "expected_instances": e.expected_instances,
+                    "required_in_source": e.required_in_source,
+                    "expected_gap": e.expected_gap,
+                    "gap_reason": e.gap_reason,
+                    "qemu_model": e.qemu_model,
+                }
+                for e in CYRENE_HARDWARE_MATRIX
+            ],
+        }
+        print(json.dumps(payload, indent=2))
+        return EXIT_PASS
+
+    if not args.check_matrix and not args.qemu_topology_check:
+        print("ERROR: specify --check-matrix, --qemu-topology-check, or --list", file=sys.stderr)
+        return EXIT_FAIL
+
+    matrix_result: dict | None = None
+    if args.check_matrix:
+        if not args.moss_kernel:
+            print("ERROR: --check-matrix requires --moss-kernel PATH (or CURIE_MOSS_KERNEL_DIR)", file=sys.stderr)
+            return EXIT_FAIL
+        try:
+            matrix_result = check_matrix(Path(args.moss_kernel), strict_gaps=args.strict_gaps)
+        except FileNotFoundError as err:
+            print(f"ERROR: {err}", file=sys.stderr)
+            return EXIT_FAIL
+
+    qemu_result: dict | None = None
+    if args.qemu_topology_check:
+        qemu_result = probe_qemu_q35_topology()
+
+    report = build_report(
+        matrix_result=matrix_result,
+        qemu_result=qemu_result,
+        strict_gaps=args.strict_gaps,
+    )
+    rendered = json.dumps(report, indent=2) + "\n"
+    if args.emit_json:
+        out_path = Path(args.emit_json)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(rendered, encoding="utf-8")
+
+    if not args.quiet:
+        c = report["overall"]["counts"]
+        print(
+            f"curie-cyrene-hw-oracle: verdict={report['overall']['verdict']} "
+            f"pass={c['pass']} expected_gap={c['expected_gap']} fail={c['fail']} "
+            f"total={report['overall']['total']} "
+            f"qemu={report['tiers']['emulated_qemu_q35']} "
+            f"bare_metal={report['tiers']['bare_metal_cyrene']}"
+        )
+
+    return exit_code_for_verdict(report["overall"]["verdict"])
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -270,6 +270,10 @@
       curieZtsRunner = import ./packages/curie-sandbox/zts-runner.nix {
         pkgs = pinnedPkgs;
       };
+      curieCyreneHwOracle = import ./packages/curie-sandbox/cyrene-hw-oracle.nix {
+        lib = nixpkgs.lib;
+        pkgs = pinnedPkgs;
+      };
       curieRtBench = import ./packages/curie-sandbox/rt-bench.nix {
         lib = nixpkgs.lib;
         pkgs = pinnedPkgs;
@@ -524,6 +528,10 @@
         curie-zts-runner = {
           type = "app";
           program = "${curieZtsRunner.curie-zts-runner}/bin/curie-zts-runner";
+        };
+        curie-cyrene-hw-oracle = {
+          type = "app";
+          program = "${curieCyreneHwOracle.curie-cyrene-hw-oracle}/bin/curie-cyrene-hw-oracle";
         };
         curie-rt-bench = {
           type = "app";
