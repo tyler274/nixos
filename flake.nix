@@ -407,6 +407,10 @@
         pkgs = pinnedPkgs;
         inherit nixpkgs inputs system;
       };
+      curieStage2Oracle = import ./packages/curie-sandbox/stage2-oracle.nix {
+        lib = nixpkgs.lib;
+        pkgs = pinnedPkgs;
+      };
       cyreneStage0Preflight = import ./packages/curie-sandbox/stage0-preflight.nix {
         pkgs = pinnedPkgs;
         inherit (cyreneSproutVerification) evalCheck elyldToolCheck ovmfTest;
@@ -561,6 +565,7 @@
         curie-gpu-vulkan-oracle = curieGpuVulkanOracle.curie-gpu-vulkan-oracle;
         curie-zswap-bench = curieZswapBench.curie-zswap-bench;
         curie-secprofile-on-off-bench = curieSecprofileBench.curie-secprofile-on-off-bench;
+        curie-stage2-oracle = curieStage2Oracle.curie-stage2-oracle;
         cyrene-stage0-preflight = cyreneStage0Preflight.cyrene-stage0-preflight;
         cyrene-live-iso = self.nixosConfigurations.cyrene-live-usb.config.system.build.isoImage;
         elysian-realm = inputs.elysian-realm.packages.${system}.elysian-realm;
@@ -692,6 +697,10 @@
         cyrene-sprout-ovmf-test = {
           type = "app";
           program = "${cyreneSproutVerification.ovmfTest}/bin/cyrene-sprout-ovmf-test";
+        };
+        curie-stage2-oracle = {
+          type = "app";
+          program = "${self.packages.${system}.curie-stage2-oracle}/bin/curie-stage2-oracle";
         };
         cyrene-stage0-preflight = {
           type = "app";
