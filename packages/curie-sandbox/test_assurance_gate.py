@@ -309,6 +309,61 @@ class AssuranceGateTests(unittest.TestCase):
         )
         self.assertEqual(v_missing, "fail")
 
+    def test_stage1_oracle_and_preflight_are_wired_and_fail_closed(self):
+        by_name = {o.name: o for o in gate.ORACLES}
+        s1 = by_name["curie-stage1-oracle"]
+        pf = by_name["cyrene-stage1-preflight"]
+        self.assertEqual(s1.env, "CURIE_ASSURANCE_STAGE1_ORACLE_BIN")
+        self.assertEqual(pf.env, "CURIE_ASSURANCE_CYRENE_STAGE1_PREFLIGHT_BIN")
+        self.assertFalse(s1.kvm)
+        self.assertFalse(pf.kvm)
+
+        v_ok, detail = gate._classify_with_artifact(
+            s1,
+            2,
+            "",
+            {
+                "schema": "curie-stage1-oracle/v1",
+                "accounting_ok": True,
+                "inventory": {"stage_count": 6},
+                "overall": {"verdict": "incomplete"},
+            },
+        )
+        self.assertEqual(v_ok, "skipped:no-stage1-guest")
+        self.assertIn("6 stages", detail or "")
+
+        v_bad, _ = gate._classify_with_artifact(
+            s1,
+            2,
+            "",
+            {"schema": "curie-stage1-oracle/v1", "overall": {"verdict": "incomplete"}},
+        )
+        self.assertEqual(v_bad, "fail")
+
+        v_pf_partial, _ = gate._classify_with_artifact(
+            pf,
+            2,
+            "",
+            {
+                "schema": "cyrene-stage1-preflight/v1",
+                "read_only": True,
+                "overall": {"verdict": "incomplete"},
+            },
+        )
+        self.assertEqual(v_pf_partial, "skipped:partial-hardware")
+
+        v_pf_bad, _ = gate._classify_with_artifact(
+            pf,
+            2,
+            "",
+            {
+                "schema": "cyrene-stage1-preflight/v1",
+                "read_only": False,
+                "overall": {"verdict": "incomplete"},
+            },
+        )
+        self.assertEqual(v_pf_bad, "fail")
+
     def test_cuda_and_gpu_vulkan_oracles_wired_and_fail_closed(self):
         by_name = {o.name: o for o in gate.ORACLES}
 

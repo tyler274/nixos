@@ -155,6 +155,20 @@ ORACLES: tuple[Oracle, ...] = (
         json_artifact="stage0-preflight.json",
     ),
     Oracle(
+        "cyrene-stage1-preflight",
+        "cyrene-stage1-preflight",
+        ("--json-out", "{tmp}/cyrene-stage1-preflight.json", "--quiet"),
+        kvm=False,
+        json_artifact="cyrene-stage1-preflight.json",
+    ),
+    Oracle(
+        "curie-stage1-oracle",
+        "curie-stage1-oracle",
+        ("plan", "--out", "{tmp}/curie-stage1-oracle.json", "--quiet"),
+        kvm=False,
+        json_artifact="curie-stage1-oracle.json",
+    ),
+    Oracle(
         "curie-browser-oracle",
         "curie-browser-oracle",
         ("--host-probe", "--stage", "2", "--out", "{tmp}/browser-oracle.json", "--quiet"),
@@ -265,6 +279,33 @@ def _classify_with_artifact(
     stdout: str,
     artifact_payload: dict | None,
 ) -> tuple[str, str | None]:
+    if (
+        oracle.name == "curie-stage1-oracle"
+        and rc == SCAFFOLD_EXIT
+        and isinstance(artifact_payload, dict)
+        and artifact_payload.get("schema") == "curie-stage1-oracle/v1"
+        and artifact_payload.get("accounting_ok") is True
+        and isinstance(artifact_payload.get("overall"), dict)
+        and artifact_payload["overall"].get("verdict") == "incomplete"
+    ):
+        inv = artifact_payload.get("inventory") or {}
+        return (
+            "skipped:no-stage1-guest",
+            f"Stage 1 oracle chain validated ({inv.get('stage_count')} stages); live guest runs not executed",
+        )
+    if (
+        oracle.name == "cyrene-stage1-preflight"
+        and rc == SCAFFOLD_EXIT
+        and isinstance(artifact_payload, dict)
+        and artifact_payload.get("schema") == "cyrene-stage1-preflight/v1"
+        and artifact_payload.get("read_only") is True
+        and isinstance(artifact_payload.get("overall"), dict)
+        and artifact_payload["overall"].get("verdict") == "incomplete"
+    ):
+        return (
+            "skipped:partial-hardware",
+            "Read-only Cyrene Stage 1 preflight completed with optional hardware checks skipped",
+        )
     if (
         oracle.name == "curie-asym-sched-oracle"
         and rc == SCAFFOLD_EXIT
@@ -428,6 +469,26 @@ def run_oracle(
                     "inventory": artifact_payload.get("inventory"),
                     "summary": artifact_payload.get("summary"),
                     "prioritized_gaps": artifact_payload.get("prioritized_gaps", []),
+                }
+            elif oracle.name == "curie-stage1-oracle":
+                summary = {
+                    "name": oracle.json_artifact,
+                    "schema": artifact_payload.get("schema"),
+                    "mode": artifact_payload.get("mode"),
+                    "inventory": artifact_payload.get("inventory"),
+                    "summary": artifact_payload.get("summary"),
+                    "accounting_ok": artifact_payload.get("accounting_ok"),
+                    "overall": artifact_payload.get("overall"),
+                    "gaps": artifact_payload.get("gaps", []),
+                }
+            elif oracle.name == "cyrene-stage1-preflight":
+                summary = {
+                    "name": oracle.json_artifact,
+                    "schema": artifact_payload.get("schema"),
+                    "read_only": artifact_payload.get("read_only"),
+                    "telemetry_source": artifact_payload.get("telemetry_source"),
+                    "checks": artifact_payload.get("checks", []),
+                    "overall": artifact_payload.get("overall"),
                 }
             elif oracle.name == "curie-asym-sched-oracle":
                 summary = {

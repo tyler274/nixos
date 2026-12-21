@@ -407,6 +407,15 @@
         sproutSrc = inputs.sprout;
         useSproutDefault = self.nixosConfigurations.Cyrene.config.cyrene.boot.useSprout;
       };
+      cyreneStage1Preflight = import ./packages/curie-sandbox/stage1-preflight.nix {
+        pkgs = pinnedPkgs;
+        useSproutDefault = self.nixosConfigurations.Cyrene.config.cyrene.boot.useSprout;
+      };
+      curieStage1Oracle = import ./packages/curie-sandbox/stage1-oracle.nix {
+        pkgs = pinnedPkgs;
+        stage0Preflight = cyreneStage0Preflight.cyrene-stage0-preflight;
+        useSproutDefault = self.nixosConfigurations.Cyrene.config.cyrene.boot.useSprout;
+      };
       curieAssuranceGate = import ./packages/curie-sandbox/assurance-gate.nix {
         lib = nixpkgs.lib;
         pkgs = pinnedPkgs;
@@ -428,6 +437,8 @@
           inherit (curieNetOracle) curie-net-oracle;
           inherit (curieBpfOracle) curie-bpf-oracle;
           inherit (curieAsymSchedOracle) curie-asym-sched-oracle;
+          inherit (cyreneStage1Preflight) cyrene-stage1-preflight;
+          inherit (curieStage1Oracle) curie-stage1-oracle;
           inherit (curieCudaOracle) curie-cuda-oracle;
           inherit (curieGpuVulkanOracle) curie-gpu-vulkan-oracle;
           inherit (curieBrowserOracle) curie-browser-oracle;
@@ -552,6 +563,8 @@
         curie-cuda-oracle = curieCudaOracle.curie-cuda-oracle;
         curie-gpu-vulkan-oracle = curieGpuVulkanOracle.curie-gpu-vulkan-oracle;
         cyrene-stage0-preflight = cyreneStage0Preflight.cyrene-stage0-preflight;
+        cyrene-stage1-preflight = cyreneStage1Preflight.cyrene-stage1-preflight;
+        curie-stage1-oracle = curieStage1Oracle.curie-stage1-oracle;
         cyrene-live-iso = self.nixosConfigurations.cyrene-live-usb.config.system.build.isoImage;
         elysian-realm = inputs.elysian-realm.packages.${system}.elysian-realm;
       };
@@ -684,6 +697,14 @@
         cyrene-stage0-preflight = {
           type = "app";
           program = "${cyreneStage0Preflight.cyrene-stage0-preflight}/bin/cyrene-stage0-preflight";
+        };
+        cyrene-stage1-preflight = {
+          type = "app";
+          program = "${cyreneStage1Preflight.cyrene-stage1-preflight}/bin/cyrene-stage1-preflight";
+        };
+        curie-stage1-oracle = {
+          type = "app";
+          program = "${curieStage1Oracle.curie-stage1-oracle}/bin/curie-stage1-oracle";
         };
         elysian-realm = inputs.elysian-realm.apps.${system}.elysian-realm;
       };
