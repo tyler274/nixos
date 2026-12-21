@@ -393,6 +393,11 @@
       curieSecprofileBench = import ./packages/curie-sandbox/secprofile-on-off-bench.nix {
         pkgs = pinnedPkgs;
       };
+      curieEacOracle = import ./packages/curie-sandbox/eac-oracle.nix {
+        lib = nixpkgs.lib;
+        pkgs = pinnedPkgs;
+        curieFirecracker = curieSandbox.curie-firecracker;
+      };
       curieBrowserOracle = import ./packages/curie-sandbox/browser-oracle.nix {
         lib = nixpkgs.lib;
         pkgs = pinnedPkgs;
@@ -438,6 +443,7 @@
           inherit (curieGpuVulkanOracle) curie-gpu-vulkan-oracle;
           inherit (curieZswapBench) curie-zswap-bench;
           inherit (curieSecprofileBench) curie-secprofile-on-off-bench;
+          inherit (curieEacOracle) curie-eac-oracle;
           inherit (curieBrowserOracle) curie-browser-oracle;
           inherit (cyreneStage0Preflight) cyrene-stage0-preflight;
           elysian-realm = inputs.elysian-realm.packages.${system}.elysian-realm;
@@ -561,6 +567,7 @@
         curie-gpu-vulkan-oracle = curieGpuVulkanOracle.curie-gpu-vulkan-oracle;
         curie-zswap-bench = curieZswapBench.curie-zswap-bench;
         curie-secprofile-on-off-bench = curieSecprofileBench.curie-secprofile-on-off-bench;
+        curie-eac-oracle = curieEacOracle.curie-eac-oracle;
         cyrene-stage0-preflight = cyreneStage0Preflight.cyrene-stage0-preflight;
         cyrene-live-iso = self.nixosConfigurations.cyrene-live-usb.config.system.build.isoImage;
         elysian-realm = inputs.elysian-realm.packages.${system}.elysian-realm;
@@ -689,6 +696,7 @@
         curie-gpu-vulkan-oracle = { type = "app"; program = "${self.packages.${system}.curie-gpu-vulkan-oracle}/bin/curie-gpu-vulkan-oracle"; };
         curie-zswap-bench = { type = "app"; program = "${self.packages.${system}.curie-zswap-bench}/bin/curie-zswap-bench"; };
         curie-secprofile-on-off-bench = { type = "app"; program = "${self.packages.${system}.curie-secprofile-on-off-bench}/bin/curie-secprofile-on-off-bench"; };
+        curie-eac-oracle = { type = "app"; program = "${self.packages.${system}.curie-eac-oracle}/bin/curie-eac-oracle"; };
         cyrene-sprout-ovmf-test = {
           type = "app";
           program = "${cyreneSproutVerification.ovmfTest}/bin/cyrene-sprout-ovmf-test";

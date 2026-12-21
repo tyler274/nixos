@@ -158,6 +158,13 @@ ORACLES: tuple[Oracle, ...] = (
         json_artifact="curie-secprofile-on-off-bench.json",
     ),
     Oracle(
+        "curie-eac-oracle",
+        "curie-eac-oracle",
+        ("plan", "--out", "{tmp}/curie-eac-oracle.json", "--quiet"),
+        kvm=False,
+        json_artifact="curie-eac-oracle.json",
+    ),
+    Oracle(
         "cyrene-stage0-preflight",
         "cyrene-stage0-preflight",
         ("--json-out", "{tmp}/stage0-preflight.json"),
@@ -275,6 +282,20 @@ def _classify_with_artifact(
     stdout: str,
     artifact_payload: dict | None,
 ) -> tuple[str, str | None]:
+    if (
+        oracle.name == "curie-eac-oracle"
+        and rc == SCAFFOLD_EXIT
+        and isinstance(artifact_payload, dict)
+        and artifact_payload.get("schema") == "curie-eac-oracle/v1"
+        and artifact_payload.get("accounting_ok") is True
+        and isinstance(artifact_payload.get("overall"), dict)
+        and artifact_payload["overall"].get("verdict") == "incomplete"
+    ):
+        inv = artifact_payload.get("inventory") or {}
+        return (
+            "skipped:no-eac-guest",
+            f"EAC oracle matrix validated ({inv.get('gate_count')} gates); live guest/HSM enrollment not executed",
+        )
     if (
         oracle.name == "curie-asym-sched-oracle"
         and rc == SCAFFOLD_EXIT
@@ -456,6 +477,17 @@ def run_oracle(
                     "mode": artifact_payload.get("mode"),
                     "scope": artifact_payload.get("scope"),
                     "metrics": artifact_payload.get("metrics"),
+                    "overall": artifact_payload.get("overall"),
+                    "gaps": artifact_payload.get("gaps", []),
+                }
+            elif oracle.name == "curie-eac-oracle":
+                summary = {
+                    "name": oracle.json_artifact,
+                    "schema": artifact_payload.get("schema"),
+                    "mode": artifact_payload.get("mode"),
+                    "inventory": artifact_payload.get("inventory"),
+                    "summary": artifact_payload.get("summary"),
+                    "accounting_ok": artifact_payload.get("accounting_ok"),
                     "overall": artifact_payload.get("overall"),
                     "gaps": artifact_payload.get("gaps", []),
                 }

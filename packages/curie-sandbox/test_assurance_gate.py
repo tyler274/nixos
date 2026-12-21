@@ -373,6 +373,31 @@ class AssuranceGateTests(unittest.TestCase):
         )
         self.assertEqual(v_vk_bad, "fail")
 
+    def test_eac_oracle_classification_fail_closed(self):
+        by_name = {o.name: o for o in gate.ORACLES}
+        eac = by_name["curie-eac-oracle"]
+        v_ok, detail = gate._classify_with_artifact(
+            eac,
+            2,
+            "",
+            {
+                "schema": "curie-eac-oracle/v1",
+                "accounting_ok": True,
+                "inventory": {"gate_count": 6},
+                "overall": {"verdict": "incomplete"},
+            },
+        )
+        self.assertEqual(v_ok, "skipped:no-eac-guest")
+        self.assertIn("6 gates", detail or "")
+
+        v_missing, _ = gate._classify_with_artifact(
+            eac,
+            2,
+            "",
+            {"schema": "curie-eac-oracle/v1", "overall": {"verdict": "incomplete"}},
+        )
+        self.assertEqual(v_missing, "fail")
+
     def test_zts_runner_skips_without_moss_zfs_cli_and_emits_artifact_when_set(self):
         by_name = {o.name: o for o in gate.ORACLES}
         oracle = by_name["curie-zts-runner"]
