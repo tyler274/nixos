@@ -242,7 +242,9 @@ def validate_accounting(report: Mapping[str, Any]) -> list[str]:
             errors.append(f"summary.total mismatch ({summary.get('total')} != {len(STAGE_IDS)})")
 
     overall = report.get("overall")
-    if isinstance(overall, dict):
+    if not isinstance(overall, dict):
+        errors.append("overall must be a dict")
+    else:
         expected_verdict, expected_rc = _compute_overall(counts, accounting_ok=(len(errors) == 0))
         if overall.get("verdict") != expected_verdict:
             errors.append(f"overall.verdict mismatch ({overall.get('verdict')!r} != {expected_verdict!r})")
@@ -346,6 +348,8 @@ def build_stage2_qemu_command(
     validate_ephemeral_workspace(ovmf_vars_copy)
     validate_ephemeral_workspace(tpm_sock)
     validate_ephemeral_workspace(serial_log)
+    validate_ephemeral_workspace(esp_img)
+    validate_ephemeral_workspace(zfs_img)
 
     accel_args = ["-accel", "kvm", "-cpu", "host"] if accel == "kvm" else ["-accel", "tcg", "-cpu", "max"]
     netdev = (
@@ -458,8 +462,8 @@ def parse_stage2_serial(serial_text: str) -> dict[str, dict[str, Any]]:
 def _run_qemu_stage2(
     *,
     host: Mapping[str, Any],
-    esp_img: Path,
-    zfs_img: Path,
+    esp_img: Path | None,
+    zfs_img: Path | None,
     accel: str,
     vcpus: int,
     mem_mib: int,
@@ -469,18 +473,23 @@ def _run_qemu_stage2(
     secure_boot: bool,
 ) -> tuple[dict[str, dict[str, Any]], list[str]]:
     gaps: list[str] = []
-    if not esp_img.is_file() or not zfs_img.is_file():
-        missing = []
-        if not esp_img.is_file():
-            missing.append(f"esp-img={esp_img}")
-        if not zfs_img.is_file():
-            missing.append(f"zfs-img={zfs_img}")
+    for path in (esp_img, zfs_img):
+        if path is not None:
+            validate_ephemeral_workspace(path)
+
+    missing = []
+    if esp_img is None or not esp_img.is_file():
+        missing.append(f"esp-img={esp_img if esp_img is not None else '<unset>'}")
+    if zfs_img is None or not zfs_img.is_file():
+        missing.append(f"zfs-img={zfs_img if zfs_img is not None else '<unset>'}")
+    if missing:
         entries = {
             s.id: {"status": "skipped:missing-guest-image", "detail": f"absent: {', '.join(missing)}"}
             for s in STAGE_CHAIN
         }
         gaps.append(f"missing guest images: {', '.join(missing)}")
         return entries, gaps
+    assert esp_img is not None and zfs_img is not None
 
     checks = host["checks"]
     qemu_bin = checks["qemu_system_x86_64"]["path"]
@@ -732,19 +741,23 @@ def main(argv: Sequence[str] | None = None) -> int:
         ovmf_code=args.ovmf_code,
         ovmf_vars=args.ovmf_vars,
     )
-    if args.esp_img and args.zfs_img:
-        entries, gaps = _run_qemu_stage2(
-            host=host,
-            esp_img=Path(args.esp_img),
-            zfs_img=Path(args.zfs_img),
-            accel=args.accel,
-            vcpus=args.vcpus,
-            mem_mib=args.mem_mib,
-            ssh_host_port=args.ssh_host_port,
-            wg_host_port=args.wg_host_port,
-            timeout_s=args.timeout,
-            secure_boot=not args.insecure_boot,
-        )
+    if args.esp_img or args.zfs_img:
+        try:
+            entries, gaps = _run_qemu_stage2(
+                host=host,
+                esp_img=Path(args.esp_img) if args.esp_img else None,
+                zfs_img=Path(args.zfs_img) if args.zfs_img else None,
+                accel=args.accel,
+                vcpus=args.vcpus,
+                mem_mib=args.mem_mib,
+                ssh_host_port=args.ssh_host_port,
+                wg_host_port=args.wg_host_port,
+                timeout_s=args.timeout,
+                secure_boot=not args.insecure_boot,
+            )
+        except ValueError as err:
+            entries = {s.id: {"status": "fail", "detail": str(err)} for s in STAGE_CHAIN}
+            gaps = [str(err)]
         mode = f"run:qemu-{args.accel}"
     else:
         reason = "no-stage2-guest-image" if host["ready"] or host["can_boot_tcg"] else "missing-tools"

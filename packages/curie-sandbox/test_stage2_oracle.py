@@ -192,6 +192,51 @@ class Stage2OracleTest(unittest.TestCase):
         self.assertEqual(report["summary"]["skipped"], 5)
         self.assertEqual(report["stages"]["philia093_elysia_zfs_mount"]["status"], "skipped:missing-guest-image")
 
+    def test_qemu_command_rejects_protected_guest_images(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            for bad_esp, bad_zfs in (
+                (Path("/boot/esp.img"), d / "zfs.img"),
+                (d / "esp.img", Path("/var/lib/sbctl/zfs.img")),
+            ):
+                with self.assertRaises(ValueError):
+                    s2.build_stage2_qemu_command(
+                        qemu_bin="qemu",
+                        ovmf_code=d / "code.fd",
+                        ovmf_vars_copy=d / "vars.fd",
+                        tpm_sock=d / "t.sock",
+                        esp_img=bad_esp,
+                        zfs_img=bad_zfs,
+                        serial_log=d / "s.log",
+                    )
+
+    def test_run_fails_closed_on_protected_guest_image_path(self) -> None:
+        rc, report = _run_cli(["run", "--zfs-img", "/boot/zfs.img"])
+        self.assertEqual(rc, s2.EXIT_FAIL)
+        self.assertEqual(report["overall"]["verdict"], "fail")
+        self.assertEqual(report["summary"]["fail"], 5)
+        self.assertIn("protected host path", report["gaps"][0])
+
+    def test_validate_rejects_missing_or_non_dict_overall(self) -> None:
+        _, report = _run_cli(["plan"])
+        missing_overall = json.loads(json.dumps(report))
+        del missing_overall["overall"]
+        self.assertTrue(any("overall must be a dict" in e for e in s2.validate_accounting(missing_overall)))
+        bad_overall = json.loads(json.dumps(report))
+        bad_overall["overall"] = "pass"
+        self.assertTrue(any("overall must be a dict" in e for e in s2.validate_accounting(bad_overall)))
+
+    def test_run_with_partial_guest_image_arg_reports_missing_partner(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            esp = Path(td) / "esp.img"
+            esp.write_bytes(b"")
+            rc, report = _run_cli(["run", "--esp-img", str(esp)])
+        self.assertEqual(rc, s2.EXIT_INCOMPLETE)
+        self.assertTrue(report["accounting_ok"])
+        self.assertEqual(report["summary"]["skipped"], 5)
+        self.assertEqual(report["stages"]["philia093_elysia_zfs_mount"]["status"], "skipped:missing-guest-image")
+        self.assertIn("zfs-img=<unset>", report["gaps"][0])
+
     def test_validate_cli_and_render_cmd(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             rep_path = Path(td) / "plan.json"
