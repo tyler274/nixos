@@ -353,6 +353,9 @@
         pkgs = pinnedPkgs;
         curieFirecracker = curieSandbox.curie-firecracker;
       };
+      curieIsolationAudit = import ./packages/curie-sandbox/isolation-audit.nix {
+        pkgs = pinnedPkgs;
+      };
       curieMossDevMcp = import ./packages/curie-sandbox/moss-dev-mcp.nix {
         lib = nixpkgs.lib;
         pkgs = pinnedPkgs;
@@ -539,6 +542,9 @@
           curie-redteam-guest-bin
           curie-redteam-moss-rootfs
           ;
+        inherit (curieIsolationAudit)
+          curie-isolation-audit
+          ;
         inherit (curieMossDevMcp)
           curie-moss-dev-mcp
           ;
@@ -667,6 +673,10 @@
         curie-redteam = {
           type = "app";
           program = "${curieRedteam.curie-redteam}/bin/curie-redteam";
+        };
+        curie-isolation-audit = {
+          type = "app";
+          program = "${curieIsolationAudit.curie-isolation-audit}/bin/curie-isolation-audit";
         };
         curie-moss-dev-mcp = {
           type = "app";
