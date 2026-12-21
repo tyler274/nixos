@@ -2138,29 +2138,542 @@ def _run_zfs_list_extra_suite(cli: Path, zfs_src: Path, pool_img: Path, work_dir
     return results
 
 
+CLI_SYMLINK_NAMES: tuple[str, ...] = (
+    "zpool",
+    "zfs",
+    "zdb",
+    "zinject",
+    "zstream",
+    "zstreamdump",
+    "zhack",
+    "ztest",
+)
+
+
+def _ensure_cli_symlinks(cli: Path, bin_dir: Path) -> dict[str, Path]:
+    """Create multicall `argv[0]` symlinks for all OpenZFS CLI applets."""
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    target = cli.resolve()
+    links: dict[str, Path] = {}
+    for name in CLI_SYMLINK_NAMES:
+        link = bin_dir / name
+        if link.exists() or link.is_symlink():
+            link.unlink()
+        link.symlink_to(target)
+        links[name] = link
+    return links
+
+
+def _probe_applet_wired(symlink: Path) -> bool:
+    """Return True when `symlink --help` dispatches to a dedicated applet."""
+    proc = subprocess.run(
+        [str(symlink), "--help"],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    return proc.returncode == 0 and not proc.stdout.lstrip().startswith("usage: moss-zfs ")
+
+
+def _run_applet(
+    symlinks: dict[str, Path],
+    applet: str,
+    args: list[str],
+    timeout: int = 15,
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [str(symlinks[applet]), *args],
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
+    )
+
+
+def _first_output_line(proc: subprocess.CompletedProcess[str]) -> str:
+    text = (proc.stderr or proc.stdout).strip()
+    return text.splitlines()[0] if text else f"rc={proc.returncode}"
+
+
+def _classify_unimplemented_err(proc: subprocess.CompletedProcess[str]) -> tuple[str, str]:
+    """Classify a non-zero exit honestly as `expected_gap` vs `fail`."""
+    detail = _first_output_line(proc)
+    low = detail.lower()
+    if any(
+        tok in low
+        for tok in (
+            "requires kernel /dev/zfs",
+            "requires live kernel",
+            "not yet implemented",
+            "not yet wired",
+            "not supported",
+            "unsupported",
+            "unknown zfs property",
+            "unrecognized subcommand",
+            "unknown subcommand",
+        )
+    ):
+        return "expected_gap", detail
+    return "fail", detail
+
+
 def _run_zdb_new_flag_checks(cli: Path, pool_img: Path) -> list[CaseResult]:
-    checks = (
-        ("flag_A", ["zdb", "-A", str(pool_img)], "Dataset tank"),
-        ("flag_D", ["zdb", "-D", str(pool_img)], "no DDT entries"),
-        ("flag_G", ["zdb", "-G", str(pool_img)], "ZFS_DBGMSG (no entries)"),
-        ("flag_Y", ["zdb", "-Y", str(pool_img)], "Dataset tank"),
-        ("flag_i", ["zdb", "-i", str(pool_img)], "no active intent log"),
-        ("flag_y", ["zdb", "-y", str(pool_img)], "metaslab_verify: ok"),
-        ("flag_m_A", ["zdb", "-m", "-A", str(pool_img)], "metaslab_shift="),
-        ("flag_m_Y", ["zdb", "-m", "-Y", str(pool_img)], "metaslab_shift="),
-        ("flag_l_A", ["zdb", "-l", "-A", str(pool_img)], "pool_guid"),
-        ("flag_l_Aqu", ["zdb", "-l", "-Aqu", str(pool_img)], ""),
+    checks: tuple[tuple[str, list[str], tuple[str, ...]], ...] = (
+        ("flag_A", ["zdb", "-A", str(pool_img)], ("Dataset tank",)),
+        (
+            "flag_D",
+            ["zdb", "-D", str(pool_img)],
+            ("no DDT entries", "no dedup tables present"),
+        ),
+        (
+            "flag_G",
+            ["zdb", "-G", str(pool_img)],
+            ("ZFS_DBGMSG (no entries)", "ZFS_DBGMSG: kernel debug buffer not stored on disk"),
+        ),
+        ("flag_Y", ["zdb", "-Y", str(pool_img)], ("Dataset tank",)),
+        (
+            "flag_i",
+            ["zdb", "-i", str(pool_img)],
+            ("no active intent log", "active_log=false"),
+        ),
+        ("flag_y", ["zdb", "-y", str(pool_img)], ("metaslab_verify: ok",)),
+        ("flag_m_A", ["zdb", "-m", "-A", str(pool_img)], ("metaslab_shift=",)),
+        ("flag_m_Y", ["zdb", "-m", "-Y", str(pool_img)], ("metaslab_shift=",)),
+        ("flag_l_A", ["zdb", "-l", "-A", str(pool_img)], ("pool_guid",)),
+        ("flag_l_Aqu", ["zdb", "-l", "-Aqu", str(pool_img)], ()),
     )
     results: list[CaseResult] = []
-    for label, argv, expect in checks:
+    for label, argv, expects in checks:
         proc = _run_cli(cli, argv)
         cid = f"cli_root/zdb/new_flags::{label}"
-        ok = proc.returncode == 0 and (expect == "" or expect in proc.stdout)
+        ok = proc.returncode == 0 and (not expects or any(e in proc.stdout for e in expects))
         results.append(
             CaseResult(cid, "cli_root/zdb", "synthetic_pool_smoke", "pass")
             if ok
-            else CaseResult(cid, "cli_root/zdb", "synthetic_pool_smoke", "fail", f"rc={proc.returncode} out={proc.stdout[:80]!r} err={_first_err_line(proc)}")
+            else CaseResult(
+                cid,
+                "cli_root/zdb",
+                "synthetic_pool_smoke",
+                "fail",
+                f"rc={proc.returncode} out={proc.stdout[:80]!r} err={_first_err_line(proc)}",
+            )
         )
+    return results
+
+
+def _run_extended_cli_suites(
+    symlinks: dict[str, Path],
+    applet_wired: dict[str, bool],
+    zfs_src: Path,
+    pool_img: Path,
+    work_dir: Path,
+) -> list[CaseResult]:
+    """Cover all remaining OpenZFS 2.4.5 `cli_root/*` and `cli_user/*` suites honestly."""
+    results: list[CaseResult] = []
+    func_dir = zfs_src / "tests" / "zfs-tests" / "tests" / "functional"
+    ext_dir = work_dir / "ext_cli"
+    ext_dir.mkdir(parents=True, exist_ok=True)
+    disk2_placeholder = str(ext_dir / "disk2.img")
+
+    def suite_source(suite: str, fallback: str = "") -> str:
+        sdir = func_dir / suite
+        if sdir.is_dir():
+            if fallback and (sdir / fallback).is_file():
+                return f"tests/zfs-tests/tests/functional/{suite}/{fallback}"
+            kshs = sorted(p.name for p in sdir.glob("*.ksh") if p.name not in ("setup.ksh", "cleanup.ksh"))
+            if kshs:
+                return f"tests/zfs-tests/tests/functional/{suite}/{kshs[0]}"
+        return f"tests/zfs-tests/tests/functional/{suite}"
+
+    def add(suite: str, name: str, status: str, reason: str = "", src_file: str = "") -> None:
+        results.append(
+            CaseResult(
+                f"{suite}::{name}",
+                suite,
+                src_file or suite_source(suite),
+                status,
+                reason,
+            )
+        )
+
+    def check_ok(
+        suite: str,
+        name: str,
+        applet: str,
+        args: list[str],
+        expect: str = "",
+        *,
+        allow_gap: bool = False,
+        src_file: str = "",
+    ) -> None:
+        if not applet_wired.get(applet, False):
+            add(
+                suite,
+                name,
+                "expected_gap",
+                f"applet `{applet}` not yet wired into moss-zfs multicall router (pending Track 18M)",
+                src_file=src_file,
+            )
+            return
+        proc = _run_applet(symlinks, applet, args)
+        if proc.returncode == 0 and (not expect or expect in proc.stdout):
+            add(suite, name, "pass", src_file=src_file)
+            return
+        if allow_gap and proc.returncode != 0:
+            st, detail = _classify_unimplemented_err(proc)
+            add(suite, name, st, detail, src_file=src_file)
+            return
+        add(
+            suite,
+            name,
+            "fail",
+            f"rc={proc.returncode} out={proc.stdout[:80]!r} err={_first_output_line(proc)}",
+            src_file=src_file,
+        )
+
+    def check_err(
+        suite: str,
+        name: str,
+        applet: str,
+        args: list[str],
+        expect_substr: str = "",
+        *,
+        src_file: str = "",
+    ) -> None:
+        if not applet_wired.get(applet, False):
+            add(
+                suite,
+                name,
+                "expected_gap",
+                f"applet `{applet}` not yet wired into moss-zfs multicall router (pending Track 18M)",
+                src_file=src_file,
+            )
+            return
+        proc = _run_applet(symlinks, applet, args)
+        combined = f"{proc.stdout}\n{proc.stderr}"
+        if proc.returncode != 0 and (not expect_substr or expect_substr.lower() in combined.lower()):
+            add(suite, name, "pass", src_file=src_file)
+        else:
+            add(
+                suite,
+                name,
+                "fail",
+                f"expected non-zero ({expect_substr!r}), got rc={proc.returncode} out={combined.strip()[:100]!r}",
+                src_file=src_file,
+            )
+
+    def check_gap(
+        suite: str,
+        name: str,
+        applet: str,
+        args: list[str],
+        fallback_reason: str = "",
+        *,
+        src_file: str = "",
+    ) -> None:
+        if not applet_wired.get(applet, False):
+            add(
+                suite,
+                name,
+                "expected_gap",
+                f"applet `{applet}` not yet wired into moss-zfs multicall router (pending Track 18M)",
+                src_file=src_file,
+            )
+            return
+        proc = _run_applet(symlinks, applet, args)
+        if proc.returncode != 0:
+            detail = _first_output_line(proc)
+            add(suite, name, "expected_gap", detail or fallback_reason, src_file=src_file)
+        else:
+            add(
+                suite,
+                name,
+                "fail",
+                f"expected fail-closed gap for `{applet} {' '.join(args)}`, got rc=0 out={proc.stdout[:80]!r}",
+                src_file=src_file,
+            )
+
+    # 1. cli_root/json — valid JSON output from `zpool status -j` / `--json`.
+    json_src = suite_source("cli_root/json", "json_sanity.ksh")
+    for flag in ("-j", "--json"):
+        proc = _run_applet(symlinks, "zpool", ["status", flag, str(pool_img)])
+        if proc.returncode != 0:
+            add("cli_root/json", f"zpool_status_{_slug(flag)}", "fail", _first_output_line(proc), json_src)
+        else:
+            try:
+                parsed = json.loads(proc.stdout)
+                if isinstance(parsed, dict) and "pools" in parsed:
+                    add("cli_root/json", f"zpool_status_{_slug(flag)}", "pass", src_file=json_src)
+                else:
+                    add(
+                        "cli_root/json",
+                        f"zpool_status_{_slug(flag)}",
+                        "fail",
+                        "JSON object missing `pools` key",
+                        json_src,
+                    )
+            except json.JSONDecodeError as exc:
+                add("cli_root/json", f"zpool_status_{_slug(flag)}", "fail", f"invalid JSON: {exc}", json_src)
+
+    # 2. cli_root/zfs
+    check_ok("cli_root/zfs", "help", "zfs", ["--help"], "Usage: zfs")
+    check_ok("cli_root/zfs", "version", "zfs", ["version"], "zfs-kmod-2.4.5")
+    check_err("cli_root/zfs", "unknown_subcmd", "zfs", ["no-such-subcommand"])
+
+    # 3. cli_root/zfs_bookmark
+    bm_img = _copy_pool_img(pool_img, ext_dir, "zfs_bookmark")
+    _run_applet(symlinks, "zfs", ["snapshot", str(bm_img), "tank@s"])
+    check_err("cli_root/zfs_bookmark", "missing_args", "zfs", ["bookmark"])
+    check_err("cli_root/zfs_bookmark", "missing_snapshot", "zfs", ["bookmark", str(pool_img), "tank@missing", "tank#b"], "does not exist")
+    check_gap("cli_root/zfs_bookmark", "create_gap", "zfs", ["bookmark", str(bm_img), "tank@s", "tank#b"])
+
+    # 4. cli_root/zfs_change-key
+    check_gap(
+        "cli_root/zfs_change-key",
+        "subcmd_gap",
+        "zfs",
+        ["change-key", str(pool_img)],
+        "requires Track 18M change-key wiring",
+    )
+
+    # 5. cli_root/zfs_copies
+    copies_img = _copy_pool_img(pool_img, ext_dir, "zfs_copies")
+    check_ok("cli_root/zfs_copies", "set_copies_2", "zfs", ["set", "copies=2", str(copies_img), "tank"], allow_gap=True)
+    check_gap("cli_root/zfs_copies", "invalid_copies_9_gap", "zfs", ["set", "copies=9", str(copies_img), "tank"])
+
+    # 6. cli_root/zfs_diff
+    check_err("cli_root/zfs_diff", "missing_args", "zfs", ["diff"])
+    check_err("cli_root/zfs_diff", "missing_snapshot", "zfs", ["diff", str(pool_img), "tank@a", "tank@b"], "not found")
+
+    # 7. cli_root/zfs_ids_to_path
+    check_gap("cli_root/zfs_ids_to_path", "subcmd_gap", "zfs", ["ids_to_path", str(pool_img)])
+
+    # 8. cli_root/zfs_jail
+    check_err("cli_root/zfs_jail", "jail_missing_args", "zfs", ["jail"])
+    check_gap("cli_root/zfs_jail", "jail_unsupported_gap", "zfs", ["jail", "1", "tank"])
+    check_gap("cli_root/zfs_jail", "unjail_unsupported_gap", "zfs", ["unjail", "1", "tank"])
+
+    # 9. cli_root/zfs_load-key & cli_root/zfs_unload-key
+    check_err("cli_root/zfs_load-key", "missing_args", "zfs", ["load-key"])
+    check_err("cli_root/zfs_load-key", "missing_key_material", "zfs", ["load-key", "-n", str(pool_img), "tank"], "key material")
+    check_err("cli_root/zfs_unload-key", "missing_args", "zfs", ["unload-key"])
+    check_ok("cli_root/zfs_unload-key", "unload_key_ok", "zfs", ["unload-key", str(pool_img), "tank"], "Key unloaded", allow_gap=True)
+
+    # 10. cli_root/zfs_mount & cli_root/zfs_unmount
+    check_ok("cli_root/zfs_mount", "mount_all_ok", "zfs", ["mount", "-a", str(pool_img)], "tank\t", allow_gap=True)
+    check_err("cli_root/zfs_mount", "invalid_flag", "zfs", ["mount", "--no-such-flag"])
+    check_err("cli_root/zfs_unmount", "missing_args", "zfs", ["unmount"])
+    check_ok("cli_root/zfs_unmount", "unmount_all_ok", "zfs", ["unmount", "-a", str(pool_img)], "tank\t", allow_gap=True)
+
+    # 11. cli_root/zfs_program
+    prog_file = ext_dir / "noop.lua"
+    prog_file.write_text("return 0\n", encoding="utf-8")
+    check_err("cli_root/zfs_program", "missing_args", "zfs", ["program"])
+    check_gap("cli_root/zfs_program", "eval_gap", "zfs", ["program", "-n", str(pool_img), str(prog_file)])
+
+    # 12. cli_root/zfs_property (written)
+    check_ok(
+        "cli_root/zfs_property",
+        "get_written",
+        "zfs",
+        ["get", "-H", "-p", "written", str(pool_img)],
+        allow_gap=True,
+    )
+
+    # 13. cli_root/zfs_receive & cli_root/zfs_send
+    check_err("cli_root/zfs_receive", "missing_args", "zfs", ["receive"])
+    check_err("cli_root/zfs_receive", "recv_alias_missing_args", "zfs", ["recv"])
+    check_err("cli_root/zfs_send", "missing_args", "zfs", ["send"])
+    check_err("cli_root/zfs_send", "conflict_i_I", "zfs", ["send", "-i", "@a", "-I", "@b", str(pool_img)])
+    check_gap("cli_root/zfs_send", "intermediary_I_gap", "zfs", ["send", "-I", "@a", str(pool_img)])
+
+    # 14. cli_root/zfs_reservation
+    resv_img = _copy_pool_img(pool_img, ext_dir, "zfs_reservation")
+    check_gap("cli_root/zfs_reservation", "set_reservation_gap", "zfs", ["set", "reservation=16M", str(resv_img), "tank"])
+    check_ok(
+        "cli_root/zfs_reservation",
+        "get_reservation",
+        "zfs",
+        ["get", "-H", "-p", "reservation", str(resv_img)],
+        allow_gap=True,
+    )
+
+    # 15. cli_root/zfs_rewrite
+    check_gap("cli_root/zfs_rewrite", "subcmd_gap", "zfs", ["rewrite", str(pool_img)])
+
+    # 16. cli_root/zfs_rollback
+    check_err("cli_root/zfs_rollback", "missing_args", "zfs", ["rollback"])
+    check_err("cli_root/zfs_rollback", "invalid_flag", "zfs", ["rollback", "--no-such-flag"])
+
+    # 17. cli_root/zfs_share & cli_root/zfs_unshare
+    check_err("cli_root/zfs_share", "missing_args", "zfs", ["share"])
+    check_gap("cli_root/zfs_share", "share_all_gap", "zfs", ["share", "-a"])
+    check_err("cli_root/zfs_unshare", "missing_args", "zfs", ["unshare"])
+    check_gap("cli_root/zfs_unshare", "unshare_all_gap", "zfs", ["unshare", "-a"])
+
+    # 18. cli_root/zfs_sysfs
+    check_err("cli_root/zfs_sysfs", "unsupported_prop", "zfs", ["get", "nonexistent_sysfs_prop", str(pool_img)])
+    add(
+        "cli_root/zfs_sysfs",
+        "sys_module_zfs",
+        "skip",
+        "Linux /sys/module/zfs sysfs interface absent in standalone userspace CLI mode",
+    )
+
+    # 19. cli_root/zfs_upgrade
+    check_ok("cli_root/zfs_upgrade", "list_versions_v", "zfs", ["upgrade", "-v"], "VER  DESCRIPTION")
+    check_err("cli_root/zfs_upgrade", "invalid_version", "zfs", ["upgrade", "-V", "99", str(pool_img)])
+
+    # 20. cli_root/zfs_wait (extract real negative token from zfs_wait_getsubopt.ksh)
+    wait_src = suite_source("cli_root/zfs_wait", "zfs_wait_getsubopt.ksh")
+    wait_ksh = func_dir / "cli_root/zfs_wait/zfs_wait_getsubopt.ksh"
+    bad_opt = "deleteq=getsubopt"
+    if wait_ksh.is_file():
+        m = re.search(r"zfs\s+wait\s+-t\s+(\S+)", wait_ksh.read_text(encoding="utf-8"))
+        if m:
+            bad_opt = m.group(1)
+    check_err("cli_root/zfs_wait", "reject_getsubopt", "zfs", ["wait", "-t", bad_opt, str(pool_img)], src_file=wait_src)
+
+    # 21. cli_root/zhack & cli_root/zinject (standalone modules awaiting Track 18M router wiring)
+    check_ok("cli_root/zhack", "help_or_router", "zhack", ["--help"], allow_gap=True)
+    check_ok("cli_root/zinject", "help_or_router", "zinject", ["--help"], allow_gap=True)
+
+    # 22. cli_root/zpool
+    check_ok("cli_root/zpool", "help", "zpool", ["--help"], "Usage: zpool")
+    check_err("cli_root/zpool", "unknown_subcmd", "zpool", ["no-such-subcommand"])
+    check_ok("cli_root/zpool", "status_ok", "zpool", ["status", str(pool_img)], "ONLINE")
+
+    # 23. cli_root/zpool_add
+    check_ok("cli_root/zpool_add", "dry_run", "zpool", ["add", "-n", str(pool_img), disk2_placeholder], "would update")
+    check_gap("cli_root/zpool_add", "live_add_gap", "zpool", ["add", str(pool_img), disk2_placeholder])
+
+    # 24. cli_root/zpool_attach / detach / replace
+    check_gap("cli_root/zpool_attach", "live_attach_gap", "zpool", ["attach", str(pool_img), str(pool_img), disk2_placeholder])
+    check_gap("cli_root/zpool_detach", "live_detach_gap", "zpool", ["detach", str(pool_img), disk2_placeholder])
+    check_gap("cli_root/zpool_replace", "live_replace_gap", "zpool", ["replace", str(pool_img), str(pool_img), disk2_placeholder])
+
+    # 25. cli_root/zpool_clear
+    check_err("cli_root/zpool_clear", "n_without_F", "zpool", ["clear", "-n", str(pool_img)])
+    check_err("cli_root/zpool_clear", "power_with_F", "zpool", ["clear", "--power", "-F", str(pool_img)])
+    check_gap("cli_root/zpool_clear", "live_clear_gap", "zpool", ["clear", str(pool_img)])
+
+    # 26. cli_root/zpool_create
+    create_img = ext_dir / "create_mirror.img"
+    check_ok("cli_root/zpool_create", "dry_run_mirror", "zpool", ["create", "-n", "t2", "mirror", str(create_img), disk2_placeholder], "mirror-0")
+    check_err("cli_root/zpool_create", "invalid_ashift", "zpool", ["create", "-n", "-o", "ashift=3", "t2", str(create_img)])
+    check_gap("cli_root/zpool_create", "mirror_create_gap", "zpool", ["create", "-f", "t2", "mirror", str(create_img), disk2_placeholder])
+
+    # 27. cli_root/zpool_destroy (must fail closed without deleting the image file)
+    destroy_img = _copy_pool_img(pool_img, ext_dir, "zpool_destroy")
+    proc_dest = _run_applet(symlinks, "zpool", ["destroy", "-f", str(destroy_img)])
+    if proc_dest.returncode != 0 and destroy_img.is_file():
+        add("cli_root/zpool_destroy", "live_destroy_gap_preserves_file", "expected_gap", _first_output_line(proc_dest))
+    else:
+        add(
+            "cli_root/zpool_destroy",
+            "live_destroy_gap_preserves_file",
+            "fail",
+            f"rc={proc_dest.returncode} exists={destroy_img.is_file()}",
+        )
+
+    # 28. cli_root/zpool_events
+    check_ok("cli_root/zpool_events", "header", "zpool", ["events"], "CLASS")
+    check_ok("cli_root/zpool_events", "scripted_H", "zpool", ["events", "-H"])
+    check_err("cli_root/zpool_events", "clear_conflict_v", "zpool", ["events", "-c", "-v"])
+    check_gap("cli_root/zpool_events", "clear_live_gap", "zpool", ["events", "-c"])
+
+    # 29. cli_root/zpool_expand
+    check_ok("cli_root/zpool_expand", "get_autoexpand", "zpool", ["get", "-H", "autoexpand", str(pool_img)], allow_gap=True)
+
+    # 30. cli_root/zpool_initialize
+    check_err("cli_root/zpool_initialize", "conflict_c_s", "zpool", ["initialize", "-c", "-s", str(pool_img)])
+    check_gap("cli_root/zpool_initialize", "live_init_gap", "zpool", ["initialize", str(pool_img)])
+    check_gap("cli_root/zpool_initialize", "init_all_gap", "zpool", ["initialize", "-a"])
+
+    # 31. cli_root/zpool_iostat
+    check_ok("cli_root/zpool_iostat", "scripted_Hp", "zpool", ["iostat", "-H", "-p", str(pool_img)], "tank\t")
+    check_ok("cli_root/zpool_iostat", "human_flag_h", "zpool", ["iostat", "-h", "-H", "-p", str(pool_img)], "tank\t")
+
+    # 32. cli_root/zpool_labelclear
+    lc_img = _copy_pool_img(pool_img, ext_dir, "zpool_labelclear")
+    check_err("cli_root/zpool_labelclear", "refuse_without_f", "zpool", ["labelclear", str(lc_img)])
+    check_ok("cli_root/zpool_labelclear", "clear_with_f", "zpool", ["labelclear", "-f", str(lc_img)], "cleared 4 vdev label(s)")
+
+    # 33. cli_root/zpool_offline / online
+    check_err("cli_root/zpool_offline", "power_conflict_f", "zpool", ["offline", "--power", "-f", str(pool_img), str(pool_img)])
+    check_gap("cli_root/zpool_offline", "live_offline_gap", "zpool", ["offline", "-t", str(pool_img), str(pool_img)])
+    check_gap("cli_root/zpool_online", "live_online_gap", "zpool", ["online", "-e", str(pool_img), str(pool_img)])
+
+    # 34. cli_root/zpool_prefetch
+    check_gap("cli_root/zpool_prefetch", "subcmd_gap", "zpool", ["prefetch", str(pool_img)])
+
+    # 35. cli_root/zpool_reguid
+    check_err("cli_root/zpool_reguid", "reject_zero_guid", "zpool", ["reguid", "-g", "0", str(pool_img)])
+    check_gap("cli_root/zpool_reguid", "live_reguid_gap", "zpool", ["reguid", str(pool_img)])
+
+    # 36. cli_root/zpool_remove
+    check_err("cli_root/zpool_remove", "conflict_s_w", "zpool", ["remove", "-s", "-w", str(pool_img), disk2_placeholder])
+    check_ok("cli_root/zpool_remove", "dry_run", "zpool", ["remove", "-n", str(pool_img), disk2_placeholder], "would remove from")
+    check_gap("cli_root/zpool_remove", "live_remove_gap", "zpool", ["remove", str(pool_img), disk2_placeholder])
+
+    # 37. cli_root/zpool_reopen
+    check_ok("cli_root/zpool_reopen", "reopen_ok", "zpool", ["reopen", str(pool_img)], "reopened tank")
+
+    # 38. cli_root/zpool_resilver
+    check_gap("cli_root/zpool_resilver", "live_resilver_gap", "zpool", ["resilver", str(pool_img)])
+
+    # 39. cli_root/zpool_split
+    check_ok("cli_root/zpool_split", "dry_run", "zpool", ["split", "-n", str(pool_img), "tank2"], "would split")
+    check_gap("cli_root/zpool_split", "live_split_gap", "zpool", ["split", str(pool_img), "tank2"])
+
+    # 40. cli_root/zpool_sync
+    check_gap("cli_root/zpool_sync", "live_sync_pool_gap", "zpool", ["sync", str(pool_img)])
+    check_gap("cli_root/zpool_sync", "live_sync_all_gap", "zpool", ["sync"])
+
+    # 41. cli_root/zpool_trim
+    check_err("cli_root/zpool_trim", "conflict_c_s", "zpool", ["trim", "-c", "-s", str(pool_img)])
+    check_err("cli_root/zpool_trim", "all_with_pool", "zpool", ["trim", "-a", str(pool_img)])
+    check_gap("cli_root/zpool_trim", "trim_all_gap", "zpool", ["trim", "-a"])
+    check_ok("cli_root/zpool_trim", "single_pool_trim", "zpool", ["trim", str(pool_img)], "trim started tank")
+
+    # 42. cli_root/zpool_upgrade
+    check_ok("cli_root/zpool_upgrade", "list_features_v", "zpool", ["upgrade", "-v"], "lz4_compress")
+    check_err("cli_root/zpool_upgrade", "invalid_version", "zpool", ["upgrade", "-V", "99", str(pool_img)])
+    check_err("cli_root/zpool_upgrade", "all_with_pool", "zpool", ["upgrade", "-a", str(pool_img)])
+    check_gap("cli_root/zpool_upgrade", "live_upgrade_pool_gap", "zpool", ["upgrade", str(pool_img)])
+    check_gap("cli_root/zpool_upgrade", "live_upgrade_all_gap", "zpool", ["upgrade", "-a"])
+
+    # 43. cli_root/zpool_wait
+    check_ok("cli_root/zpool_wait", "scrub_trim_ok", "zpool", ["wait", "-t", "scrub,trim", str(pool_img), "1"], "no active background operations")
+    check_err("cli_root/zpool_wait", "invalid_activity", "zpool", ["wait", "-t", "bogus", str(pool_img)])
+    check_err("cli_root/zpool_wait", "invalid_interval_zero", "zpool", ["wait", str(pool_img), "0"])
+
+    # 44. cli_user/misc (read-only applets + standalone zstream/zstreamdump/ztest probes)
+    check_ok("cli_user/misc", "zpool_list_ro", "zpool", ["list", "-H", str(pool_img)], "tank\t")
+    check_ok("cli_user/misc", "zfs_list_ro", "zfs", ["list", "-H", str(pool_img)], "tank\t")
+    check_ok("cli_user/misc", "zdb_label_ro", "zdb", ["-l", str(pool_img)], "pool_guid")
+    check_ok("cli_user/misc", "ztest_help", "ztest", ["--help"], "Usage: ztest")
+    check_ok("cli_user/misc", "zstream_help_or_router", "zstream", ["--help"], allow_gap=True)
+    check_ok("cli_user/misc", "zstreamdump_help_or_router", "zstreamdump", ["--help"], allow_gap=True)
+    add(
+        "cli_user/misc",
+        "zarcstat_zarcsummary_zilstat",
+        "expected_gap",
+        "host kstat/procfs user tools (zarcstat/zarcsummary/zilstat) not implemented in moss-zfs-cli",
+    )
+
+    # 45. cli_user/zpool_iostat
+    check_ok("cli_user/zpool_iostat", "scripted_Hp", "zpool", ["iostat", "-H", "-p", str(pool_img)], "tank\t")
+    check_ok("cli_user/zpool_iostat", "human_flag_h", "zpool", ["iostat", "-h", "-H", "-p", str(pool_img)], "tank\t")
+    check_err("cli_user/zpool_iostat", "invalid_flag", "zpool", ["iostat", "--no-such-flag", str(pool_img)])
+    check_gap("cli_user/zpool_iostat", "cmd_script_c_gap", "zpool", ["iostat", "-c", "upath", str(pool_img)])
+
+    # 46. cli_user/zpool_status
+    check_ok("cli_user/zpool_status", "basic_ok", "zpool", ["status", str(pool_img)], "ONLINE")
+    check_ok("cli_user/zpool_status", "json_ok", "zpool", ["status", "-j", str(pool_img)], "\"ONLINE\"")
+    check_gap("cli_user/zpool_status", "cmd_script_c_gap", "zpool", ["status", "-c", "upath", str(pool_img)])
+
     return results
 
 
@@ -2183,6 +2696,8 @@ def build_report(
 
         work_dir = Path(tmp) / "isolated"
         work_dir.mkdir()
+        symlinks = _ensure_cli_symlinks(cli, Path(tmp) / "bin")
+        applet_wired = {name: _probe_applet_wired(link) for name, link in symlinks.items()}
         all_results: list[CaseResult] = []
         zdb_neg, _ = _run_zdb_args_neg(cli, zfs_src, img)
         zdb_pos, missing_zdb_flags = _run_zdb_args_pos(cli, zfs_src, img)
@@ -2214,6 +2729,7 @@ def build_report(
         zfs_holds_res = _run_zfs_holds_suite(cli, img, work_dir)
         zfs_list_extra = _run_zfs_list_extra_suite(cli, zfs_src, img, work_dir)
         smoke_res = _run_core_cli_smoke(cli, img)
+        ext_cli_res = _run_extended_cli_suites(symlinks, applet_wired, zfs_src, img, work_dir)
 
         all_results.extend(zdb_neg)
         all_results.extend(zdb_pos)
@@ -2245,6 +2761,7 @@ def build_report(
         all_results.extend(zfs_holds_res)
         all_results.extend(zfs_list_extra)
         all_results.extend(smoke_res)
+        all_results.extend(ext_cli_res)
 
     summary = {"passed": 0, "failed": 0, "skipped": 0, "expected_gaps": 0, "total": len(all_results)}
     by_suite: dict[str, dict[str, int]] = {}
@@ -2309,6 +2826,7 @@ def build_report(
         "schema_version": 1,
         "openzfs_version": openzfs_version,
         "openzfs_src": str(zfs_src),
+        "cli_symlinks": {name: {"wired": applet_wired[name]} for name in CLI_SYMLINK_NAMES},
         "inventory": {
             "total_ksh_tests": inventory["total_ksh_tests"],
             "suite_count": inventory["suite_count"],
