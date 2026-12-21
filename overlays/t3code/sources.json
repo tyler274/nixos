@@ -1,13 +1,13 @@
 {
-  "version": "0.1.16",
+  "version": "0.1.17",
   "sources": {
     "x86_64-linux": {
-      "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.16/T3-Code-0.1.16-amd64.deb",
-      "hash": "sha256-/EmtNr5dfRAb+O947wuzSsZFk9MiLyE3moKOD0OieLo="
+      "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.17/T3-Code-0.1.17-amd64.deb",
+      "hash": "sha256-1q7fDO1Fh+VP4nQucd5knK2DiNlL4easZjqHmO95dQc="
     },
     "aarch64-linux": {
-      "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.16/T3-Code-0.1.16-arm64.deb",
-      "hash": "sha256-jQfiEdTHd2iUVZlMI+DsFGsn1Wq0Q+0sMU2ddDaSJJI="
+      "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.17/T3-Code-0.1.17-arm64.deb",
+      "hash": "sha256-PI1FI0PGGrdt2UXxI7HuUZwoddS70wm+GmEEi95Oze0="
     }
   }
 }

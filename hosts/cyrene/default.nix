@@ -281,6 +281,7 @@
       antigravity-hub
       antigravity-ide-fhs
       t3code
+      freebuff
       # Pin CUDA 13.2 (matches NVIDIA cuda-samples upstream target).
       # Re-enable after uncommenting nixpkgs.config.cudaSupport = true above.
       # cudaPackages_13_2.cudatoolkit

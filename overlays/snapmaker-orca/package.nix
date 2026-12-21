@@ -13,11 +13,11 @@
 
 let
   pname = "snapmaker-orca";
-  version = "2.3.6";
+  version = "2.4.2";
 
   src = fetchurl {
-    url = "https://github.com/Snapmaker/OrcaSlicer/releases/download/V${version}/Snapmaker_Orca_Linux_AppImage_Ubuntu2404_V${version}.AppImage";
-    hash = "sha256-HNFgbTvFgsk3umfDKJ2o03Obw4CSum15KWi/KLLzN9I=";
+    url = "https://github.com/Snapmaker/OrcaSlicer/releases/download/v${version}/Snapmaker_Orca_Linux_ubuntu_2404_V${version}.AppImage";
+    hash = "sha256-qgoP1gP4BwkR7dY0ba/DiNr3Xh0/4Iz/j4yRDjbwe1g=";
   };
 
   appimageContents = appimageTools.extract { inherit pname version src; };
@@ -42,7 +42,9 @@ appimageTools.wrapType2 {
   nativeBuildInputs = [ makeWrapper ];
 
   extraInstallCommands = ''
-    install -Dm644 ${appimageContents}/io.github.Snapmaker.Snapmaker_Orca.desktop \
+    # 2.4.2 renamed the desktop entry from
+    # io.github.Snapmaker.Snapmaker_Orca.desktop to Snapmaker_Orca.desktop.
+    install -Dm644 ${appimageContents}/Snapmaker_Orca.desktop \
       $out/share/applications/${pname}.desktop
     chmod u+w $out/share/applications/${pname}.desktop
     sed -i \
@@ -75,7 +77,7 @@ appimageTools.wrapType2 {
   meta = {
     description = "Snapmaker fork of Orca Slicer for Snapmaker 3D printers";
     homepage = "https://github.com/Snapmaker/OrcaSlicer";
-    changelog = "https://github.com/Snapmaker/OrcaSlicer/releases/tag/V${version}";
+    changelog = "https://github.com/Snapmaker/OrcaSlicer/releases/tag/v${version}";
     license = lib.licenses.agpl3Only;
     sourceProvenance = with lib.sourceTypes; [ binaryNativeCode ];
     platforms = [ "x86_64-linux" ];
