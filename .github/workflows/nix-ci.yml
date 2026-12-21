@@ -14,10 +14,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
-# Layered CI (TYL-142):
+# Layered CI:
 #   Tier 0 (syntax): fast static/syntax/unit gates on every PR (no KVM, no private inputs).
-#   Tier 1 (curie-firecracker-smoke): sub-second Firecracker microVM smoke check (KVM + public inputs).
 #   Tier 2 (cyrene-evaluation, cyrene-kde-login): full NixOS drvPath + desktop VM checks.
+# OS/kernel sandbox and oracle CI jobs live in tyler274/elysian-realm.
 # Hosted runners only: no secrets, deployment, or pull_request_target.
 jobs:
   syntax:
@@ -41,71 +41,6 @@ jobs:
           git ls-files -z -- '*.nix' ':!:hosts/sulla/zfs.nix' | xargs -0 -r -n 1 nix-instantiate --parse --quiet > /dev/null
       - name: Test Docker ZFS cleanup safety
         run: python3 -B -m unittest discover -s hosts/cyrene/zfs -p 'test_docker_zfs_cleanup.py' -v
-      - name: Test Curie ZFS CoW sandbox and Firecracker runner
-        run: python3 -B -m unittest discover -s packages/curie-sandbox -p 'test_*.py' -v
-      - name: Smoke-test curie-tmr-chaos and curie-rdma-oracle scaffolds (live runs must report BLOCKED)
-        shell: bash
-        run: |
-          set -euo pipefail
-          for oracle in curie_tmr_chaos curie_rdma_oracle; do
-            python3 -B "packages/curie-sandbox/$oracle.py" self-test
-            rc=0
-            python3 -B "packages/curie-sandbox/$oracle.py" run --json > "/tmp/$oracle-run.json" || rc=$?
-            test "$rc" -eq 2 || { echo "::error::$oracle run exited $rc, expected 2 (BLOCKED)"; exit 1; }
-            python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["status"]=="BLOCKED" and all(r["status"]=="BLOCKED" for r in d["results"])' "/tmp/$oracle-run.json"
-          done
-      - name: Smoke-test curie-moss-dev-mcp stdio JSON-RPC
-        run: |
-          python3 - <<'PY'
-          import json, subprocess, sys, tempfile
-          from pathlib import Path
-
-          with tempfile.TemporaryDirectory() as td:
-              rep = Path(td) / "perf-report.json"
-              rep.write_text(json.dumps({"passed": True, "linux": {"getpid_ns": 150.0}}), encoding="utf-8")
-              reqs = "\n".join([
-                  json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
-                  json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
-                  json.dumps({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "inspect_perf_report", "arguments": {"report_path": str(rep)}}}),
-                  json.dumps({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "run_redteam_suite", "arguments": {"repro_bundle": "/tmp/ci-redteam-repro", "dry_run": True}}}),
-                  json.dumps({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "diff_repro_bundles", "arguments": {"baseline_dir": "../escape", "candidate_dir": td}}}),
-                  json.dumps({"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "run_diff_fuzz", "arguments": {"ops": 16, "seed": 1, "dry_run": True}}}),
-                  json.dumps({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "run_chaos_monkey", "arguments": {"mode": "zfs-raidz", "seed": 1, "dry_run": True}}}),
-              ]) + "\n"
-              proc = subprocess.run([sys.executable, "packages/curie-sandbox/moss_dev_mcp.py"], input=reqs, text=True, capture_output=True, check=True)
-              resps = [json.loads(line) for line in proc.stdout.strip().splitlines()]
-              assert len(resps) == 7 and len(resps[1]["result"]["tools"]) == 17
-              assert not resps[2]["result"]["isError"] and resps[4]["result"]["isError"]
-              assert json.loads(resps[2]["result"]["content"][0]["text"])["passed"] is True
-          print("OK curie-moss-dev-mcp stdio smoke")
-          PY
-      - name: Smoke-test curie-ttd-check and curie-perf-bench --diff-reports gates
-        run: |
-          python3 -B packages/curie-sandbox/curie_ttd_check.py --self-test --quiet
-          python3 - <<'PY'
-          import json, subprocess, sys, tempfile
-          from pathlib import Path
-
-          base = {"passed": True, "linux": {"boot_to_pid1_ms": 100.0, "getpid_ns": 200.0, "pipe_ctx_switch_us": 10.0, "fork_exec_us": 500.0, "mmap_pagefault_us": 2.0, "tmpfs_io_mb_s": 1000.0, "fsync_us": 5.0, "cyclictest": {"p99_us": 100}, "segv_checkpoint": {"moss_supported": True, "latency_ns": 1000.0}}}
-          cand_ok = json.loads(json.dumps(base))
-          cand_ok["linux"]["getpid_ns"] = 250.0
-          cand_ok["linux"]["tmpfs_io_mb_s"] = 800.0
-          cand_bad = json.loads(json.dumps(base))
-          cand_bad["linux"]["getpid_ns"] = 2000.0
-          with tempfile.TemporaryDirectory() as td:
-              bp = Path(td) / "base.json"
-              okp = Path(td) / "ok.json"
-              badp = Path(td) / "bad.json"
-              bp.write_text(json.dumps(base), encoding="utf-8")
-              okp.write_text(json.dumps(cand_ok), encoding="utf-8")
-              badp.write_text(json.dumps(cand_bad), encoding="utf-8")
-              subprocess.run([sys.executable, "packages/curie-sandbox/curie_perf_bench.py", "--diff-reports", str(bp), str(okp), "--tolerance", "2.0", "--quiet"], check=True)
-              bad = subprocess.run([sys.executable, "packages/curie-sandbox/curie_perf_bench.py", "--diff-reports", str(bp), str(badp), "--tolerance", "2.0", "--quiet"])
-              assert bad.returncode == 1
-          print("OK curie-ttd-check and perf diff-reports threshold gates")
-          PY
-      - name: Test Cyrene Sprout OVMF harness safety and manifest generation
-        run: python3 -B -m unittest discover -s tests -p 'test_cyrene_sprout_ovmf.py' -v
       - name: Validate agent skill frontmatter
         run: |
           python3 - <<'PY'
@@ -132,13 +67,13 @@ jobs:
                   )
                   print(f"OK skill: {skill}")
           PY
-      - name: Check VM and sandbox Python syntax
+      - name: Check VM Python syntax
         run: |
           python3 - <<'PY'
           import ast
           from pathlib import Path
 
-          for path in ["tests/cyrene-vm-login.py", "tests/cyrene-sprout-ovmf.py", "tests/test_cyrene_sprout_ovmf.py", *sorted(str(p) for p in Path("packages/curie-sandbox").glob("*.py"))]:
+          for path in ["tests/cyrene-vm-login.py"]:
               ast.parse(Path(path).read_text(encoding="utf-8"), filename=path)
           PY
       - name: Require public flake inputs
@@ -160,146 +95,6 @@ jobs:
                           raise SystemExit(f"{name}: use anonymous HTTPS for flake inputs")
           PY
           nix flake archive --no-update-lock-file
-
-  # Hosted CPUs vary. Probe before installing Nix; never reinterpret a guest failure
-  # as unavailable hardware. Unique matrix outputs survive arbitrary finish order.
-  distro-oracle:
-    name: Linux distro oracle (candidate ${{ matrix.slot }})
-    needs: syntax
-    strategy:
-      fail-fast: false
-      matrix:
-        slot: [1, 2, 3]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    outputs:
-      live1: ${{ steps.oracle.outputs.live1 }}
-      live2: ${{ steps.oracle.outputs.live2 }}
-      live3: ${{ steps.oracle.outputs.live3 }}
-    steps:
-      - name: Check usable x86-64-v4 ISA level
-        id: cpu
-        run: |
-          levels=$(LC_ALL=C /lib64/ld-linux-x86-64.so.2 --help)
-          if grep -Fq 'x86-64-v4 (supported, searched)' <<< "$levels"; then
-            echo 'v4=yes' >> "$GITHUB_OUTPUT"
-          else
-            echo '::notice::No usable x86-64-v4 on this runner; no live coverage here'
-          fi
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        if: steps.cpu.outputs.v4 == 'yes'
-        with:
-          persist-credentials: false
-      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
-        if: steps.cpu.outputs.v4 == 'yes'
-        with:
-          enable_kvm: true
-          extra_nix_config: |
-            experimental-features = nix-command flakes
-            max-jobs = 2
-            cores = 2
-      - name: Run curie-distro-matrix --linux-oracle
-        id: oracle
-        if: steps.cpu.outputs.v4 == 'yes'
-        run: |
-          test -w /dev/kvm
-          nix run .#curie-distro-matrix -- --linux-oracle --quiet
-          echo 'live${{ matrix.slot }}=pass' >> "$GITHUB_OUTPUT"
-
-  # Keep the required check red on capacity exhaustion or any candidate error.
-  curie-firecracker-smoke:
-    name: Tier 1 — Firecracker microVM smoke
-    needs: [syntax, firecracker-runtime, distro-oracle]
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Require runtime smoke and live x86-64-v4 distro coverage
-        env:
-          SYNTAX: ${{ needs.syntax.result }}
-          RUNTIME: ${{ needs.firecracker-runtime.result }}
-          DISTRO: ${{ needs.distro-oracle.result }}
-          LIVE: ${{ needs.distro-oracle.outputs.live1 }} ${{ needs.distro-oracle.outputs.live2 }} ${{ needs.distro-oracle.outputs.live3 }}
-        run: |
-          if [[ $SYNTAX != success || $RUNTIME != success || $DISTRO != success ]]; then
-            echo "::error::Firecracker prerequisites: syntax=$SYNTAX runtime=$RUNTIME distro=$DISTRO"
-            exit 1
-          fi
-          if [[ " $LIVE " != *' pass '* ]]; then
-            echo '::error::No successful live x86-64-v4 distro matrix across three candidates; rerun the workflow on fresh runners'
-            exit 1
-          fi
-
-  firecracker-runtime:
-    name: Firecracker runtime and conformance
-    needs: syntax
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
-        with:
-          enable_kvm: true
-          extra_nix_config: |
-            experimental-features = nix-command flakes
-            max-jobs = 2
-            cores = 2
-      - name: Require KVM
-        run: test -w /dev/kvm
-      - name: Build and boot Curie Firecracker smoke microVM
-        run: |
-          set -euo pipefail
-          runner=$(nix build --no-link --print-out-paths .#curie-firecracker)
-          "$runner/bin/curie-firecracker" --timeout 30 --log /tmp/curie-fc-smoke.log
-      - name: Check libkernel-ftmr against the curie-tmr-chaos reference model
-        run: |
-          set -euo pipefail
-          nix run .#curie-tmr-chaos -- conform --cases 20000 | tee "$RUNNER_TEMP/ftmr-conform.txt"
-          tail -1 "$RUNNER_TEMP/ftmr-conform.txt" >> "$GITHUB_STEP_SUMMARY"
-      - name: Run curie-abi-oracle --desktop-runtime-test (Linux oracle)
-        run: nix run .#curie-abi-oracle -- --desktop-runtime-test --linux-oracle --quiet
-      - name: Run curie-redteam --linux-oracle --race-torture
-        run: nix run .#curie-redteam -- --linux-oracle --race-torture --quiet
-      - name: Check curie-redteam Linux readiness (26 cases) and ratchet sanity
-        run: |
-          set -euo pipefail
-          runner=$(nix build --no-link --print-out-paths .#curie-redteam)
-          python3 -B packages/curie-sandbox/curie_cyrene_readiness.py \
-            --skip-abi --skip-cap --skip-distro --skip-rt --include-redteam \
-            --redteam-bin "$runner/bin/curie-redteam" \
-            --markdown-summary "$RUNNER_TEMP/curie-redteam.md"
-          nix shell nixpkgs#python3 -c python3 -W error -m unittest discover -s packages/curie-sandbox -p test_redteam.py
-      - name: Publish Linux conformance counts
-        if: always()
-        run: |
-          if test -f "$RUNNER_TEMP/curie-redteam.md"; then
-            cat "$RUNNER_TEMP/curie-redteam.md" >> "$GITHUB_STEP_SUMMARY"
-          fi
-      - name: Run curie-chaos-monkey --mode zfs-raidz dry-run & unit smoke
-        run: |
-          nix run .#curie-chaos-monkey -- --mode zfs-raidz --dry-run >/dev/null
-          nix run .#curie-diff-fuzz -- --linux-oracle --quiet
-          nix shell nixpkgs#python3 -c python3 -W error -m unittest discover -s packages/curie-sandbox -p test_diff_fuzz_chaos.py
-      - name: Run curie-perf-bench --linux-oracle
-        run: |
-          nix run .#curie-perf-bench -- --linux-oracle --quiet
-          nix run .#curie-ttd-check -- --self-test --quiet
-      - name: Run curie-cyrene-hw-oracle --qemu-topology-check
-        run: |
-          set -euo pipefail
-          nix shell nixpkgs#python3 -c python3 -W error -m unittest discover -s packages/curie-sandbox -p test_curie_cyrene_hw_oracle.py
-          rc=0
-          nix run .#curie-cyrene-hw-oracle -- --qemu-topology-check --emit-json "$RUNNER_TEMP/cyrene-hw-oracle.json" || rc=$?
-          test "$rc" -eq 2 || { echo "::error::curie-cyrene-hw-oracle exited $rc, expected 2 (incomplete without CURIE_MOSS_KERNEL_DIR)"; exit 1; }
-          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["schema"]=="curie-cyrene-hw-oracle/v1" and d["tiers"]["emulated_qemu_q35"]=="pass" and d["tiers"]["static_source_matrix"]=="skipped:not-requested" and d["tiers"]["bare_metal_cyrene"]=="unverified"' "$RUNNER_TEMP/cyrene-hw-oracle.json"
-      - name: Upload Firecracker serial log
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: curie-firecracker-smoke
-          path: /tmp/curie-fc-smoke.log
-          if-no-files-found: ignore
 
   cyrene-evaluation:
     name: Tier 2 — Cyrene drvPath evaluation

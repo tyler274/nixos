@@ -16,8 +16,8 @@
       # One-time, then `sudo chown luluco:users /agents/coda/host`:
       #   sudo zfs create -o mountpoint=/agents/coda/host agents/coda/host
       "agents/coda/host" = "/agents/coda/host";
-      # Curie agent sandbox CoW base dataset (packages/curie-sandbox/zfs_cow_sandbox.py).
-      # Provisioned on demand with `curie-zfs-sandbox init-base`; absent by default.
+      # Existing optional ZFS CoW sandbox base dataset (tooling migrated to
+      # tyler274/elysian-realm `elysian-zfs-sandbox`); absent by default.
       "agents/coda/curie/base" = "/agents/coda/curie/base";
     };
   };
