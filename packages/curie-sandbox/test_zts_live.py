@@ -174,6 +174,23 @@ class ZtsLiveBackendTests(unittest.TestCase):
             self.assertEqual(report["summary"]["fail"], 4)
             self.assertEqual(report["overall"]["verdict"], "fail")
 
+    def test_firecracker_timeout_emits_structured_timeout_report(self):
+        with tempfile.TemporaryDirectory() as td:
+            src = _make_fake_zfs_tree(Path(td))
+            fake_kernel = Path(td) / "vmlinux"
+            fake_kernel.write_text("elf", encoding="utf-8")
+            timeout_exc = zts_live.subprocess.TimeoutExpired(cmd=["curie-firecracker"], timeout=35)
+            with (
+                mock.patch.object(zts_live, "kvm_available", return_value=True),
+                mock.patch.dict("os.environ", {"CURIE_FC_RUNNER": "/bin/false"}),
+                mock.patch.object(zts_live.subprocess, "run", side_effect=timeout_exc),
+            ):
+                rc, report = _run_cli(["run", "--backend", "firecracker", "--zfs-src", str(src), "--kernel", str(fake_kernel)])
+            self.assertEqual(rc, zts_live.EXIT_FAIL)
+            self.assertTrue(report["accounting_ok"])
+            self.assertEqual(report["summary"]["timeout"], 4)
+            self.assertEqual(report["overall"]["verdict"], "fail")
+
     def test_command_builders_firecracker_and_qemu(self):
         fc = zts_live.build_firecracker_cmd(
             fc_runner="/bin/curie-firecracker",
