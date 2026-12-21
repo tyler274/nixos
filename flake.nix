@@ -377,6 +377,16 @@
         pkgs = pinnedPkgs;
         curieFirecracker = curieSandbox.curie-firecracker;
       };
+      curieCudaOracle = import ./packages/curie-sandbox/cuda-oracle.nix {
+        lib = nixpkgs.lib;
+        pkgs = pinnedPkgs;
+        curieFirecracker = curieSandbox.curie-firecracker;
+      };
+      curieGpuVulkanOracle = import ./packages/curie-sandbox/gpu-vulkan-oracle.nix {
+        lib = nixpkgs.lib;
+        pkgs = pinnedPkgs;
+        curieFirecracker = curieSandbox.curie-firecracker;
+      };
       curieBrowserOracle = import ./packages/curie-sandbox/browser-oracle.nix {
         lib = nixpkgs.lib;
         pkgs = pinnedPkgs;
@@ -418,6 +428,8 @@
           inherit (curieNetOracle) curie-net-oracle;
           inherit (curieBpfOracle) curie-bpf-oracle;
           inherit (curieAsymSchedOracle) curie-asym-sched-oracle;
+          inherit (curieCudaOracle) curie-cuda-oracle;
+          inherit (curieGpuVulkanOracle) curie-gpu-vulkan-oracle;
           inherit (curieBrowserOracle) curie-browser-oracle;
           inherit (cyreneStage0Preflight) cyrene-stage0-preflight;
           elysian-realm = inputs.elysian-realm.packages.${system}.elysian-realm;
@@ -537,6 +549,8 @@
         curie-zts-live = curieZtsLive.curie-zts-live;
         curie-net-oracle = curieNetOracle.curie-net-oracle;
         curie-asym-sched-oracle = curieAsymSchedOracle.curie-asym-sched-oracle;
+        curie-cuda-oracle = curieCudaOracle.curie-cuda-oracle;
+        curie-gpu-vulkan-oracle = curieGpuVulkanOracle.curie-gpu-vulkan-oracle;
         cyrene-stage0-preflight = cyreneStage0Preflight.cyrene-stage0-preflight;
         cyrene-live-iso = self.nixosConfigurations.cyrene-live-usb.config.system.build.isoImage;
         elysian-realm = inputs.elysian-realm.packages.${system}.elysian-realm;
@@ -661,6 +675,8 @@
         curie-zts-live = { type = "app"; program = "${self.packages.${system}.curie-zts-live}/bin/curie-zts-live"; };
         curie-net-oracle = { type = "app"; program = "${self.packages.${system}.curie-net-oracle}/bin/curie-net-oracle"; };
         curie-asym-sched-oracle = { type = "app"; program = "${self.packages.${system}.curie-asym-sched-oracle}/bin/curie-asym-sched-oracle"; };
+        curie-cuda-oracle = { type = "app"; program = "${self.packages.${system}.curie-cuda-oracle}/bin/curie-cuda-oracle"; };
+        curie-gpu-vulkan-oracle = { type = "app"; program = "${self.packages.${system}.curie-gpu-vulkan-oracle}/bin/curie-gpu-vulkan-oracle"; };
         cyrene-sprout-ovmf-test = {
           type = "app";
           program = "${cyreneSproutVerification.ovmfTest}/bin/cyrene-sprout-ovmf-test";

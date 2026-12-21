@@ -134,6 +134,20 @@ ORACLES: tuple[Oracle, ...] = (
         json_artifact="curie-asym-sched-oracle.json",
     ),
     Oracle(
+        "curie-cuda-oracle",
+        "curie-cuda-oracle",
+        ("plan", "--out", "{tmp}/curie-cuda-oracle.json", "--quiet"),
+        kvm=False,
+        json_artifact="curie-cuda-oracle.json",
+    ),
+    Oracle(
+        "curie-gpu-vulkan-oracle",
+        "curie-gpu-vulkan-oracle",
+        ("plan", "--out", "{tmp}/curie-gpu-vulkan-oracle.json", "--quiet"),
+        kvm=False,
+        json_artifact="curie-gpu-vulkan-oracle.json",
+    ),
+    Oracle(
         "cyrene-stage0-preflight",
         "cyrene-stage0-preflight",
         ("--json-out", "{tmp}/stage0-preflight.json"),
@@ -264,6 +278,34 @@ def _classify_with_artifact(
         return (
             "skipped:no-asym-sched-guest",
             f"Asym-sched oracle matrix validated ({inv.get('topology_count')} topologies); live guest/multi-arch HW runs not executed",
+        )
+    if (
+        oracle.name == "curie-cuda-oracle"
+        and rc == SCAFFOLD_EXIT
+        and isinstance(artifact_payload, dict)
+        and artifact_payload.get("schema") == "curie-cuda-oracle/v1"
+        and artifact_payload.get("accounting_ok") is True
+        and isinstance(artifact_payload.get("overall"), dict)
+        and artifact_payload["overall"].get("verdict") == "incomplete"
+    ):
+        inv = artifact_payload.get("inventory") or {}
+        return (
+            "skipped:no-cuda-guest",
+            f"CUDA SDK oracle matrix validated ({inv.get('suite_count')} suites); live NVIDIA/Linux v7.4 A/B run not executed",
+        )
+    if (
+        oracle.name == "curie-gpu-vulkan-oracle"
+        and rc == SCAFFOLD_EXIT
+        and isinstance(artifact_payload, dict)
+        and artifact_payload.get("schema") == "curie-gpu-vulkan-oracle/v1"
+        and artifact_payload.get("accounting_ok") is True
+        and isinstance(artifact_payload.get("overall"), dict)
+        and artifact_payload["overall"].get("verdict") == "incomplete"
+    ):
+        inv = artifact_payload.get("inventory") or {}
+        return (
+            "skipped:no-gpu-vulkan-guest",
+            f"Vulkan 1.4 GPU oracle matrix validated ({inv.get('suite_count')} suites); live wgpu/Burn/CubeCL/coop-matrix run not executed",
         )
     if (
         oracle.name == "curie-net-oracle"
