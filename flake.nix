@@ -387,6 +387,11 @@
         pkgs = pinnedPkgs;
         curieFirecracker = curieSandbox.curie-firecracker;
       };
+      curieLibcOracle = import ./packages/curie-sandbox/libc-oracle.nix {
+        lib = nixpkgs.lib;
+        pkgs = pinnedPkgs;
+        curieFirecracker = curieSandbox.curie-firecracker;
+      };
       curieBrowserOracle = import ./packages/curie-sandbox/browser-oracle.nix {
         lib = nixpkgs.lib;
         pkgs = pinnedPkgs;
@@ -430,6 +435,7 @@
           inherit (curieAsymSchedOracle) curie-asym-sched-oracle;
           inherit (curieCudaOracle) curie-cuda-oracle;
           inherit (curieGpuVulkanOracle) curie-gpu-vulkan-oracle;
+          inherit (curieLibcOracle) curie-libc-oracle;
           inherit (curieBrowserOracle) curie-browser-oracle;
           inherit (cyreneStage0Preflight) cyrene-stage0-preflight;
           elysian-realm = inputs.elysian-realm.packages.${system}.elysian-realm;
@@ -551,6 +557,7 @@
         curie-asym-sched-oracle = curieAsymSchedOracle.curie-asym-sched-oracle;
         curie-cuda-oracle = curieCudaOracle.curie-cuda-oracle;
         curie-gpu-vulkan-oracle = curieGpuVulkanOracle.curie-gpu-vulkan-oracle;
+        curie-libc-oracle = curieLibcOracle.curie-libc-oracle;
         cyrene-stage0-preflight = cyreneStage0Preflight.cyrene-stage0-preflight;
         cyrene-live-iso = self.nixosConfigurations.cyrene-live-usb.config.system.build.isoImage;
         elysian-realm = inputs.elysian-realm.packages.${system}.elysian-realm;
@@ -677,6 +684,7 @@
         curie-asym-sched-oracle = { type = "app"; program = "${self.packages.${system}.curie-asym-sched-oracle}/bin/curie-asym-sched-oracle"; };
         curie-cuda-oracle = { type = "app"; program = "${self.packages.${system}.curie-cuda-oracle}/bin/curie-cuda-oracle"; };
         curie-gpu-vulkan-oracle = { type = "app"; program = "${self.packages.${system}.curie-gpu-vulkan-oracle}/bin/curie-gpu-vulkan-oracle"; };
+        curie-libc-oracle = { type = "app"; program = "${self.packages.${system}.curie-libc-oracle}/bin/curie-libc-oracle"; };
         cyrene-sprout-ovmf-test = {
           type = "app";
           program = "${cyreneSproutVerification.ovmfTest}/bin/cyrene-sprout-ovmf-test";

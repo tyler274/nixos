@@ -148,6 +148,13 @@ ORACLES: tuple[Oracle, ...] = (
         json_artifact="curie-gpu-vulkan-oracle.json",
     ),
     Oracle(
+        "curie-libc-oracle",
+        "curie-libc-oracle",
+        ("plan", "--out", "{tmp}/curie-libc-oracle.json", "--quiet"),
+        kvm=False,
+        json_artifact="curie-libc-oracle.json",
+    ),
+    Oracle(
         "cyrene-stage0-preflight",
         "cyrene-stage0-preflight",
         ("--json-out", "{tmp}/stage0-preflight.json"),
@@ -306,6 +313,20 @@ def _classify_with_artifact(
         return (
             "skipped:no-gpu-vulkan-guest",
             f"Vulkan 1.4 GPU oracle matrix validated ({inv.get('suite_count')} suites); live wgpu/Burn/CubeCL/coop-matrix run not executed",
+        )
+    if (
+        oracle.name == "curie-libc-oracle"
+        and rc == SCAFFOLD_EXIT
+        and isinstance(artifact_payload, dict)
+        and artifact_payload.get("schema") == "curie-libc-oracle/v1"
+        and artifact_payload.get("accounting_ok") is True
+        and isinstance(artifact_payload.get("overall"), dict)
+        and artifact_payload["overall"].get("verdict") == "incomplete"
+    ):
+        inv = artifact_payload.get("inventory") or {}
+        return (
+            "skipped:no-libc-guest",
+            f"Multi-libc differential matrix validated ({inv.get('target_count')} libcs x {inv.get('suite_count')} suites = {inv.get('cell_count')} cells); live runs not executed",
         )
     if (
         oracle.name == "curie-net-oracle"

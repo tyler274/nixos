@@ -362,6 +362,33 @@ class AssuranceGateTests(unittest.TestCase):
         )
         self.assertEqual(v_vk_bad, "fail")
 
+    def test_libc_oracle_is_wired_and_fails_closed(self):
+        by_name = {o.name: o for o in gate.ORACLES}
+        libc_o = by_name["curie-libc-oracle"]
+        self.assertEqual(libc_o.env, "CURIE_ASSURANCE_LIBC_ORACLE_BIN")
+        self.assertFalse(libc_o.kvm)
+        self.assertEqual(libc_o.json_artifact, "curie-libc-oracle.json")
+        v_ok, detail = gate._classify_with_artifact(
+            libc_o,
+            2,
+            "",
+            {
+                "schema": "curie-libc-oracle/v1",
+                "accounting_ok": True,
+                "inventory": {"target_count": 4, "suite_count": 6, "cell_count": 24},
+                "overall": {"verdict": "incomplete"},
+            },
+        )
+        self.assertEqual(v_ok, "skipped:no-libc-guest")
+        self.assertIn("24 cells", detail or "")
+        v_bad, _ = gate._classify_with_artifact(
+            libc_o,
+            2,
+            "",
+            {"schema": "curie-libc-oracle/v1", "overall": {"verdict": "incomplete"}},
+        )
+        self.assertEqual(v_bad, "fail")
+
     def test_zts_runner_skips_without_moss_zfs_cli_and_emits_artifact_when_set(self):
         by_name = {o.name: o for o in gate.ORACLES}
         oracle = by_name["curie-zts-runner"]
