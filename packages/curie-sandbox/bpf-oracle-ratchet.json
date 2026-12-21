@@ -1,0 +1,13 @@
+{
+  "schema": "curie-bpf-oracle-ratchet/v1",
+  "required_checks": [
+    "map_crud_and_iter",
+    "prog_load_and_test_run",
+    "bpffs_pin_and_traversal",
+    "redteam_fallthrough_no_exit",
+    "redteam_extensible_tail",
+    "redteam_lsm_scx_policy"
+  ],
+  "max_failures": 0,
+  "min_passed": 6
+}

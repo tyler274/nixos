@@ -377,6 +377,11 @@
         pkgs = pinnedPkgs;
         curieFirecracker = curieSandbox.curie-firecracker;
       };
+      curieBpfOracle = import ./packages/curie-sandbox/bpf-oracle.nix {
+        lib = nixpkgs.lib;
+        pkgs = pinnedPkgs;
+        curieFirecracker = curieSandbox.curie-firecracker;
+      };
       cyreneSproutVerification = import ./tests/cyrene-sprout-eval.nix {
         pkgs = pinnedPkgs;
         inherit nixpkgs inputs system;
@@ -520,6 +525,7 @@
         cyrene-zfs-provision = cyreneZfsProvision;
         curie-live-usb-oracle = curieLiveUsbOracle;
         curie-browser-oracle = curieBrowserOracle.curie-browser-oracle;
+        curie-bpf-oracle = curieBpfOracle.curie-bpf-oracle;
         curie-zts-live = curieZtsLive.curie-zts-live;
         curie-net-oracle = curieNetOracle.curie-net-oracle;
         cyrene-stage0-preflight = cyreneStage0Preflight.cyrene-stage0-preflight;
@@ -642,6 +648,7 @@
           program = "${curieAssuranceGate.curie-assurance-gate}/bin/curie-assurance-gate";
         };
         curie-browser-oracle = { type = "app"; program = "${self.packages.${system}.curie-browser-oracle}/bin/curie-browser-oracle"; };
+        curie-bpf-oracle = { type = "app"; program = "${self.packages.${system}.curie-bpf-oracle}/bin/curie-bpf-oracle"; };
         curie-zts-live = { type = "app"; program = "${self.packages.${system}.curie-zts-live}/bin/curie-zts-live"; };
         curie-net-oracle = { type = "app"; program = "${self.packages.${system}.curie-net-oracle}/bin/curie-net-oracle"; };
         cyrene-sprout-ovmf-test = {
