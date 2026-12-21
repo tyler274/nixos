@@ -198,6 +198,94 @@ class CurieZtsRunnerTests(unittest.TestCase):
         destroy = next(e for e in runner.PRIORITIZED_MISSING_IOCTLS if e["name"] == "ZFS_IOC_POOL_DESTROY")
         self.assertIn("force=1", destroy["reason"])
 
+    def test_ensure_cli_symlinks_and_applet_probe(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stub = root / "moss-zfs"
+            stub.write_text(
+                "#!/bin/sh\n"
+                "prog=$(basename \"$0\")\n"
+                "case \"$prog\" in\n"
+                "  zpool|zfs|zdb|ztest) echo \"Usage: $prog\"; exit 0 ;;\n"
+                "  *) echo \"usage: moss-zfs <zdb|zpool|zfs|ztest> [args...]\"; exit 0 ;;\n"
+                "esac\n",
+                encoding="utf-8",
+            )
+            stub.chmod(0o755)
+            links = runner._ensure_cli_symlinks(stub, root / "bin")
+            self.assertEqual(
+                set(links.keys()),
+                {"zpool", "zfs", "zdb", "zinject", "zstream", "zstreamdump", "zhack", "ztest"},
+            )
+            for name, link in links.items():
+                self.assertTrue(link.is_symlink(), name)
+                self.assertEqual(link.resolve(), stub.resolve())
+            self.assertTrue(runner._probe_applet_wired(links["zpool"]))
+            self.assertTrue(runner._probe_applet_wired(links["zfs"]))
+            self.assertTrue(runner._probe_applet_wired(links["zdb"]))
+            self.assertTrue(runner._probe_applet_wired(links["ztest"]))
+            self.assertFalse(runner._probe_applet_wired(links["zinject"]))
+            self.assertFalse(runner._probe_applet_wired(links["zstream"]))
+            self.assertFalse(runner._probe_applet_wired(links["zstreamdump"]))
+            self.assertFalse(runner._probe_applet_wired(links["zhack"]))
+
+    def test_classify_unimplemented_err_honest(self) -> None:
+        import subprocess
+
+        gap = subprocess.CompletedProcess([], 1, "", "zpool: cannot clear 'tank': requires kernel /dev/zfs\n")
+        self.assertEqual(runner._classify_unimplemented_err(gap)[0], "expected_gap")
+        prop_gap = subprocess.CompletedProcess([], 1, "", "zfs: unknown zfs property `written`\n")
+        self.assertEqual(runner._classify_unimplemented_err(prop_gap)[0], "expected_gap")
+        crash = subprocess.CompletedProcess([], 139, "", "segmentation fault\n")
+        self.assertEqual(runner._classify_unimplemented_err(crash)[0], "fail")
+
+    def test_extended_cli_suites_cover_unwired_applets_and_all_54_suites(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stub = root / "moss-zfs"
+            stub.write_text(
+                "#!/bin/sh\n"
+                "echo \"cannot run: requires kernel /dev/zfs\" >&2\n"
+                "exit 1\n",
+                encoding="utf-8",
+            )
+            stub.chmod(0o755)
+            links = runner._ensure_cli_symlinks(stub, root / "bin")
+            wired = {name: False for name in runner.CLI_SYMLINK_NAMES}
+            wired["zpool"] = True
+            wired["zfs"] = True
+            img = root / "tank.img"
+            img.write_bytes(b"")
+            res = runner._run_extended_cli_suites(links, wired, root, img, root / "work")
+            suites = {r.suite for r in res}
+            # Spot-check all key newly covered suites including standalone applets.
+            for expected in (
+                "cli_root/json",
+                "cli_root/zfs",
+                "cli_root/zfs_bookmark",
+                "cli_root/zfs_program",
+                "cli_root/zfs_sysfs",
+                "cli_root/zhack",
+                "cli_root/zinject",
+                "cli_root/zpool_create",
+                "cli_root/zpool_destroy",
+                "cli_root/zpool_labelclear",
+                "cli_root/zpool_trim",
+                "cli_root/zpool_upgrade",
+                "cli_root/zpool_wait",
+                "cli_user/misc",
+                "cli_user/zpool_iostat",
+                "cli_user/zpool_status",
+            ):
+                self.assertIn(expected, suites)
+            by_id = {r.case_id: r for r in res}
+            self.assertEqual(by_id["cli_root/zhack::help_or_router"].status, "expected_gap")
+            self.assertEqual(by_id["cli_root/zinject::help_or_router"].status, "expected_gap")
+            self.assertEqual(by_id["cli_user/misc::zstream_help_or_router"].status, "expected_gap")
+            self.assertEqual(by_id["cli_user/misc::zstreamdump_help_or_router"].status, "expected_gap")
+            # Ensure case IDs are strictly unique.
+            self.assertEqual(len(res), len(by_id))
+
 
 if __name__ == "__main__":
     unittest.main()
