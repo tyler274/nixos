@@ -157,6 +157,9 @@
       # with `nix run .#update-t3code`.
       t3codeOverlay = import ./overlays/t3code/overlay.nix;
 
+      # Freebuff Desktop is not in nixpkgs; bump with `nix run .#update-freebuff`.
+      freebuffOverlay = import ./overlays/freebuff/overlay.nix;
+
       # Plain nixpkgs + the pinned-app overlays, for the flake's packages/apps.
       pinnedPkgs = import nixpkgs {
         inherit system;
@@ -165,6 +168,7 @@
           codeCursorOverlay
           antigravityOverlay
           t3codeOverlay
+          freebuffOverlay
         ];
       };
 
@@ -223,6 +227,7 @@
                   codeCursorOverlay
                   antigravityOverlay
                   t3codeOverlay
+                  freebuffOverlay
                 ]
                 # Only during Cyrene's world rebuild (hosts/cyrene/world-rebuild.nix):
                 # each overrides a core derivation (openssl, gnutls, llvm, nix,
@@ -412,6 +417,8 @@
           update-antigravity
           t3code
           update-t3code
+          freebuff
+          update-freebuff
           ;
         inherit (curieSandbox)
           curie-firecracker
@@ -525,6 +532,10 @@
         update-t3code = {
           type = "app";
           program = "${pinnedPkgs.update-t3code}/bin/update-t3code";
+        };
+        update-freebuff = {
+          type = "app";
+          program = "${pinnedPkgs.update-freebuff}/bin/update-freebuff";
         };
         curie-firecracker = {
           type = "app";

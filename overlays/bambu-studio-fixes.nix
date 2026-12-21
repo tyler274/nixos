@@ -1,7 +1,7 @@
 # Bambu Studio on nixos-unstable is 02.08.00.50; nixos-26.05 is still
 # 02.05.00.67. This overlay:
-#   1. Fetches upstream v02.09.02.62
-#      (https://github.com/bambulab/BambuStudio/releases/tag/v02.09.02.62)
+#   1. Fetches upstream v02.09.02.65
+#      (https://github.com/bambulab/BambuStudio/releases/tag/v02.09.02.65)
 #   2. Replaces nixpkgs' packaging patches, which do not apply on that tag
 #      (webkit insert point moved, DeviceWeb node hashes/BOM changed, several
 #      cmake_minimum_required lines already bumped, no-cereal.patch is corrupt)
@@ -16,12 +16,12 @@
 #
 # The C++ package is built from a nixpkgs instantiation *without* this
 # host's gcc.arch=znver5, so deps come from Hydra instead of a from-source
-# world rebuild. Drop this overlay once nixpkgs ships 02.09.02.62 (or newer)
+# world rebuild. Drop this overlay once nixpkgs ships 02.09.02.65 (or newer)
 # with equivalent packaging; keep the crash-fix patches until they are
 # upstream.
 final: prev:
 let
-  version = "02.09.02.62";
+  version = "02.09.02.65";
 
   cacheablePkgs = import prev.path {
     system = prev.stdenv.hostPlatform.system;
@@ -32,7 +32,7 @@ let
     owner = "bambulab";
     repo = "BambuStudio";
     tag = "v${version}";
-    hash = "sha256-kc9Np6K5MmZ6IPo4vHcwolLt0OAqrEE7jPKIu+1vbfs=";
+    hash = "sha256-6Ai6R9dXF2UdLg8YCUdQumpo9k9Ctya4Uy4D/B5bEbc=";
   };
 
   # Lockfile was generated with pnpm 10.12.1 and uses `pnpm.overrides`, a

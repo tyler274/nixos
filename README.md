@@ -94,7 +94,7 @@ nix run home-manager -- switch --flake ~/code/nixos#macbook
 
 `mkHost` in [flake.nix](flake.nix) is what every `nixosConfigurations` entry goes through. It fixes the system to `x86_64-linux`, passes `inputs` as `specialArgs`, and stacks modules in this order:
 
-1. An overlay module. Always on: `stable-pkgs`, the CUDA/CMake workaround, and the Bambu Studio, Snapmaker Orca, Cursor, and Antigravity version pins. Then ElyMalloc's overlay (with its `mold-unwrapped` override removed, so linking stays on stock mold) and `overlays/wild.nix`, which builds ElyLD from `github:tyler274/ElyLD` in a nested nixpkgs.
+1. An overlay module. Always on: `stable-pkgs`, the CUDA/CMake workaround, and the Bambu Studio, Snapmaker Orca, Cursor, Antigravity, T3 Code, and Freebuff version pins. Then ElyMalloc's overlay (with its `mold-unwrapped` override removed, so linking stays on stock mold) and `overlays/wild.nix`, which builds ElyLD from `github:tyler274/ElyLD` in a nested nixpkgs.
 2. The core-package fix overlays — LLVM, znver5, nodejs, nix, starlark, rsync, elfutils — but only while `cyrene.worldRebuild.enable` is true. Each one changes a core derivation's hash, so leaving them on permanently would miss cache.nixos.org for most of the system.
 3. `overlays/allocator-exclusions.nix` via `lib.mkAfter`, so it wraps the packages the other overlays produce. It hides `/etc/ld-nix.so.preload` for Chromium, Mozilla, and Electron, which ship their own allocators and crash under the system-wide ElyMalloc preload.
 4. The Home Manager NixOS module, then the host path, then any extra modules (lanzaboote for the Cyrene configs, `nixos-wsl` for eula).
@@ -179,7 +179,7 @@ The lockfile is committed. Inputs:
 
 `nixpkgs-plasma` (K900's Plasma 6.7 branch) is declared but commented out. It existed to fix a KWin DRM color-pipeline crash on NVIDIA 610+; drop the block entirely once `nixos-unstable` carries Plasma 6.7.0.
 
-The flake also exposes `packages` and `apps` for the pinned apps (`code-cursor`, `code-cursor-fhs`, `antigravity-hub`, `antigravity-ide`, `antigravity-ide-fhs`, `antigravity-cli`, `t3code`, and their updaters) and for the Curie sandbox runners (`curie-firecracker`, `curie-zfs-sandbox`, `curie-qemu-debug`, the Moss NixOS guests, the ABI/distro/ZFS/RT oracles, `curie-cyrene-readiness`, `cyrene-sprout-ovmf-test`). Bump the pinned apps with `nix run .#update-cursor`, `nix run .#update-antigravity`, and `nix run .#update-t3code`. What each Curie app does is in [docs/curie-sandbox-ci.md](docs/curie-sandbox-ci.md).
+The flake also exposes `packages` and `apps` for the pinned apps (`code-cursor`, `code-cursor-fhs`, `antigravity-hub`, `antigravity-ide`, `antigravity-ide-fhs`, `antigravity-cli`, `t3code`, `freebuff`, and their updaters) and for the Curie sandbox runners (`curie-firecracker`, `curie-zfs-sandbox`, `curie-qemu-debug`, the Moss NixOS guests, the ABI/distro/ZFS/RT oracles, `curie-cyrene-readiness`, `cyrene-sprout-ovmf-test`). Bump the pinned apps with `nix run .#update-cursor`, `nix run .#update-antigravity`, `nix run .#update-t3code`, and `nix run .#update-freebuff`. Freebuff is pinned at 0.0.212. What each Curie app does is in [docs/curie-sandbox-ci.md](docs/curie-sandbox-ci.md).
 
 ## Add a new host
 

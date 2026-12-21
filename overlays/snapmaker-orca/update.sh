@@ -36,10 +36,13 @@ tag="$(jq -r '.tag_name' <<<"$json")"
 new_version="${tag#[vV]}"
 [ -n "$new_version" ] || die "empty version parsed from tag_name=$tag"
 
-# Prefer the Ubuntu 24.04 x86_64 AppImage; skip flatpak / aarch64 / Windows.
+# Prefer the Ubuntu x86_64 AppImage; skip flatpak / aarch64 / Windows.
+# 2.3.x shipped Snapmaker_Orca_Linux_AppImage_Ubuntu2404_V<ver>.AppImage.
+# 2.4.2 renamed it to Snapmaker_Orca_Linux_ubuntu_2404_V<ver>.AppImage.
+# 2.4.3 renamed it again to Snapmaker_Orca_Linux_ubuntu_V<ver>_x86_64.AppImage.
 mapfile -t assets < <(jq -r '
   .assets[]
-  | select(.name | test("Linux_AppImage.*\\.AppImage$"))
+  | select(.name | test("Linux_AppImage.*\\.AppImage$|Linux_ubuntu_2404.*\\.AppImage$|Linux_ubuntu_V.*_x86_64\\.AppImage$"))
   | select(.name | test("aarch64|arm64") | not)
   | "\(.name)\t\(.browser_download_url)"
 ' <<<"$json")
@@ -52,7 +55,7 @@ new_name=""
 for row in "${assets[@]}"; do
   name="${row%%$'\t'*}"
   url="${row#*$'\t'}"
-  if [[ "$name" == *Ubuntu2404* ]]; then
+  if [[ "$name" == *Ubuntu2404* || "$name" == *ubuntu_2404* || "$name" == *Linux_ubuntu_V*_x86_64.AppImage ]]; then
     new_name="$name"
     new_url="$url"
     break
@@ -86,13 +89,22 @@ new_hash="$(nix --extra-experimental-features 'nix-command flakes' \
   store prefetch-file --json --name "$new_name" "$new_url" | jq -r .hash)"
 [[ "$new_hash" == sha256-* ]] || die "prefetch did not yield an sha256 SRI hash: $new_hash"
 
-# Keep ${version} interpolation when the URL is the usual
-# .../download/V<ver>/Snapmaker_Orca_Linux_AppImage_Ubuntu2404_V<ver>.AppImage
-# (capital V in both the tag and the filename).
-suffix="Snapmaker_Orca_Linux_AppImage_Ubuntu2404_V${new_version}.AppImage"
-if [[ "$new_url" == "https://github.com/Snapmaker/OrcaSlicer/releases/download/V${new_version}/$suffix" ]]; then
+# Keep ${version} interpolation when the URL matches a known release layout.
+# 2.3.x: tag V<ver>, Snapmaker_Orca_Linux_AppImage_Ubuntu2404_V<ver>.AppImage
+# 2.4.2: tag v<ver>, Snapmaker_Orca_Linux_ubuntu_2404_V<ver>.AppImage
+# 2.4.3: tag v<ver>, Snapmaker_Orca_Linux_ubuntu_V<ver>_x86_64.AppImage
+old_suffix="Snapmaker_Orca_Linux_AppImage_Ubuntu2404_V${new_version}.AppImage"
+v242_suffix="Snapmaker_Orca_Linux_ubuntu_2404_V${new_version}.AppImage"
+v243_suffix="Snapmaker_Orca_Linux_ubuntu_V${new_version}_x86_64.AppImage"
+if [[ "$new_url" == "https://github.com/Snapmaker/OrcaSlicer/releases/download/V${new_version}/$old_suffix" ]]; then
   # shellcheck disable=SC2016 # ${version} is a literal Nix interpolation
   new_url_nix='https://github.com/Snapmaker/OrcaSlicer/releases/download/V${version}/Snapmaker_Orca_Linux_AppImage_Ubuntu2404_V${version}.AppImage'
+elif [[ "$new_url" == "https://github.com/Snapmaker/OrcaSlicer/releases/download/v${new_version}/$v242_suffix" ]]; then
+  # shellcheck disable=SC2016 # ${version} is a literal Nix interpolation
+  new_url_nix='https://github.com/Snapmaker/OrcaSlicer/releases/download/v${version}/Snapmaker_Orca_Linux_ubuntu_2404_V${version}.AppImage'
+elif [[ "$new_url" == "https://github.com/Snapmaker/OrcaSlicer/releases/download/v${new_version}/$v243_suffix" ]]; then
+  # shellcheck disable=SC2016 # ${version} is a literal Nix interpolation
+  new_url_nix='https://github.com/Snapmaker/OrcaSlicer/releases/download/v${version}/Snapmaker_Orca_Linux_ubuntu_V${version}_x86_64.AppImage'
 else
   new_url_nix="$new_url"
 fi

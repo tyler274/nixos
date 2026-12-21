@@ -1,18 +1,18 @@
 {
-  "version": "3.34.23",
-  "vscodeVersion": "1.147.0",
+  "version": "3.35.11",
+  "vscodeVersion": "1.150.0",
   "sources": {
     "x86_64-linux": {
-      "url": "https://downloads.cursor.com/production/33714e40ca193af7d35bce37ea8f21bc8f26ec32/linux/x64/Cursor-3.34.23-x86_64.AppImage",
-      "hash": "sha256-yN/cSQeFMYKtQ3zZ5MCxpHAuHikQBa799w+rdtHIlMU="
+      "url": "https://downloads.cursor.com/production/5f33098fd15d430a926ed47b4670d4ee2d1ee805/linux/x64/Cursor-3.35.11-x86_64.AppImage",
+      "hash": "sha256-zKnn2BIQuyx3zu7au9t8DWJePcneM/tT6bqZhacgB+s="
     },
     "aarch64-linux": {
-      "url": "https://downloads.cursor.com/production/33714e40ca193af7d35bce37ea8f21bc8f26ec32/linux/arm64/Cursor-3.34.23-aarch64.AppImage",
-      "hash": "sha256-LLyDy/ROHe4XbvGYTRg/MMq28w+SWCimZz7/P4N2VlE="
+      "url": "https://downloads.cursor.com/production/5f33098fd15d430a926ed47b4670d4ee2d1ee805/linux/arm64/Cursor-3.35.11-aarch64.AppImage",
+      "hash": "sha256-jquYHJ33wC8WzhDWozyvFrsJjwIzlh4Hx5bhdD6S0fg="
     },
     "aarch64-darwin": {
-      "url": "https://downloads.cursor.com/production/33714e40ca193af7d35bce37ea8f21bc8f26ec32/darwin/arm64/GrokBuild-darwin-arm64.dmg",
-      "hash": "sha256-cW++/m3MRr03scPx2ModX8L9c3nD5EiYSZVUS2uhABo="
+      "url": "https://downloads.cursor.com/production/5f33098fd15d430a926ed47b4670d4ee2d1ee805/darwin/arm64/GrokBuild-darwin-arm64.dmg",
+      "hash": "sha256-zK2kqU9Q+g+bXiI6sEMDq4ySjYm/5iku2eTB5vgXHq0="
     }
   }
 }

@@ -1,0 +1,13 @@
+{
+  "version": "0.0.212",
+  "sources": {
+    "x86_64-linux": {
+      "url": "https://github.com/CodebuffAI/codebuff-community/releases/download/freebuff-desktop-v0.0.212/Freebuff-0.0.212-linux-amd64.deb",
+      "hash": "sha256-X7mReVbPXTqukGbJFENWlbTCgshEt1dD5wMrBqgizlc="
+    },
+    "aarch64-linux": {
+      "url": "https://github.com/CodebuffAI/codebuff-community/releases/download/freebuff-desktop-v0.0.212/Freebuff-0.0.212-linux-arm64.deb",
+      "hash": "sha256-bpclZQyS+1bMAQF3iMXRk33yUY8OmU2VoTsCMOxxiJQ="
+    }
+  }
+}
