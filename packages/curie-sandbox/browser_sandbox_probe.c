@@ -1180,6 +1180,8 @@ cleanup:
 /* 11. zswap / memory-pressure safety                                        */
 /* ------------------------------------------------------------------------- */
 
+static size_t g_pressure_mb = 8;
+
 static struct case_result test_zswap_memory_pressure_safety(void) {
     char meminfo[4096];
     if (!read_all_small("/proc/meminfo", meminfo, sizeof(meminfo))) {
@@ -1199,10 +1201,11 @@ static struct case_result test_zswap_memory_pressure_safety(void) {
         snprintf(zswap_param, sizeof(zswap_param), "%s", zswap_raw[0] ? zswap_raw : "empty");
     }
 
-    const size_t size = 8UL * 1024UL * 1024UL;
+    const size_t pressure_mb = (g_pressure_mb >= 1 && g_pressure_mb <= 256) ? g_pressure_mb : 8;
+    const size_t size = pressure_mb * 1024UL * 1024UL;
     uint8_t *buf = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (buf == MAP_FAILED) {
-        return fail_msg(errno, "mmap 8MiB pressure buffer failed");
+        return fail_msg(errno, "mmap pressure buffer failed");
     }
     for (size_t off = 0; off < size; off += 4096) {
         buf[off] = (uint8_t)((off >> 12) & 0xFF);
@@ -1225,7 +1228,8 @@ static struct case_result test_zswap_memory_pressure_safety(void) {
     }
 
     char msg[128];
-    snprintf(msg, sizeof(msg), "8MiB reclaim cycle clean (zswap=%s)", zswap_param);
+    snprintf(msg, sizeof(msg), "%zuMiB reclaim cycle clean (zswap=%s pressure_mb=%zu)",
+             pressure_mb, zswap_param, pressure_mb);
     return ok(msg);
 }
 
@@ -1309,8 +1313,15 @@ int main(int argc, char **argv) {
             json_mode = true;
         } else if (strcmp(argv[i], "--no-sandbox") == 0) {
             no_sandbox = true;
+        } else if (strcmp(argv[i], "--pressure-mb") == 0 && i + 1 < argc) {
+            long parsed_mb = strtol(argv[++i], NULL, 10);
+            if (parsed_mb < 1 || parsed_mb > 256) {
+                fprintf(stderr, "Invalid --pressure-mb %ld (expected 1..256)\n", parsed_mb);
+                return 1;
+            }
+            g_pressure_mb = (size_t)parsed_mb;
         } else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
-            fprintf(stderr, "Usage: %s [--stage 1|2] [--json] [--no-sandbox]\n", argv[0]);
+            fprintf(stderr, "Usage: %s [--stage 1|2] [--json] [--no-sandbox] [--pressure-mb 1..256]\n", argv[0]);
             return 0;
         } else {
             fprintf(stderr, "Unknown argument: %s\n", argv[i]);

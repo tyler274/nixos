@@ -241,5 +241,127 @@ class BrowserOracleRuntimeTests(unittest.TestCase):
         self.assertEqual(payload["tiers"]["sandbox_probe"], "fail")
 
 
+class BrowserOracleWaylandAndMatrixTests(unittest.TestCase):
+    def test_wayland_env_and_compositor_builders(self):
+        caps = {
+            "lavapipe_icd": "/icd/lvp.json",
+            "swiftshader_icd": "/icd/swiftshader.json",
+        }
+        lvp_env = oracle.build_wayland_env(
+            caps,
+            renderer="lavapipe",
+            wayland_display="wayland-curie-0",
+            xdg_runtime_dir="/tmp/rt",
+            base_env={},
+        )
+        self.assertEqual(lvp_env["WAYLAND_DISPLAY"], "wayland-curie-0")
+        self.assertEqual(lvp_env["VK_ICD_FILENAMES"], "/icd/lvp.json")
+        self.assertEqual(lvp_env["MOZ_ENABLE_WAYLAND"], "1")
+        self.assertEqual(lvp_env["ELECTRON_OZONE_PLATFORM_HINT"], "wayland")
+        self.assertEqual(lvp_env["LIBGL_ALWAYS_SOFTWARE"], "1")
+
+        sw_env = oracle.build_wayland_env(caps, renderer="swiftshader", base_env={})
+        self.assertEqual(sw_env["VK_ICD_FILENAMES"], "/icd/swiftshader.json")
+
+        wcmd = oracle.build_compositor_cmd("/usr/bin/weston", socket_name="wayland-test")
+        self.assertIn("--backend=headless-backend.so", wcmd)
+        self.assertIn("--socket=wayland-test", wcmd)
+        self.assertEqual(oracle.build_compositor_cmd("/usr/bin/cage", socket_name="wayland-test"), ["/usr/bin/cage"])
+
+    def test_parse_bidi_eval_value(self):
+        reply = {
+            "result": {
+                "result": {
+                    "type": "object",
+                    "value": [
+                        ["dom_css_non_blank", {"type": "boolean", "value": True}],
+                        ["clicks", {"type": "number", "value": 1}],
+                        ["keys", {"type": "number", "value": 1}],
+                    ],
+                }
+            }
+        }
+        parsed = oracle.parse_bidi_eval_value(reply)
+        self.assertTrue(parsed["dom_css_non_blank"])
+        self.assertEqual(parsed["clicks"], 1)
+        self.assertEqual(oracle.parse_bidi_eval_value({}), {})
+
+    def test_cross_feature_matrix_m79_m86_m67(self):
+        mits = {
+            "kptr_restrict": "2",
+            "unprivileged_bpf_disabled": "1",
+            "randomize_va_space": "2",
+            "zswap_enabled": "Y",
+            "mem_available_kb": 1024000,
+            "cpu_flags": {"shstk": True, "ibt": True, "pku": False, "ospke": False},
+        }
+        good = _make_probe_report(stage=2)
+        matrix = oracle.evaluate_cross_feature_matrix(
+            good,
+            stage=2,
+            stage2_exemptions=0,
+            host_mitigations=mits,
+            pressure_mb=16,
+        )
+        self.assertEqual(matrix["m79_strict_mitigations"]["status"], "pass")
+        self.assertEqual(matrix["m86_hardened_memory_policy"]["status"], "pass")
+        self.assertEqual(matrix["m67_zswap_pressure"]["status"], "pass")
+        self.assertEqual(matrix["m67_zswap_pressure"]["pressure_mb"], 16)
+
+        bad = _make_probe_report(stage=2, overrides={"mseal_immutable_mapping": "skip", "zswap_memory_pressure_safety": "fail"})
+        bad_matrix = oracle.evaluate_cross_feature_matrix(
+            bad,
+            stage=2,
+            stage2_exemptions=1,
+            host_mitigations=mits,
+            pressure_mb=16,
+        )
+        self.assertEqual(bad_matrix["m79_strict_mitigations"]["status"], "fail")
+        self.assertEqual(bad_matrix["m86_hardened_memory_policy"]["status"], "fail")
+        self.assertEqual(bad_matrix["m67_zswap_pressure"]["status"], "fail")
+
+        skipped_matrix = oracle.evaluate_cross_feature_matrix(
+            None,
+            stage=2,
+            stage2_exemptions=0,
+            host_mitigations=mits,
+            pressure_mb=8,
+        )
+        self.assertEqual(skipped_matrix["m79_strict_mitigations"]["status"], "skipped:no-probe-data")
+
+    def test_pressure_mb_bounds_rejected(self):
+        rc = oracle.main(["--dry-run", "--pressure-mb", "0", "--ratchet", str(RATCHET_PATH)])
+        self.assertEqual(rc, oracle.EXIT_FAIL)
+        rc = oracle.main(["--dry-run", "--pressure-mb", "512", "--ratchet", str(RATCHET_PATH)])
+        self.assertEqual(rc, oracle.EXIT_FAIL)
+
+    def test_firefox_bidi_honest_skip_without_compositor(self):
+        caps = {
+            "kvm": False,
+            "firecracker_runner": None,
+            "compositor": None,
+            "weston": None,
+            "cage": None,
+            "chromium": None,
+            "firefox": "/usr/bin/firefox",
+            "electron": None,
+            "wl_copy": None,
+            "wl_paste": None,
+            "wtype": None,
+            "lavapipe_icd": None,
+            "swiftshader_icd": None,
+            "wayland_display": None,
+        }
+        res = oracle.run_browser_matrix(
+            caps,
+            stage=2,
+            browsers=("firefox",),
+            extra_args=(),
+            timeout=5.0,
+            execute_live=True,
+        )
+        self.assertEqual(res["firefox"]["status"], "skipped:no-wayland-compositor")
+
+
 if __name__ == "__main__":
     unittest.main()
