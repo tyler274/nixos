@@ -13,7 +13,7 @@ The image is built on nixpkgs' `installer/cd-dvd/installation-cd-minimal.nix` wi
 - `linux-firmware` + NetworkManager with `iwd` Wi-Fi backend + SSH rescue (`services.openssh.enable = true`)
 - Rescue/install toolchain: `nixos-install-tools` (`nixos-install`), `zfs`, `cryptsetup`, `mdadm`, `parted`, `gptfdisk`, `sbctl`, `nvme-cli`, `smartmontools`, `git`, `curl`, `tmux`, `ripgrep`
 - Deadlock-free swap tuning: `zswap` (`zstd` / `zsmalloc`, `maxPoolPercent = 25`) and `vm.swappiness = 10` (zero ZVOL swap by default)
-- Optional Moss + Sprout demo staging hook: `cyrene.liveUsb.mossDemoEfi` (default `null`)
+- Optional Elysia + Sprout demo staging hook: `cyrene.liveUsb.elysiaDemoEfi` (default `null`; legacy alias `cyrene.liveUsb.mossDemoEfi` retained)
 
 ## Build
 
