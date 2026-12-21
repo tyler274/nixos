@@ -323,6 +323,7 @@ def probe_host_mitigations() -> dict[str, Any]:
         pass
 
     return {
+        "telemetry_source": "host",
         "kptr_restrict": _read_first("/proc/sys/kernel/kptr_restrict"),
         "unprivileged_bpf_disabled": _read_first("/proc/sys/kernel/unprivileged_bpf_disabled"),
         "randomize_va_space": _read_first("/proc/sys/kernel/randomize_va_space"),
@@ -347,10 +348,16 @@ def evaluate_cross_feature_matrix(
 ) -> dict[str, dict[str, Any]]:
     """Evaluate M7.9/M8.6 strict mitigations and M6.7 zswap pressure matrix."""
     by_name: dict[str, str] = {}
+    guest_zswap: str | None = None
     if isinstance(sandbox_report, Mapping):
         for item in sandbox_report.get("cases") or []:
             if isinstance(item, Mapping) and isinstance(item.get("name"), str):
-                by_name[item["name"]] = str(item.get("status", "missing"))
+                cname = item["name"]
+                by_name[cname] = str(item.get("status", "missing"))
+                if cname == "zswap_memory_pressure_safety":
+                    m = re.search(r"zswap=([A-Za-z0-9_-]+)", str(item.get("detail", "")))
+                    if m:
+                        guest_zswap = m.group(1)
 
     def _group_status(required: Sequence[str], *, require_zero_exemptions: bool = False) -> tuple[str, list[str]]:
         if not by_name:
@@ -381,12 +388,14 @@ def evaluate_cross_feature_matrix(
     m86_status, m86_issues = _group_status(m86_req, require_zero_exemptions=True)
 
     m67_status, m67_issues = _group_status(("zswap_memory_pressure_safety",))
+    host_source = str(host_mitigations.get("telemetry_source") or "host")
     return {
         "m79_strict_mitigations": {
             "status": m79_status,
             "required_cases": list(m79_req),
             "stage2_exemptions": stage2_exemptions,
             "issues": m79_issues,
+            "host_telemetry_source": host_source,
             "host_sysctl": {
                 "kptr_restrict": host_mitigations.get("kptr_restrict"),
                 "unprivileged_bpf_disabled": host_mitigations.get("unprivileged_bpf_disabled"),
@@ -396,14 +405,17 @@ def evaluate_cross_feature_matrix(
         "m86_hardened_memory_policy": {
             "status": m86_status,
             "required_cases": list(m86_req),
+            "host_telemetry_source": host_source,
             "cpu_flags": dict(host_mitigations.get("cpu_flags") or {}),
             "issues": m86_issues,
         },
         "m67_zswap_pressure": {
             "status": m67_status,
             "pressure_mb": pressure_mb,
-            "zswap_enabled": host_mitigations.get("zswap_enabled"),
-            "mem_available_kb": host_mitigations.get("mem_available_kb"),
+            "probe_zswap_enabled": guest_zswap,
+            "host_zswap_enabled": host_mitigations.get("zswap_enabled"),
+            "host_telemetry_source": host_source,
+            "host_mem_available_kb": host_mitigations.get("mem_available_kb"),
             "issues": m67_issues,
         },
     }

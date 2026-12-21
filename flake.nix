@@ -410,6 +410,8 @@
           inherit (curieCyreneReadiness) curie-cyrene-readiness;
           inherit (curieZtsRunner) curie-zts-runner;
           inherit (curieZtsLive) curie-zts-live;
+          inherit (curieNetOracle) curie-net-oracle;
+          inherit (curieBpfOracle) curie-bpf-oracle;
           inherit (curieBrowserOracle) curie-browser-oracle;
           inherit (cyreneStage0Preflight) cyrene-stage0-preflight;
           elysian-realm = inputs.elysian-realm.packages.${system}.elysian-realm;

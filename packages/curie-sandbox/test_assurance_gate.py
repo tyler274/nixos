@@ -210,6 +210,76 @@ class AssuranceGateTests(unittest.TestCase):
         )
         self.assertEqual(bad_verdict, "fail")
 
+    def test_net_and_bpf_oracles_are_wired_and_honest(self):
+        by_name = {o.name: o for o in gate.ORACLES}
+        net = by_name["curie-net-oracle"]
+        self.assertEqual(net.env, "CURIE_ASSURANCE_NET_ORACLE_BIN")
+        self.assertFalse(net.kvm)
+        self.assertEqual(net.json_artifact, "curie-net-oracle.json")
+
+        v_net, _ = gate._classify_with_artifact(
+            net,
+            2,
+            "",
+            {
+                "schema": "curie-net-oracle/v1",
+                "accounting_ok": True,
+                "overall": {"verdict": "incomplete"},
+            },
+        )
+        self.assertEqual(v_net, "skipped:no-net-guest")
+        v_net_bad, _ = gate._classify_with_artifact(
+            net,
+            2,
+            "",
+            {"schema": "curie-net-oracle/v1", "accounting_ok": False, "overall": {"verdict": "incomplete"}},
+        )
+        self.assertEqual(v_net_bad, "fail")
+        v_net_missing, _ = gate._classify_with_artifact(
+            net,
+            2,
+            "",
+            {"schema": "curie-net-oracle/v1", "overall": {"verdict": "incomplete"}},
+        )
+        self.assertEqual(v_net_missing, "fail")
+
+        bpf = by_name["curie-bpf-oracle"]
+        self.assertEqual(bpf.env, "CURIE_ASSURANCE_BPF_ORACLE_BIN")
+        self.assertFalse(bpf.kvm)
+        self.assertEqual(bpf.json_artifact, "curie-bpf-oracle.json")
+
+        v_bpf_dry, _ = gate._classify_with_artifact(
+            bpf,
+            0,
+            "",
+            {"schema": "curie-bpf-oracle-run/v1", "mode": "dry-run", "ratchet_ok": True},
+        )
+        self.assertEqual(v_bpf_dry, "skipped:no-bpf-guest")
+        v_bpf_bad, _ = gate._classify_with_artifact(
+            bpf,
+            0,
+            "",
+            {"schema": "curie-bpf-oracle-run/v1", "mode": "dry-run", "ratchet_ok": False},
+        )
+        self.assertEqual(v_bpf_bad, "fail")
+        v_bpf_unknown_mode, _ = gate._classify_with_artifact(
+            bpf,
+            0,
+            "",
+            {"schema": "curie-bpf-oracle-run/v1", "mode": "bogus", "ratchet_ok": True},
+        )
+        self.assertEqual(v_bpf_unknown_mode, "fail")
+        v_bpf_live, _ = gate._classify_with_artifact(
+            bpf,
+            0,
+            "",
+            {"schema": "curie-bpf-oracle-run/v1", "mode": "linux-oracle", "ratchet_ok": True},
+        )
+        self.assertEqual(v_bpf_live, "pass")
+
+        self.assertIn("curie-zswap-bench", gate.ABSENT)
+        self.assertIn("curie-secprofile-on-off-bench", gate.ABSENT)
+
     def test_zts_runner_skips_without_moss_zfs_cli_and_emits_artifact_when_set(self):
         by_name = {o.name: o for o in gate.ORACLES}
         oracle = by_name["curie-zts-runner"]

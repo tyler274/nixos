@@ -296,6 +296,9 @@ class BrowserOracleWaylandAndMatrixTests(unittest.TestCase):
             "cpu_flags": {"shstk": True, "ibt": True, "pku": False, "ospke": False},
         }
         good = _make_probe_report(stage=2)
+        for c in good["cases"]:
+            if c["name"] == "zswap_memory_pressure_safety":
+                c["detail"] = "16MiB reclaim cycle clean (zswap=N pressure_mb=16)"
         matrix = oracle.evaluate_cross_feature_matrix(
             good,
             stage=2,
@@ -307,6 +310,9 @@ class BrowserOracleWaylandAndMatrixTests(unittest.TestCase):
         self.assertEqual(matrix["m86_hardened_memory_policy"]["status"], "pass")
         self.assertEqual(matrix["m67_zswap_pressure"]["status"], "pass")
         self.assertEqual(matrix["m67_zswap_pressure"]["pressure_mb"], 16)
+        self.assertEqual(matrix["m67_zswap_pressure"]["probe_zswap_enabled"], "N")
+        self.assertEqual(matrix["m67_zswap_pressure"]["host_zswap_enabled"], "Y")
+        self.assertEqual(matrix["m67_zswap_pressure"]["host_telemetry_source"], "host")
 
         bad = _make_probe_report(stage=2, overrides={"mseal_immutable_mapping": "skip", "zswap_memory_pressure_safety": "fail"})
         bad_matrix = oracle.evaluate_cross_feature_matrix(
