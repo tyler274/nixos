@@ -309,6 +309,59 @@ class AssuranceGateTests(unittest.TestCase):
         )
         self.assertEqual(v_missing, "fail")
 
+    def test_cuda_and_gpu_vulkan_oracles_wired_and_fail_closed(self):
+        by_name = {o.name: o for o in gate.ORACLES}
+
+        cuda = by_name["curie-cuda-oracle"]
+        self.assertEqual(cuda.env, "CURIE_ASSURANCE_CUDA_ORACLE_BIN")
+        self.assertFalse(cuda.kvm)
+        self.assertEqual(cuda.json_artifact, "curie-cuda-oracle.json")
+        v_cuda, d_cuda = gate._classify_with_artifact(
+            cuda,
+            2,
+            "",
+            {
+                "schema": "curie-cuda-oracle/v1",
+                "accounting_ok": True,
+                "inventory": {"suite_count": 6},
+                "overall": {"verdict": "incomplete"},
+            },
+        )
+        self.assertEqual(v_cuda, "skipped:no-cuda-guest")
+        self.assertIn("6 suites", d_cuda or "")
+        v_cuda_bad, _ = gate._classify_with_artifact(
+            cuda,
+            2,
+            "",
+            {"schema": "curie-cuda-oracle/v1", "overall": {"verdict": "incomplete"}},
+        )
+        self.assertEqual(v_cuda_bad, "fail")
+
+        vk = by_name["curie-gpu-vulkan-oracle"]
+        self.assertEqual(vk.env, "CURIE_ASSURANCE_GPU_VULKAN_ORACLE_BIN")
+        self.assertFalse(vk.kvm)
+        self.assertEqual(vk.json_artifact, "curie-gpu-vulkan-oracle.json")
+        v_vk, d_vk = gate._classify_with_artifact(
+            vk,
+            2,
+            "",
+            {
+                "schema": "curie-gpu-vulkan-oracle/v1",
+                "accounting_ok": True,
+                "inventory": {"suite_count": 6},
+                "overall": {"verdict": "incomplete"},
+            },
+        )
+        self.assertEqual(v_vk, "skipped:no-gpu-vulkan-guest")
+        self.assertIn("6 suites", d_vk or "")
+        v_vk_bad, _ = gate._classify_with_artifact(
+            vk,
+            2,
+            "",
+            {"schema": "curie-gpu-vulkan-oracle/v1", "overall": {"verdict": "incomplete"}},
+        )
+        self.assertEqual(v_vk_bad, "fail")
+
     def test_zts_runner_skips_without_moss_zfs_cli_and_emits_artifact_when_set(self):
         by_name = {o.name: o for o in gate.ORACLES}
         oracle = by_name["curie-zts-runner"]
