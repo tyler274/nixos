@@ -42,8 +42,12 @@ SCAFFOLD_EXIT = 2
 
 X86_64_V4_FLAGS = ("avx512f", "avx512bw", "avx512cd", "avx512dq", "avx512vl")
 
-# Oracles named by TYL-356 that the flake does not define yet.
-ABSENT = ("curie-compat-matrix",)
+# Oracles named by TYL-356 / Wave 19 that the flake does not define yet.
+ABSENT = (
+    "curie-compat-matrix",
+    "curie-zswap-bench",
+    "curie-secprofile-on-off-bench",
+)
 
 
 @dataclass(frozen=True)
@@ -107,6 +111,20 @@ ORACLES: tuple[Oracle, ...] = (
         ("plan", "--out", "{tmp}/curie-zts-live.json", "--quiet"),
         kvm=False,
         json_artifact="curie-zts-live.json",
+    ),
+    Oracle(
+        "curie-net-oracle",
+        "curie-net-oracle",
+        ("plan", "--out", "{tmp}/curie-net-oracle.json", "--quiet"),
+        kvm=False,
+        json_artifact="curie-net-oracle.json",
+    ),
+    Oracle(
+        "curie-bpf-oracle",
+        "curie-bpf-oracle",
+        ("--dry-run", "--out", "{tmp}/curie-bpf-oracle.json"),
+        kvm=False,
+        json_artifact="curie-bpf-oracle.json",
     ),
     Oracle(
         "cyrene-stage0-preflight",
@@ -227,6 +245,32 @@ def _classify_with_artifact(
     artifact_payload: dict | None,
 ) -> tuple[str, str | None]:
     if (
+        oracle.name == "curie-net-oracle"
+        and rc == SCAFFOLD_EXIT
+        and isinstance(artifact_payload, dict)
+        and artifact_payload.get("schema") == "curie-net-oracle/v1"
+        and artifact_payload.get("accounting_ok", True) is True
+        and isinstance(artifact_payload.get("overall"), dict)
+        and artifact_payload["overall"].get("verdict") == "incomplete"
+    ):
+        return (
+            "skipped:no-net-guest",
+            "Sovereign network oracle matrix validated (plan); live Firecracker/QEMU/SSH guest run not executed",
+        )
+    if oracle.name == "curie-bpf-oracle" and rc == 0:
+        if (
+            isinstance(artifact_payload, dict)
+            and artifact_payload.get("schema") == "curie-bpf-oracle-run/v1"
+            and artifact_payload.get("ratchet_ok") is True
+        ):
+            if artifact_payload.get("mode") == "dry-run":
+                return (
+                    "skipped:no-bpf-guest",
+                    "eBPF oracle ratchet validated (dry-run); live host/guest probe not executed",
+                )
+            return "pass", None
+        return "fail", "curie-bpf-oracle exited 0 without valid passing ratchet artifact"
+    if (
         oracle.name == "curie-zts-live"
         and rc == SCAFFOLD_EXIT
         and isinstance(artifact_payload, dict)
@@ -278,8 +322,8 @@ def run_oracle(
 ) -> dict:
     with tempfile.TemporaryDirectory(prefix="curie-assurance-gate.") as td:
         tmp_out = Path(td) / "out"
-        if oracle.name == "curie-zts-runner":
-            # curie-zts-runner writes --json-out without creating parent directories.
+        if oracle.name in ("curie-zts-runner", "curie-bpf-oracle"):
+            # curie-zts-runner and curie-bpf-oracle write output files without creating parent directories.
             tmp_out.mkdir(parents=True, exist_ok=True)
         cmd = [
             binary,
@@ -318,6 +362,22 @@ def run_oracle(
                     "inventory": artifact_payload.get("inventory"),
                     "summary": artifact_payload.get("summary"),
                     "prioritized_gaps": artifact_payload.get("prioritized_gaps", []),
+                }
+            elif oracle.name == "curie-net-oracle":
+                summary = {
+                    "name": oracle.json_artifact,
+                    "schema": artifact_payload.get("schema"),
+                    "summary": artifact_payload.get("summary"),
+                    "overall": artifact_payload.get("overall"),
+                    "gaps": artifact_payload.get("gaps", []),
+                }
+            elif oracle.name == "curie-bpf-oracle":
+                summary = {
+                    "name": oracle.json_artifact,
+                    "schema": artifact_payload.get("schema"),
+                    "mode": artifact_payload.get("mode"),
+                    "ratchet_ok": artifact_payload.get("ratchet_ok"),
+                    "reasons": artifact_payload.get("reasons", []),
                 }
             elif oracle.name == "curie-zts-live":
                 summary = {
