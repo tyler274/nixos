@@ -11,21 +11,7 @@ Cyrene's bootloader switchover from Lanzaboote to [Sprout](https://github.com/ty
 
 ## 2. Pre-Switchover Verification (Zero Bare-Metal Risk)
 
-Run the automated NixOS evaluation, ElyLD build audit, and ephemeral-key OVMF Secure Boot + `swtpm` boot test before touching bare metal:
-
-```bash
-# 1. Pure NixOS module evaluation (default-off + Cyrene-shaped Sprout + real Cyrene default check)
-nix build --no-link .#checks.x86_64-linux.cyrene-sprout-eval
-
-# 2. Verify sprout-nixos-tool compiles and links with Cyrene's ElyLD overlay
-nix build --no-link .#checks.x86_64-linux.sprout-nixos-tool-elyld
-
-# 3. End-to-end headless OVMF enforcing Secure Boot + swtpm boot using ephemeral test keys
-#    (NEVER touches /var/lib/sbctl or host /boot)
-nix run .#cyrene-sprout-ovmf-test -- \
-  --sprout-efi /path/to/sprout.efi \
-  --payload-efi /path/to/sprout-test-payload.efi
-```
+The automated NixOS evaluation, ElyLD build audit, and ephemeral-key OVMF Secure Boot + `swtpm` boot harness (`nix/tests/cyrene-sprout-eval.nix` / `nix/tests/cyrene-sprout-ovmf.py`) now live in [`tyler274/elysian-realm`](https://github.com/tyler274/elysian-realm) (exported as `lib.mkCyreneSproutEval`). Run them from `tyler274/elysian-realm` before touching bare metal, without touching `/var/lib/sbctl` or host `/boot`.
 
 ## 3. Bare-Metal Switchover Procedure (Owner-Gated)
 

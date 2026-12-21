@@ -11,10 +11,9 @@ Multi-host NixOS flake for Tyler's machines, licensed under the [MIT License](LI
 ├── overlays/                 package overrides; most are gated on the world rebuild
 ├── packages/                 local packages called from home modules and apps
 │   ├── orca-ide/             Orca IDE AppImage, served by modules/home/orca.nix
-│   ├── linear-bottles/       Linear desktop via Bottles, served by modules/home/linear.nix
-│   └── curie-sandbox/        Firecracker, ZFS CoW, and Elysia guest harnesses (see docs/)
+│   └── linear-bottles/       Linear desktop via Bottles, served by modules/home/linear.nix
 ├── .agents/skills/           agent skill docs checked by CI frontmatter validation
-├── docs/                     curie-sandbox-ci, sprout switchover, bitwarden-halloy
+├── docs/                     sprout switchover, live USB, bitwarden-halloy
 ├── modules/
 │   ├── nixos/                system-level modules (root-only concerns)
 │   │   ├── common.nix        nix settings + GC, locale, ElyMalloc, nix-ld, sshd,
@@ -143,7 +142,7 @@ Cyrene runs the mole agent sandbox: the container where coding agents work. The 
 
 The sandbox and the proxy only start once the agents pool exists (`agentsPoolCreated` in [hosts/cyrene/zfs/lib.nix](hosts/cyrene/zfs/lib.nix), currently `true`). The proxy is [ungate](https://github.com/tyler274/ungate) (`github:tyler274/ungate`), which keeps the Claude and ChatGPT sign-ins for both the sandbox and Cursor; it runs as a user service bound to `luluco`. Swarm workers on local models reach Ollama at `http://10.233.1.1:11434`.
 
-Sandbox CI is switched off (`services.mole-sandbox.ci.enable = false`): no controller polls GitHub and no self-hosted runner registers, so no workflow can start a job on this machine. The agent container is unaffected. The separate Curie Firecracker harness under [packages/curie-sandbox](packages/curie-sandbox) is documented in [docs/curie-sandbox-ci.md](docs/curie-sandbox-ci.md).
+Sandbox CI is switched off (`services.mole-sandbox.ci.enable = false`): no controller polls GitHub and no self-hosted runner registers, so no workflow can start a job on this machine. The agent container is unaffected. Elysian OS sandbox runners and domain oracles live in [`tyler274/elysian-realm`](https://github.com/tyler274/elysian-realm).
 
 `nix flake update mole-sandbox` picks up a new revision of the module.
 
@@ -176,10 +175,11 @@ The lockfile is committed. Inputs:
 | `kde-wayland-agent-tools` | `tyler274/kde-wayland-agent-tools` | agent desktop tools |
 | `mole-sandbox` | `tyler274/dabney-moe` over SSH (`dir=crates/workspace-tools/sandbox`) | the sandbox module and binary |
 | `ungate` | `github:tyler274/ungate` | the model proxy |
+| `elysian-realm` | `github:tyler274/elysian-realm` | Elysian OS CLI, sandbox runners, oracles, and `nixosModules.workstation-cyrene` |
 
 `nixpkgs-plasma` (K900's Plasma 6.7 branch) is declared but commented out. It existed to fix a KWin DRM color-pipeline crash on NVIDIA 610+; drop the block entirely once `nixos-unstable` carries Plasma 6.7.0.
 
-The flake also exposes `packages` and `apps` for the pinned apps (`code-cursor`, `code-cursor-fhs`, `antigravity-hub`, `antigravity-ide`, `antigravity-ide-fhs`, `antigravity-cli`, `t3code`, `freebuff`, and their updaters) and for the Curie sandbox runners (`curie-firecracker`, `curie-zfs-sandbox`, `curie-qemu-debug`, the Elysia NixOS guests, the ABI/distro/ZFS/RT oracles, `curie-cyrene-readiness`, `cyrene-sprout-ovmf-test`). Bump the pinned apps with `nix run .#update-cursor`, `nix run .#update-antigravity`, `nix run .#update-t3code`, and `nix run .#update-freebuff`. Freebuff is pinned at 0.0.212. What each Curie app does is in [docs/curie-sandbox-ci.md](docs/curie-sandbox-ci.md).
+The flake also exposes `packages` and `apps` for the pinned apps (`code-cursor`, `code-cursor-fhs`, `antigravity-hub`, `antigravity-ide`, `antigravity-ide-fhs`, `antigravity-cli`, `t3code`, `freebuff`, and their updaters) plus `elysian-realm` re-exported from `inputs.elysian-realm`. Bump the pinned apps with `nix run .#update-cursor`, `nix run .#update-antigravity`, `nix run .#update-t3code`, and `nix run .#update-freebuff`. Freebuff is pinned at 0.0.212. Elysian OS sandbox runners and oracles (`elysian-*`) live in `tyler274/elysian-realm`.
 
 ## Add a new host
 
@@ -205,7 +205,7 @@ Four things in [hosts/wsl/default.nix](hosts/wsl/default.nix) and [modules/nixos
 
 ## CI
 
-[.github/workflows/nix-ci.yml](.github/workflows/nix-ci.yml) runs on pull requests and pushes to `main` and `coda-ungate`. Tier 0 parses every tracked `.nix` file except the already-malformed `hosts/sulla/zfs.nix`, runs the Docker ZFS cleanup, Curie sandbox, and Sprout OVMF unit tests, and checks agent-skill frontmatter. Tier 1 (Firecracker microVM smoke) and Tier 2 (Cyrene drvPath evaluation and the KDE-login VM) only run when no input is locked to an SSH URL. `mole-sandbox` is, so on the current lock those jobs are skipped rather than reported as passed. They never receive private credentials. The layering is described in [docs/curie-sandbox-ci.md](docs/curie-sandbox-ci.md).
+[.github/workflows/nix-ci.yml](.github/workflows/nix-ci.yml) runs on pull requests and pushes to `main` and `coda-ungate`. Tier 0 parses every tracked `.nix` file except the already-malformed `hosts/sulla/zfs.nix`, runs the Docker ZFS cleanup unit tests, checks agent-skill frontmatter, and validates public flake inputs. Tier 2 (Cyrene drvPath evaluation and the KDE-login VM) never receives private credentials. OS/kernel sandbox and oracle CI jobs live in `tyler274/elysian-realm`.
 
 ## Bitwarden and Halloy
 
