@@ -6,7 +6,7 @@ Cyrene's bootloader switchover from Lanzaboote to [Sprout](https://github.com/ty
 
 - **`hosts/cyrene/zfs/sprout.nix`** (imported by `hosts/cyrene/zfs/boot.nix`):
   - Default (`cyrene.boot.useSprout = false`): `boot.lanzaboote.enable = true`, `boot.sprout.enable = false`.
-  - Enabled (`cyrene.boot.useSprout = true`): disables `boot.lanzaboote`, enables `boot.sprout`, reuses Cyrene's existing `/var/lib/sbctl` PKI store (`pkiBundle = "/var/lib/sbctl"`), keeps `configurationLimit = 20`, preserves `boot.zfs.requestEncryptionCredentials = [ "rpool" ]` and `boot.zfs.forceImportRoot = true`, and exposes `cyrene.boot.sprout.extraProfiles` (for example, `extraProfiles.moss` for signed dual-kernel Linux + Moss boot).
+  - Enabled (`cyrene.boot.useSprout = true`): disables `boot.lanzaboote`, enables `boot.sprout`, reuses Cyrene's existing `/var/lib/sbctl` PKI store (`pkiBundle = "/var/lib/sbctl"`), keeps `configurationLimit = 20`, preserves `boot.zfs.requestEncryptionCredentials = [ "rpool" ]` and `boot.zfs.forceImportRoot = true`, and exposes `cyrene.boot.sprout.extraProfiles` (for example, `extraProfiles.elysia` for signed dual-kernel Linux + Elysia boot; legacy alias `moss` retained).
 - **Safe ESP coexistence**: `sprout-nixos-tool install` writes Sprout to `\EFI\sprout\sproutx64.efi` (and fallback `\EFI\BOOT\BOOTX64.EFI`), signs NixOS UKIs under `\EFI\Linux\nixos-generation-*.efi`, and never deletes foreign ESP files (including Lanzaboote's `\EFI\systemd\systemd-bootx64.efi`).
 
 ## 2. Pre-Switchover Verification (Zero Bare-Metal Risk)
@@ -42,11 +42,12 @@ nix run .#cyrene-sprout-ovmf-test -- \
      useSprout = true;
      sprout = {
        efiBinaryPath = /path/to/verified/sprout.efi;
-       # Optional dual-kernel Moss profile:
-       # extraProfiles.moss = {
-       #   title = "Moss Kernel (x86_64)";
-       #   efiBinary = /path/to/moss-efi-stub.efi;
-       #   sortKey = "moss";
+       # Optional dual-kernel Elysia profile (legacy `kind = "moss"` retained):
+       # extraProfiles.elysia = {
+       #   kind = "elysia";
+       #   title = "Elysia Kernel (x86_64)";
+       #   efiBinary = /path/to/elysia-efi-stub.efi;
+       #   sortKey = "elysia";
        #   options = [ "console=ttyS0" ];
        # };
      };
