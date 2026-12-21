@@ -403,6 +403,10 @@
         pkgs = pinnedPkgs;
         curieFirecracker = curieSandbox.curie-firecracker;
       };
+      curieNestedVirtOracle = import ./packages/curie-sandbox/nested-virt-oracle.nix {
+        lib = nixpkgs.lib;
+        pkgs = pinnedPkgs;
+      };
       cyreneSproutVerification = import ./tests/cyrene-sprout-eval.nix {
         pkgs = pinnedPkgs;
         inherit nixpkgs inputs system;
@@ -554,6 +558,7 @@
         curie-live-usb-oracle = curieLiveUsbOracle;
         curie-browser-oracle = curieBrowserOracle.curie-browser-oracle;
         curie-bpf-oracle = curieBpfOracle.curie-bpf-oracle;
+        curie-nested-virt-oracle = curieNestedVirtOracle.curie-nested-virt-oracle;
         curie-zts-live = curieZtsLive.curie-zts-live;
         curie-net-oracle = curieNetOracle.curie-net-oracle;
         curie-asym-sched-oracle = curieAsymSchedOracle.curie-asym-sched-oracle;
@@ -682,6 +687,7 @@
         };
         curie-browser-oracle = { type = "app"; program = "${self.packages.${system}.curie-browser-oracle}/bin/curie-browser-oracle"; };
         curie-bpf-oracle = { type = "app"; program = "${self.packages.${system}.curie-bpf-oracle}/bin/curie-bpf-oracle"; };
+        curie-nested-virt-oracle = { type = "app"; program = "${self.packages.${system}.curie-nested-virt-oracle}/bin/curie-nested-virt-oracle"; };
         curie-zts-live = { type = "app"; program = "${self.packages.${system}.curie-zts-live}/bin/curie-zts-live"; };
         curie-net-oracle = { type = "app"; program = "${self.packages.${system}.curie-net-oracle}/bin/curie-net-oracle"; };
         curie-asym-sched-oracle = { type = "app"; program = "${self.packages.${system}.curie-asym-sched-oracle}/bin/curie-asym-sched-oracle"; };
