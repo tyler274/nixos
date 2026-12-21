@@ -280,6 +280,35 @@ class AssuranceGateTests(unittest.TestCase):
         self.assertIn("curie-zswap-bench", gate.ABSENT)
         self.assertIn("curie-secprofile-on-off-bench", gate.ABSENT)
 
+    def test_asym_sched_oracle_is_wired_and_fails_closed(self):
+        by_name = {o.name: o for o in gate.ORACLES}
+        asym = by_name["curie-asym-sched-oracle"]
+        self.assertEqual(asym.env, "CURIE_ASSURANCE_ASYM_SCHED_ORACLE_BIN")
+        self.assertFalse(asym.kvm)
+        self.assertEqual(asym.json_artifact, "curie-asym-sched-oracle.json")
+
+        v_ok, detail = gate._classify_with_artifact(
+            asym,
+            2,
+            "",
+            {
+                "schema": "curie-asym-sched-oracle/v1",
+                "accounting_ok": True,
+                "inventory": {"topology_count": 6},
+                "overall": {"verdict": "incomplete"},
+            },
+        )
+        self.assertEqual(v_ok, "skipped:no-asym-sched-guest")
+        self.assertIn("6 topologies", detail or "")
+
+        v_missing, _ = gate._classify_with_artifact(
+            asym,
+            2,
+            "",
+            {"schema": "curie-asym-sched-oracle/v1", "overall": {"verdict": "incomplete"}},
+        )
+        self.assertEqual(v_missing, "fail")
+
     def test_zts_runner_skips_without_moss_zfs_cli_and_emits_artifact_when_set(self):
         by_name = {o.name: o for o in gate.ORACLES}
         oracle = by_name["curie-zts-runner"]

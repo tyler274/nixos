@@ -127,6 +127,13 @@ ORACLES: tuple[Oracle, ...] = (
         json_artifact="curie-bpf-oracle.json",
     ),
     Oracle(
+        "curie-asym-sched-oracle",
+        "curie-asym-sched-oracle",
+        ("plan", "--out", "{tmp}/curie-asym-sched-oracle.json", "--quiet"),
+        kvm=False,
+        json_artifact="curie-asym-sched-oracle.json",
+    ),
+    Oracle(
         "cyrene-stage0-preflight",
         "cyrene-stage0-preflight",
         ("--json-out", "{tmp}/stage0-preflight.json"),
@@ -244,6 +251,20 @@ def _classify_with_artifact(
     stdout: str,
     artifact_payload: dict | None,
 ) -> tuple[str, str | None]:
+    if (
+        oracle.name == "curie-asym-sched-oracle"
+        and rc == SCAFFOLD_EXIT
+        and isinstance(artifact_payload, dict)
+        and artifact_payload.get("schema") == "curie-asym-sched-oracle/v1"
+        and artifact_payload.get("accounting_ok") is True
+        and isinstance(artifact_payload.get("overall"), dict)
+        and artifact_payload["overall"].get("verdict") == "incomplete"
+    ):
+        inv = artifact_payload.get("inventory") or {}
+        return (
+            "skipped:no-asym-sched-guest",
+            f"Asym-sched oracle matrix validated ({inv.get('topology_count')} topologies); live guest/multi-arch HW runs not executed",
+        )
     if (
         oracle.name == "curie-net-oracle"
         and rc == SCAFFOLD_EXIT
@@ -365,6 +386,17 @@ def run_oracle(
                     "inventory": artifact_payload.get("inventory"),
                     "summary": artifact_payload.get("summary"),
                     "prioritized_gaps": artifact_payload.get("prioritized_gaps", []),
+                }
+            elif oracle.name == "curie-asym-sched-oracle":
+                summary = {
+                    "name": oracle.json_artifact,
+                    "schema": artifact_payload.get("schema"),
+                    "mode": artifact_payload.get("mode"),
+                    "inventory": artifact_payload.get("inventory"),
+                    "summary": artifact_payload.get("summary"),
+                    "accounting_ok": artifact_payload.get("accounting_ok"),
+                    "overall": artifact_payload.get("overall"),
+                    "gaps": artifact_payload.get("gaps", []),
                 }
             elif oracle.name == "curie-net-oracle":
                 summary = {

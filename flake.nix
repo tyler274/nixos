@@ -372,6 +372,11 @@
       curieTmrRdmaOracles = import ./packages/curie-sandbox/tmr-rdma-oracles.nix {
         pkgs = pinnedPkgs;
       };
+      curieAsymSchedOracle = import ./packages/curie-sandbox/asym-sched-oracle.nix {
+        lib = nixpkgs.lib;
+        pkgs = pinnedPkgs;
+        curieFirecracker = curieSandbox.curie-firecracker;
+      };
       curieBrowserOracle = import ./packages/curie-sandbox/browser-oracle.nix {
         lib = nixpkgs.lib;
         pkgs = pinnedPkgs;
@@ -412,6 +417,7 @@
           inherit (curieZtsLive) curie-zts-live;
           inherit (curieNetOracle) curie-net-oracle;
           inherit (curieBpfOracle) curie-bpf-oracle;
+          inherit (curieAsymSchedOracle) curie-asym-sched-oracle;
           inherit (curieBrowserOracle) curie-browser-oracle;
           inherit (cyreneStage0Preflight) cyrene-stage0-preflight;
           elysian-realm = inputs.elysian-realm.packages.${system}.elysian-realm;
@@ -530,6 +536,7 @@
         curie-bpf-oracle = curieBpfOracle.curie-bpf-oracle;
         curie-zts-live = curieZtsLive.curie-zts-live;
         curie-net-oracle = curieNetOracle.curie-net-oracle;
+        curie-asym-sched-oracle = curieAsymSchedOracle.curie-asym-sched-oracle;
         cyrene-stage0-preflight = cyreneStage0Preflight.cyrene-stage0-preflight;
         cyrene-live-iso = self.nixosConfigurations.cyrene-live-usb.config.system.build.isoImage;
         elysian-realm = inputs.elysian-realm.packages.${system}.elysian-realm;
@@ -653,6 +660,7 @@
         curie-bpf-oracle = { type = "app"; program = "${self.packages.${system}.curie-bpf-oracle}/bin/curie-bpf-oracle"; };
         curie-zts-live = { type = "app"; program = "${self.packages.${system}.curie-zts-live}/bin/curie-zts-live"; };
         curie-net-oracle = { type = "app"; program = "${self.packages.${system}.curie-net-oracle}/bin/curie-net-oracle"; };
+        curie-asym-sched-oracle = { type = "app"; program = "${self.packages.${system}.curie-asym-sched-oracle}/bin/curie-asym-sched-oracle"; };
         cyrene-sprout-ovmf-test = {
           type = "app";
           program = "${cyreneSproutVerification.ovmfTest}/bin/cyrene-sprout-ovmf-test";
@@ -662,6 +670,10 @@
           program = "${cyreneStage0Preflight.cyrene-stage0-preflight}/bin/cyrene-stage0-preflight";
         };
         elysian-realm = inputs.elysian-realm.apps.${system}.elysian-realm;
+      };
+
+      nixosModules = {
+        elysian-scheduler = ./modules/nixos/elysian-scheduler.nix;
       };
 
       nixosConfigurations = {
