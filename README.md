@@ -14,7 +14,7 @@ Multi-host NixOS flake for Tyler's machines, licensed under the [MIT License](LI
 │   ├── linear-bottles/       Linear desktop via Bottles, served by modules/home/linear.nix
 │   └── curie-sandbox/        Firecracker, ZFS CoW, and Elysia guest harnesses (see docs/)
 ├── .agents/skills/           agent skill docs checked by CI frontmatter validation
-├── docs/                     curie-sandbox-ci, sprout switchover, bitwarden-halloy
+├── docs/                     curie-sandbox-ci, PhiLia093 (formerly Sprout) switchover, bitwarden-halloy
 ├── modules/
 │   ├── nixos/                system-level modules (root-only concerns)
 │   │   ├── common.nix        nix settings + GC, locale, ElyMalloc, nix-ld, sshd,
@@ -62,20 +62,20 @@ Multi-host NixOS flake for Tyler's machines, licensed under the [MIT License](LI
 │   │   ├── scratch.nix       encrypted scratch + swap on the 990 PRO
 │   │   ├── radios.nix        wired-only: Bluetooth and Wi-Fi disabled in the kernel
 │   │   └── zfs/              rpool, newest ZFS-compatible kernel, lanzaboote
-│   │       │                 (Sprout opt-in), sanoid/syncoid, filesystems
+│   │       │                 (PhiLia093/Sprout opt-in), sanoid/syncoid, filesystems
 │   ├── wsl/                  WSL2 dev box (hostname eula, Cursor IDE remote)
 │   ├── laptop/               placeholder for a future portable machine
 │   ├── macbook/              macOS: user nix.conf + Home Manager (mcp-nixos)
 │   ├── phainon/              not wired into flake.nix (hostName is "Sulla")
 │   └── sulla/                not wired in; only a malformed zfs.nix
-└── tests/                    Cyrene VM harness (KDE login), Sprout OVMF, storage checks
+└── tests/                    Cyrene VM harness (KDE login), PhiLia093/Sprout OVMF, storage checks
 ```
 
 ## Hosts
 
 The flake exposes these `nixosConfigurations` (the attribute name is the deploy target):
 
-- **Cyrene** (`./hosts/cyrene`) — AMD Zen 5 (Ryzen 9 9950X3D) workstation with an NVIDIA RTX 4090, encrypted ZFS rpool, lanzaboote Secure Boot (Sprout is wired but off), sanoid plus syncoid to rsync.net and a local-backup pool, Plasma 6, Ollama, Tailscale, and the mole agent sandbox. Two users exist: `luluco` (the configured one) and `phainon` (a second account whose ZFS home is already mounted). Glibc malloc is ElyMalloc (`environment.memoryAllocator.provider = "elymalloc"` in `modules/nixos/common.nix`).
+- **Cyrene** (`./hosts/cyrene`) — AMD Zen 5 (Ryzen 9 9950X3D) workstation with an NVIDIA RTX 4090, encrypted ZFS rpool, lanzaboote Secure Boot (PhiLia093, fork of Edera Sprout, is wired opt-in and off), sanoid plus syncoid to rsync.net and a local-backup pool, Plasma 6, Ollama, Tailscale, and the mole agent sandbox. Two users exist: `luluco` (the configured one) and `phainon` (a second account whose ZFS home is already mounted). Glibc malloc is ElyMalloc (`environment.memoryAllocator.provider = "elymalloc"` in `modules/nixos/common.nix`).
 - **CyreneMinimal** (`./hosts/cyrene/minimal.nix`) — same hardware, stripped bootstrap: SSH, the encrypted rpool, and the ZFS home, without the desktop, the agents pool, or sanoid/syncoid. Install this first, boot in, then switch to `Cyrene`.
 - **eula** (`./hosts/wsl`) — NixOS-WSL on Windows. Carries the bash wrapper plus nix-ld and the `wsl.{wrapBinSh,extraBin}` block that Cursor IDE's remote server depends on, plus `cuda.nix` for GPU passthrough. No desktop, no system services beyond `common.nix`.
 - **Laptop** (`./hosts/laptop`) — placeholder. Imports the desktop stack but is gated behind a real `hardware-configuration.nix` before it can build. Replace `networking.hostName` and the hardware config after first install.
