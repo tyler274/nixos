@@ -79,13 +79,13 @@ class AsymSchedOracleTests(unittest.TestCase):
             self.assertEqual(rc, oracle.EXIT_PASS)
             self.assertTrue(res["ok"])
 
-            bad = dict(good, rtIsolatedCpus="", enableSchedExt=True, governor="schedutil", hfiEnable=True)
+            bad = dict(good, rtIsolatedCpus="", enableSchedExt=True, governor="schedutil", hfiEnable=True, easEnable=True)
             pb = Path(td) / "bad.json"
             pb.write_text(json.dumps(bad), encoding="utf-8")
             rc_b, res_b = _run_cli(["validate-profile", "--profile-json", str(pb)])
             self.assertEqual(rc_b, oracle.EXIT_FAIL)
             self.assertFalse(res_b["ok"])
-            self.assertGreaterEqual(len(res_b["errors"]), 4)
+            self.assertGreaterEqual(len(res_b["errors"]), 5)
 
     def test_firecracker_backend_skips_honestly_without_kvm(self):
         fake_host = {

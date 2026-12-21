@@ -387,6 +387,12 @@
         pkgs = pinnedPkgs;
         curieFirecracker = curieSandbox.curie-firecracker;
       };
+      curieZswapBench = import ./packages/curie-sandbox/zswap-bench.nix {
+        pkgs = pinnedPkgs;
+      };
+      curieSecprofileBench = import ./packages/curie-sandbox/secprofile-on-off-bench.nix {
+        pkgs = pinnedPkgs;
+      };
       curieBrowserOracle = import ./packages/curie-sandbox/browser-oracle.nix {
         lib = nixpkgs.lib;
         pkgs = pinnedPkgs;
@@ -430,6 +436,8 @@
           inherit (curieAsymSchedOracle) curie-asym-sched-oracle;
           inherit (curieCudaOracle) curie-cuda-oracle;
           inherit (curieGpuVulkanOracle) curie-gpu-vulkan-oracle;
+          inherit (curieZswapBench) curie-zswap-bench;
+          inherit (curieSecprofileBench) curie-secprofile-on-off-bench;
           inherit (curieBrowserOracle) curie-browser-oracle;
           inherit (cyreneStage0Preflight) cyrene-stage0-preflight;
           elysian-realm = inputs.elysian-realm.packages.${system}.elysian-realm;
@@ -551,6 +559,8 @@
         curie-asym-sched-oracle = curieAsymSchedOracle.curie-asym-sched-oracle;
         curie-cuda-oracle = curieCudaOracle.curie-cuda-oracle;
         curie-gpu-vulkan-oracle = curieGpuVulkanOracle.curie-gpu-vulkan-oracle;
+        curie-zswap-bench = curieZswapBench.curie-zswap-bench;
+        curie-secprofile-on-off-bench = curieSecprofileBench.curie-secprofile-on-off-bench;
         cyrene-stage0-preflight = cyreneStage0Preflight.cyrene-stage0-preflight;
         cyrene-live-iso = self.nixosConfigurations.cyrene-live-usb.config.system.build.isoImage;
         elysian-realm = inputs.elysian-realm.packages.${system}.elysian-realm;
@@ -677,6 +687,8 @@
         curie-asym-sched-oracle = { type = "app"; program = "${self.packages.${system}.curie-asym-sched-oracle}/bin/curie-asym-sched-oracle"; };
         curie-cuda-oracle = { type = "app"; program = "${self.packages.${system}.curie-cuda-oracle}/bin/curie-cuda-oracle"; };
         curie-gpu-vulkan-oracle = { type = "app"; program = "${self.packages.${system}.curie-gpu-vulkan-oracle}/bin/curie-gpu-vulkan-oracle"; };
+        curie-zswap-bench = { type = "app"; program = "${self.packages.${system}.curie-zswap-bench}/bin/curie-zswap-bench"; };
+        curie-secprofile-on-off-bench = { type = "app"; program = "${self.packages.${system}.curie-secprofile-on-off-bench}/bin/curie-secprofile-on-off-bench"; };
         cyrene-sprout-ovmf-test = {
           type = "app";
           program = "${cyreneSproutVerification.ovmfTest}/bin/cyrene-sprout-ovmf-test";

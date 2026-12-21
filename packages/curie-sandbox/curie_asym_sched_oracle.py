@@ -194,6 +194,8 @@ def validate_profile(profile: Mapping[str, Any]) -> list[str]:
             errors.append("rt-isolated profile requires governor='performance'")
         if profile.get("hfiEnable") is True:
             errors.append("rt-isolated profile requires hfiEnable=false")
+        if profile.get("easEnable") is True:
+            errors.append("rt-isolated profile requires easEnable=false")
     return errors
 
 
