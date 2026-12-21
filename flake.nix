@@ -502,6 +502,7 @@
         cyrene-zfs-provision = cyreneZfsProvision;
         curie-live-usb-oracle = curieLiveUsbOracle;
         curie-browser-oracle = curieBrowserOracle.curie-browser-oracle;
+        curie-zts-live = (import ./packages/curie-sandbox/zts-live.nix { lib = nixpkgs.lib; pkgs = pinnedPkgs; curieFirecracker = curieSandbox.curie-firecracker; }).curie-zts-live;
         cyrene-stage0-preflight = cyreneStage0Preflight.cyrene-stage0-preflight;
         cyrene-live-iso = self.nixosConfigurations.cyrene-live-usb.config.system.build.isoImage;
         elysian-realm = inputs.elysian-realm.packages.${system}.elysian-realm;
@@ -618,6 +619,7 @@
           program = "${curieAssuranceGate.curie-assurance-gate}/bin/curie-assurance-gate";
         };
         curie-browser-oracle = { type = "app"; program = "${self.packages.${system}.curie-browser-oracle}/bin/curie-browser-oracle"; };
+        curie-zts-live = { type = "app"; program = "${self.packages.${system}.curie-zts-live}/bin/curie-zts-live"; };
         cyrene-sprout-ovmf-test = {
           type = "app";
           program = "${cyreneSproutVerification.ovmfTest}/bin/cyrene-sprout-ovmf-test";
