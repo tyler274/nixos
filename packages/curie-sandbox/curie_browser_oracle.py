@@ -280,6 +280,237 @@ def detect_lavapipe_icd() -> str | None:
     return None
 
 
+def detect_swiftshader_icd() -> str | None:
+    candidates = (
+        Path("/run/opengl-driver/share/vulkan/icd.d"),
+        Path("/usr/share/vulkan/icd.d"),
+    )
+    for directory in candidates:
+        if not directory.is_dir():
+            continue
+        for entry in sorted(directory.glob("*swiftshader*.json")):
+            return str(entry)
+    return None
+
+
+def probe_host_mitigations() -> dict[str, Any]:
+    """Read-only host kernel mitigation & memory-pressure telemetry."""
+    def _read_first(path: str) -> str | None:
+        try:
+            text = Path(path).read_text(encoding="utf-8", errors="replace").strip()
+            return text.splitlines()[0] if text else None
+        except OSError:
+            return None
+
+    cpu_flags: set[str] = set()
+    try:
+        for line in Path("/proc/cpuinfo").read_text(encoding="utf-8", errors="replace").splitlines():
+            if line.startswith("flags"):
+                cpu_flags = set(line.split(":", 1)[-1].split())
+                break
+    except OSError:
+        pass
+
+    mem_avail_kb: int | None = None
+    try:
+        for line in Path("/proc/meminfo").read_text(encoding="utf-8", errors="replace").splitlines():
+            if line.startswith("MemAvailable:"):
+                parts = line.split()
+                if len(parts) >= 2 and parts[1].isdigit():
+                    mem_avail_kb = int(parts[1])
+                break
+    except OSError:
+        pass
+
+    return {
+        "kptr_restrict": _read_first("/proc/sys/kernel/kptr_restrict"),
+        "unprivileged_bpf_disabled": _read_first("/proc/sys/kernel/unprivileged_bpf_disabled"),
+        "randomize_va_space": _read_first("/proc/sys/kernel/randomize_va_space"),
+        "zswap_enabled": _read_first("/sys/module/zswap/parameters/enabled"),
+        "mem_available_kb": mem_avail_kb,
+        "cpu_flags": {
+            "shstk": "shstk" in cpu_flags,
+            "ibt": "ibt" in cpu_flags,
+            "pku": "pku" in cpu_flags,
+            "ospke": "ospke" in cpu_flags,
+        },
+    }
+
+
+def evaluate_cross_feature_matrix(
+    sandbox_report: Mapping[str, Any] | None,
+    *,
+    stage: int,
+    stage2_exemptions: int,
+    host_mitigations: Mapping[str, Any],
+    pressure_mb: int,
+) -> dict[str, dict[str, Any]]:
+    """Evaluate M7.9/M8.6 strict mitigations and M6.7 zswap pressure matrix."""
+    by_name: dict[str, str] = {}
+    if isinstance(sandbox_report, Mapping):
+        for item in sandbox_report.get("cases") or []:
+            if isinstance(item, Mapping) and isinstance(item.get("name"), str):
+                by_name[item["name"]] = str(item.get("status", "missing"))
+
+    def _group_status(required: Sequence[str], *, require_zero_exemptions: bool = False) -> tuple[str, list[str]]:
+        if not by_name:
+            return "skipped:no-probe-data", ["sandbox probe did not execute"]
+        issues: list[str] = []
+        if require_zero_exemptions and stage == 2 and stage2_exemptions != 0:
+            issues.append(f"stage2_exemptions={stage2_exemptions}")
+        for name in required:
+            st = by_name.get(name, "missing")
+            if st != "pass":
+                issues.append(f"{name}={st}")
+        return ("pass" if not issues else "fail"), issues
+
+    m79_req = (
+        "ns_user_pid_net_ns",
+        "seccomp_bpf_tsync_sigsys_broker",
+        "pr_set_no_new_privs",
+        "landlock_monotonic_restrict",
+        "mseal_immutable_mapping",
+    )
+    m79_status, m79_issues = _group_status(m79_req, require_zero_exemptions=True)
+
+    m86_req = (
+        "memfd_create_f_add_seals",
+        "mseal_immutable_mapping",
+        "wasm_sigsegv_guard_recovery",
+    )
+    m86_status, m86_issues = _group_status(m86_req, require_zero_exemptions=True)
+
+    m67_status, m67_issues = _group_status(("zswap_memory_pressure_safety",))
+    return {
+        "m79_strict_mitigations": {
+            "status": m79_status,
+            "required_cases": list(m79_req),
+            "stage2_exemptions": stage2_exemptions,
+            "issues": m79_issues,
+            "host_sysctl": {
+                "kptr_restrict": host_mitigations.get("kptr_restrict"),
+                "unprivileged_bpf_disabled": host_mitigations.get("unprivileged_bpf_disabled"),
+                "randomize_va_space": host_mitigations.get("randomize_va_space"),
+            },
+        },
+        "m86_hardened_memory_policy": {
+            "status": m86_status,
+            "required_cases": list(m86_req),
+            "cpu_flags": dict(host_mitigations.get("cpu_flags") or {}),
+            "issues": m86_issues,
+        },
+        "m67_zswap_pressure": {
+            "status": m67_status,
+            "pressure_mb": pressure_mb,
+            "zswap_enabled": host_mitigations.get("zswap_enabled"),
+            "mem_available_kb": host_mitigations.get("mem_available_kb"),
+            "issues": m67_issues,
+        },
+    }
+
+
+def build_compositor_cmd(
+    compositor_path: str,
+    *,
+    socket_name: str,
+    width: int = 1280,
+    height: int = 720,
+) -> list[str]:
+    name = Path(compositor_path).name
+    if "weston" in name:
+        return [
+            compositor_path,
+            "--backend=headless-backend.so",
+            f"--socket={socket_name}",
+            f"--width={width}",
+            f"--height={height}",
+            "--no-config",
+        ]
+    return [compositor_path]
+
+
+def build_wayland_env(
+    caps: Mapping[str, Any],
+    *,
+    renderer: str = "auto",
+    wayland_display: str | None = None,
+    xdg_runtime_dir: str | None = None,
+    base_env: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    env = dict(os.environ if base_env is None else base_env)
+    env["MOZ_ENABLE_WAYLAND"] = "1"
+    env["ELECTRON_OZONE_PLATFORM_HINT"] = "wayland"
+    if wayland_display:
+        env["WAYLAND_DISPLAY"] = wayland_display
+    if xdg_runtime_dir:
+        env["XDG_RUNTIME_DIR"] = xdg_runtime_dir
+
+    selected = renderer
+    if selected == "auto":
+        if caps.get("lavapipe_icd"):
+            selected = "lavapipe"
+        elif caps.get("swiftshader_icd"):
+            selected = "swiftshader"
+        else:
+            selected = "gpu"
+
+    if selected == "lavapipe":
+        if caps.get("lavapipe_icd"):
+            env["VK_ICD_FILENAMES"] = str(caps["lavapipe_icd"])
+        env["LIBGL_ALWAYS_SOFTWARE"] = "1"
+        env["WLR_BACKENDS"] = "headless"
+        env["WLR_RENDERER"] = "pixman"
+    elif selected == "swiftshader":
+        if caps.get("swiftshader_icd"):
+            env["VK_ICD_FILENAMES"] = str(caps["swiftshader_icd"])
+        env["LIBGL_ALWAYS_SOFTWARE"] = "1"
+        env["WLR_BACKENDS"] = "headless"
+        env["WLR_RENDERER"] = "pixman"
+    return env
+
+
+class HeadlessWaylandSession:
+    """Manages an isolated headless `weston` compositor for automated runs."""
+
+    def __init__(self, compositor_path: str, *, timeout: float = 5.0) -> None:
+        self._compositor = compositor_path
+        self._timeout = timeout
+        self._td: tempfile.TemporaryDirectory[str] | None = None
+        self._proc: subprocess.Popen[str] | None = None
+        self.socket_name = "wayland-curie-0"
+        self.xdg_runtime_dir: str | None = None
+
+    def __enter__(self) -> "HeadlessWaylandSession":
+        self._td = tempfile.TemporaryDirectory(prefix="curie-wayland-rt.")
+        self.xdg_runtime_dir = self._td.name
+        os.chmod(self.xdg_runtime_dir, 0o700)
+        env = dict(os.environ)
+        env["XDG_RUNTIME_DIR"] = self.xdg_runtime_dir
+        cmd = build_compositor_cmd(self._compositor, socket_name=self.socket_name)
+        self._proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+        sock_path = Path(self.xdg_runtime_dir) / self.socket_name
+        deadline = time.monotonic() + self._timeout
+        while time.monotonic() < deadline:
+            if self._proc.poll() is not None:
+                err = self._proc.stderr.read() if self._proc.stderr else ""
+                raise RuntimeError(f"headless compositor exited rc={self._proc.returncode}: {err.strip()}")
+            if sock_path.exists():
+                return self
+            time.sleep(0.05)
+        raise TimeoutError(f"timed out waiting for Wayland socket {sock_path}")
+
+    def __exit__(self, _exc_type: Any, _exc: Any, _tb: Any) -> None:
+        if self._proc is not None and self._proc.poll() is None:
+            self._proc.terminate()
+            try:
+                self._proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                self._proc.kill()
+                self._proc.wait(timeout=3)
+        if self._td is not None:
+            self._td.cleanup()
+
+
 def probe_host_capabilities(
     *,
     chromium: str | None = None,
@@ -316,6 +547,7 @@ def probe_host_capabilities(
         "wl_paste": shutil.which("wl-paste"),
         "wtype": shutil.which("wtype"),
         "lavapipe_icd": detect_lavapipe_icd(),
+        "swiftshader_icd": detect_swiftshader_icd(),
         "wayland_display": os.environ.get("WAYLAND_DISPLAY") or None,
     }
 
@@ -668,6 +900,155 @@ def _cdp_call(ws: MinimalWebSocket, msg_id: int, method: str, params: dict[str, 
             return reply
 
 
+def _bidi_call(ws: MinimalWebSocket, msg_id: int, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    req: dict[str, Any] = {"id": msg_id, "method": method, "params": params or {}}
+    ws.send_text(json.dumps(req))
+    while True:
+        reply = ws.recv_json()
+        if reply.get("id") == msg_id:
+            return reply
+
+
+def parse_bidi_eval_value(reply: Mapping[str, Any]) -> dict[str, Any]:
+    """Decode a WebDriver BiDi `script.evaluate` RemoteValue object into a dict."""
+    val = ((reply.get("result") or {}).get("result") or {})
+    if val.get("type") == "object" and isinstance(val.get("value"), list):
+        out: dict[str, Any] = {}
+        for entry in val["value"]:
+            if isinstance(entry, list) and len(entry) == 2 and isinstance(entry[1], Mapping):
+                key = str(entry[0])
+                vobj = entry[1]
+                out[key] = vobj.get("value")
+        return out
+    return {}
+
+
+def _run_firefox_bidi(
+    binary: str,
+    *,
+    stage: int,
+    extra_args: Sequence[str],
+    env: Mapping[str, str],
+    timeout: float,
+) -> dict[str, Any]:
+    violations = validate_no_sandbox_policy(extra_args, stage)
+    if violations:
+        return {
+            "browser": "firefox",
+            "status": "fail",
+            "detail": "; ".join(violations),
+            "checks": [asdict(CheckResult(c, "fail", "; ".join(violations))) for c in BROWSER_CHECKS],
+        }
+
+    debug_port = _pick_free_port()
+    server, url = _start_test_server()
+    proc: subprocess.Popen[str] | None = None
+    with tempfile.TemporaryDirectory(prefix="curie-firefox.") as td:
+        profile_dir = Path(td) / "profile"
+        profile_dir.mkdir(parents=True, exist_ok=True)
+        cmd = [
+            binary,
+            "--no-remote",
+            "--new-instance",
+            "--headless",
+            f"--remote-debugging-port={debug_port}",
+            "--profile",
+            str(profile_dir),
+            *extra_args,
+        ]
+        try:
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=dict(env))
+            ws_url = f"ws://127.0.0.1:{debug_port}/session"
+            deadline = time.monotonic() + timeout
+            ws: MinimalWebSocket | None = None
+            last_err: Exception | None = None
+            while time.monotonic() < deadline and ws is None:
+                if proc.poll() is not None:
+                    err_tail = (proc.stderr.read() if proc.stderr else "").strip().splitlines()[-3:]
+                    suffix = f": {' | '.join(err_tail)}" if err_tail else ""
+                    raise RuntimeError(f"firefox exited early rc={proc.returncode}{suffix}")
+                try:
+                    ws = MinimalWebSocket(ws_url, timeout=timeout)
+                except OSError as err:
+                    last_err = err
+                    time.sleep(0.15)
+            if ws is None:
+                raise TimeoutError(f"timed out waiting for Firefox BiDi on {ws_url}: {last_err}")
+            try:
+                _bidi_call(ws, 1, "session.new", {"capabilities": {}})
+                tree = _bidi_call(ws, 2, "browsingContext.getTree", {})
+                contexts = (tree.get("result") or {}).get("contexts") or []
+                ctx_id = contexts[0]["context"]
+                _bidi_call(ws, 3, "browsingContext.navigate", {"context": ctx_id, "url": url, "wait": "complete"})
+                _bidi_call(
+                    ws,
+                    4,
+                    "input.performActions",
+                    {
+                        "context": ctx_id,
+                        "actions": [
+                            {"type": "pointer", "id": "mouse", "actions": [
+                                {"type": "pointerMove", "x": 20, "y": 20},
+                                {"type": "pointerDown", "button": 0},
+                                {"type": "pointerUp", "button": 0},
+                            ]},
+                            {"type": "key", "id": "kbd", "actions": [
+                                {"type": "keyDown", "value": "a"},
+                                {"type": "keyUp", "value": "a"},
+                            ]},
+                        ],
+                    },
+                )
+                eval_reply = _bidi_call(
+                    ws,
+                    5,
+                    "script.evaluate",
+                    {
+                        "expression": "window.__curieRunChecks()",
+                        "target": {"context": ctx_id},
+                        "awaitPromise": True,
+                        "resultOwnership": "none",
+                    },
+                )
+                _bidi_call(ws, 6, "session.end", {})
+            finally:
+                ws.close()
+
+            metrics = parse_bidi_eval_value(eval_reply)
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+                clean_exit = proc.returncode in (0, -15)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
+                clean_exit = False
+            checks = evaluate_browser_metrics(metrics, clean_exit)
+            all_ok = all(c.status == "pass" for c in checks)
+            return {
+                "browser": "firefox",
+                "status": "pass" if all_ok else "fail",
+                "detail": "WebDriver BiDi checks executed",
+                "checks": [asdict(c) for c in checks],
+            }
+        except Exception as err:  # noqa: BLE001
+            if proc is not None and proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=3)
+            return {
+                "browser": "firefox",
+                "status": "fail",
+                "detail": f"{type(err).__name__}: {err}",
+                "checks": [asdict(CheckResult(c, "fail", str(err))) for c in BROWSER_CHECKS],
+            }
+        finally:
+            server.shutdown()
+
+
 def _run_chromium_or_electron_cdp(
     browser: str,
     binary: str,
@@ -676,6 +1057,7 @@ def _run_chromium_or_electron_cdp(
     extra_args: Sequence[str],
     compositor: str | None,
     timeout: float,
+    env_override: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     violations = validate_no_sandbox_policy(extra_args, stage)
     if violations:
@@ -705,7 +1087,7 @@ def _run_chromium_or_electron_cdp(
             ])
         cmd.extend([f"--remote-debugging-port={debug_port}", *extra_args])
 
-        env = dict(os.environ)
+        env = dict(os.environ if env_override is None else env_override)
         env.setdefault("MOZ_ENABLE_WAYLAND", "1")
         if compositor and not env.get("WAYLAND_DISPLAY"):
             # Caller must supply a live WAYLAND_DISPLAY or run under weston/cage.
@@ -795,9 +1177,31 @@ def run_browser_matrix(
     extra_args: Sequence[str],
     timeout: float,
     execute_live: bool,
+    renderer: str = "auto",
 ) -> dict[str, Any]:
     results: dict[str, Any] = {}
     compositor = caps.get("compositor")
+    weston = caps.get("weston")
+
+    def _run_with_env(browser: str, binary: str, run_env: Mapping[str, str]) -> dict[str, Any]:
+        if browser in ("chromium", "electron"):
+            return _run_chromium_or_electron_cdp(
+                browser,
+                binary,
+                stage=stage,
+                extra_args=extra_args,
+                compositor=compositor,
+                timeout=timeout,
+                env_override=run_env,
+            )
+        return _run_firefox_bidi(
+            binary,
+            stage=stage,
+            extra_args=extra_args,
+            env=run_env,
+            timeout=timeout,
+        )
+
     for browser in browsers:
         binary = caps.get(browser)
         if not binary:
@@ -813,27 +1217,37 @@ def run_browser_matrix(
                 "neither weston/cage nor WAYLAND_DISPLAY is available",
             )
             continue
-        if browser in ("chromium", "electron"):
-            results[browser] = _run_chromium_or_electron_cdp(
-                browser,
-                str(binary),
-                stage=stage,
-                extra_args=extra_args,
-                compositor=compositor,
-                timeout=timeout,
-            )
+        if not caps.get("wayland_display") and weston:
+            try:
+                with HeadlessWaylandSession(str(weston), timeout=min(10.0, timeout)) as session:
+                    run_env = build_wayland_env(
+                        caps,
+                        renderer=renderer,
+                        wayland_display=session.socket_name,
+                        xdg_runtime_dir=session.xdg_runtime_dir,
+                    )
+                    results[browser] = _run_with_env(browser, str(binary), run_env)
+            except Exception as err:  # noqa: BLE001
+                results[browser] = {
+                    "browser": browser,
+                    "status": "fail",
+                    "detail": f"headless weston failed: {type(err).__name__}: {err}",
+                    "checks": [asdict(CheckResult(c, "fail", str(err))) for c in BROWSER_CHECKS],
+                }
         else:
-            # Firefox WebDriver BiDi requires an active Wayland compositor session.
-            results[browser] = skipped_browser_entry(
-                browser,
-                "bidi-not-active",
-                f"firefox detected at {binary}; live headless Wayland BiDi session not launched in this environment",
-            )
+            run_env = build_wayland_env(caps, renderer=renderer, wayland_display=caps.get("wayland_display"))
+            results[browser] = _run_with_env(browser, str(binary), run_env)
     return results
 
 
-def run_host_probe(probe_bin: str, stage: int, *, no_sandbox: bool = False) -> tuple[dict[str, Any] | None, int, str]:
-    cmd = [probe_bin, "--stage", str(stage), "--json"]
+def run_host_probe(
+    probe_bin: str,
+    stage: int,
+    *,
+    no_sandbox: bool = False,
+    pressure_mb: int = 8,
+) -> tuple[dict[str, Any] | None, int, str]:
+    cmd = [probe_bin, "--stage", str(stage), "--pressure-mb", str(pressure_mb), "--json"]
     if no_sandbox:
         cmd.append("--no-sandbox")
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
@@ -946,6 +1360,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--browser-arg", action="append", default=[], help="Extra browser flag to validate against Stage 2 policy")
     ap.add_argument("--browsers", default="chromium,firefox,electron", help="Comma-separated browser targets")
     ap.add_argument("--live-browsers", action="store_true", help="Attempt live headless Wayland CDP/BiDi browser runs")
+    ap.add_argument("--renderer", choices=("auto", "lavapipe", "swiftshader", "gpu"), default="auto", help="Software/GPU renderer selection")
+    ap.add_argument("--pressure-mb", type=int, default=8, help="M6.7 zswap/reclaim pressure buffer size in MiB (1..256)")
     ap.add_argument("--chromium", default=None, help="Path to Chromium binary")
     ap.add_argument("--firefox", default=None, help="Path to Firefox binary")
     ap.add_argument("--electron", default=None, help="Path to Electron binary")
@@ -970,7 +1386,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"error: unknown browser target {b!r} (expected subset of {BROWSERS})", file=sys.stderr)
             return EXIT_FAIL
 
+    if args.pressure_mb < 1 or args.pressure_mb > 256:
+        print(f"error: --pressure-mb must be within 1..256 (got {args.pressure_mb})", file=sys.stderr)
+        return EXIT_FAIL
+
     ratchet = load_ratchet(Path(args.ratchet))
+    host_mitigations = probe_host_mitigations()
     caps = probe_host_capabilities(
         chromium=args.chromium,
         firefox=args.firefox,
@@ -1008,7 +1429,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             probe_detail = "CURIE_BROWSER_PROBE_BIN / --probe-bin not set or missing"
             gaps.append(probe_detail)
         else:
-            sandbox_report, rc, err = run_host_probe(args.probe_bin, args.stage, no_sandbox=args.no_sandbox)
+            sandbox_report, rc, err = run_host_probe(
+                args.probe_bin,
+                args.stage,
+                no_sandbox=args.no_sandbox,
+                pressure_mb=args.pressure_mb,
+            )
             if sandbox_report is None:
                 probe_tier = "fail"
                 probe_detail = f"host probe emitted no JSON (rc={rc}): {err}"
@@ -1063,6 +1489,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         extra_args=args.browser_arg,
         timeout=args.timeout,
         execute_live=bool(args.live_browsers and not policy_errors and mode_name != "dry-run"),
+        renderer=args.renderer,
     )
     for browser, entry in browser_results.items():
         if entry["status"].startswith("skipped:"):
@@ -1100,14 +1527,26 @@ def main(argv: Sequence[str] | None = None) -> int:
         **{f"browser_{b}": browser_results[b]["status"] for b in selected_browsers},
     }
 
+    stage2_exemptions = 1 if (args.stage == 2 and policy_errors) else 0
+    cross_matrix = evaluate_cross_feature_matrix(
+        sandbox_report,
+        stage=args.stage,
+        stage2_exemptions=stage2_exemptions,
+        host_mitigations=host_mitigations,
+        pressure_mb=args.pressure_mb,
+    )
+
     report: dict[str, Any] = {
         "schema": SCHEMA,
         "mode": mode_name,
         "stage": args.stage,
+        "renderer": args.renderer,
         "no_sandbox_requested": bool(args.no_sandbox),
-        "stage2_exemptions": 1 if (args.stage == 2 and policy_errors) else 0,
+        "stage2_exemptions": stage2_exemptions,
         "tiers": tiers,
         "host_capabilities": caps,
+        "host_mitigations": host_mitigations,
+        "cross_feature_matrix": cross_matrix,
         "sandbox_probe": sandbox_report or {"status": probe_tier, "detail": probe_detail},
         "browsers": browser_results,
         "ratchet": {
