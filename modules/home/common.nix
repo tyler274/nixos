@@ -5,6 +5,18 @@
   ...
 }:
 
+let
+  # Fallback to Bitwarden's SSH agent socket when SSH_AUTH_SOCK is unset or stale
+  # (for example, inside non-interactive shells or automated tools).
+  gitSshKeygenBitwarden = pkgs.writeShellScriptBin "git-ssh-keygen-bitwarden" ''
+    if [ -z "''${SSH_AUTH_SOCK:-}" ] || [ ! -S "''${SSH_AUTH_SOCK}" ]; then
+      if [ -S "$HOME/.bitwarden-ssh-agent.sock" ]; then
+        export SSH_AUTH_SOCK="$HOME/.bitwarden-ssh-agent.sock"
+      fi
+    fi
+    exec ${pkgs.openssh}/bin/ssh-keygen "$@"
+  '';
+in
 {
   home.username = "luluco";
   home.homeDirectory = "/home/luluco";
@@ -78,15 +90,24 @@
 
   programs.git = {
     enable = true;
-    signing.format = null;
+    signing = {
+      format = "ssh";
+      key = "~/.ssh/id_ed25519.pub";
+      signByDefault = true;
+    };
     lfs.enable = false;
     settings = {
       user = {
-        name = "tyler";
+        name = "Tyler Port";
         # GitHub noreply address: pushes are rejected (GH007) when commits
         # carry the real email while GitHub's email privacy is enabled.
         email = "4147075+tyler274@users.noreply.github.com";
       };
+      gpg.ssh = {
+        program = "${gitSshKeygenBitwarden}/bin/git-ssh-keygen-bitwarden";
+        allowedSignersFile = "~/.ssh/allowed_signers";
+      };
+      tag.gpgSign = true;
       init.defaultBranch = "main";
       pull.rebase = true;
       push.autoSetupRemote = true;
@@ -99,6 +120,10 @@
       merge.conflictstyle = "zdiff3";
     };
   };
+
+  home.file.".ssh/allowed_signers".text = ''
+    4147075+tyler274@users.noreply.github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGrRFYG3kN1QpM3wReZrLNlOxxD8xAfkJghEBAzU6iym luluco@cyrene
+  '';
 
   programs.direnv = {
     enable = true;
