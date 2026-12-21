@@ -183,6 +183,10 @@ in
         assertion = !(cfg.profile == "rt-isolated" && effectiveHfi);
         message = "hardware.elysian.scheduler must mask HFI hints (hfiEnable = false) when profile = \"rt-isolated\".";
       }
+      {
+        assertion = !(cfg.profile == "rt-isolated" && effectiveEas);
+        message = "hardware.elysian.scheduler must disable EAS (easEnable = false) when profile = \"rt-isolated\".";
+      }
     ];
 
     boot.kernelParams =

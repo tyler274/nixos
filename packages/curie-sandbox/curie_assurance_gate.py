@@ -42,12 +42,8 @@ SCAFFOLD_EXIT = 2
 
 X86_64_V4_FLAGS = ("avx512f", "avx512bw", "avx512cd", "avx512dq", "avx512vl")
 
-# Oracles named by TYL-356 / Wave 19 that the flake does not define yet.
-ABSENT = (
-    "curie-compat-matrix",
-    "curie-zswap-bench",
-    "curie-secprofile-on-off-bench",
-)
+# Oracles named by TYL-356 that the flake does not define yet.
+ABSENT = ("curie-compat-matrix",)
 
 
 @dataclass(frozen=True)
@@ -146,6 +142,20 @@ ORACLES: tuple[Oracle, ...] = (
         ("plan", "--out", "{tmp}/curie-gpu-vulkan-oracle.json", "--quiet"),
         kvm=False,
         json_artifact="curie-gpu-vulkan-oracle.json",
+    ),
+    Oracle(
+        "curie-zswap-bench",
+        "curie-zswap-bench",
+        ("--host-probe", "--pressure-mb", "8", "--iterations", "2", "--out", "{tmp}/curie-zswap-bench.json", "--quiet"),
+        kvm=False,
+        json_artifact="curie-zswap-bench.json",
+    ),
+    Oracle(
+        "curie-secprofile-on-off-bench",
+        "curie-secprofile-on-off-bench",
+        ("--host-probe", "--iterations", "500", "--out", "{tmp}/curie-secprofile-on-off-bench.json", "--quiet"),
+        kvm=False,
+        json_artifact="curie-secprofile-on-off-bench.json",
     ),
     Oracle(
         "cyrene-stage0-preflight",
@@ -428,6 +438,26 @@ def run_oracle(
                     "inventory": artifact_payload.get("inventory"),
                     "summary": artifact_payload.get("summary"),
                     "prioritized_gaps": artifact_payload.get("prioritized_gaps", []),
+                }
+            elif oracle.name == "curie-zswap-bench":
+                summary = {
+                    "name": oracle.json_artifact,
+                    "schema": artifact_payload.get("schema"),
+                    "mode": artifact_payload.get("mode"),
+                    "telemetry": artifact_payload.get("telemetry"),
+                    "metrics": artifact_payload.get("metrics"),
+                    "overall": artifact_payload.get("overall"),
+                    "gaps": artifact_payload.get("gaps", []),
+                }
+            elif oracle.name == "curie-secprofile-on-off-bench":
+                summary = {
+                    "name": oracle.json_artifact,
+                    "schema": artifact_payload.get("schema"),
+                    "mode": artifact_payload.get("mode"),
+                    "scope": artifact_payload.get("scope"),
+                    "metrics": artifact_payload.get("metrics"),
+                    "overall": artifact_payload.get("overall"),
+                    "gaps": artifact_payload.get("gaps", []),
                 }
             elif oracle.name == "curie-asym-sched-oracle":
                 summary = {

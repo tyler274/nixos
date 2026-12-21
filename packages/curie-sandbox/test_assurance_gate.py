@@ -277,8 +277,19 @@ class AssuranceGateTests(unittest.TestCase):
         )
         self.assertEqual(v_bpf_live, "pass")
 
-        self.assertIn("curie-zswap-bench", gate.ABSENT)
-        self.assertIn("curie-secprofile-on-off-bench", gate.ABSENT)
+        self.assertNotIn("curie-zswap-bench", gate.ABSENT)
+        self.assertNotIn("curie-secprofile-on-off-bench", gate.ABSENT)
+
+    def test_zswap_and_secprofile_benches_are_wired(self):
+        by_name = {o.name: o for o in gate.ORACLES}
+        zb = by_name["curie-zswap-bench"]
+        sb = by_name["curie-secprofile-on-off-bench"]
+        self.assertEqual(zb.env, "CURIE_ASSURANCE_ZSWAP_BENCH_BIN")
+        self.assertEqual(sb.env, "CURIE_ASSURANCE_SECPROFILE_ON_OFF_BENCH_BIN")
+        self.assertFalse(zb.kvm)
+        self.assertFalse(sb.kvm)
+        self.assertEqual(zb.json_artifact, "curie-zswap-bench.json")
+        self.assertEqual(sb.json_artifact, "curie-secprofile-on-off-bench.json")
 
     def test_asym_sched_oracle_is_wired_and_fails_closed(self):
         by_name = {o.name: o for o in gate.ORACLES}
