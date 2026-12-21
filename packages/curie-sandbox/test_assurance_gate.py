@@ -235,6 +235,13 @@ class AssuranceGateTests(unittest.TestCase):
             {"schema": "curie-net-oracle/v1", "accounting_ok": False, "overall": {"verdict": "incomplete"}},
         )
         self.assertEqual(v_net_bad, "fail")
+        v_net_missing, _ = gate._classify_with_artifact(
+            net,
+            2,
+            "",
+            {"schema": "curie-net-oracle/v1", "overall": {"verdict": "incomplete"}},
+        )
+        self.assertEqual(v_net_missing, "fail")
 
         bpf = by_name["curie-bpf-oracle"]
         self.assertEqual(bpf.env, "CURIE_ASSURANCE_BPF_ORACLE_BIN")
@@ -255,6 +262,13 @@ class AssuranceGateTests(unittest.TestCase):
             {"schema": "curie-bpf-oracle-run/v1", "mode": "dry-run", "ratchet_ok": False},
         )
         self.assertEqual(v_bpf_bad, "fail")
+        v_bpf_unknown_mode, _ = gate._classify_with_artifact(
+            bpf,
+            0,
+            "",
+            {"schema": "curie-bpf-oracle-run/v1", "mode": "bogus", "ratchet_ok": True},
+        )
+        self.assertEqual(v_bpf_unknown_mode, "fail")
         v_bpf_live, _ = gate._classify_with_artifact(
             bpf,
             0,

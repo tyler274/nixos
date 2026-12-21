@@ -249,7 +249,7 @@ def _classify_with_artifact(
         and rc == SCAFFOLD_EXIT
         and isinstance(artifact_payload, dict)
         and artifact_payload.get("schema") == "curie-net-oracle/v1"
-        and artifact_payload.get("accounting_ok", True) is True
+        and artifact_payload.get("accounting_ok") is True
         and isinstance(artifact_payload.get("overall"), dict)
         and artifact_payload["overall"].get("verdict") == "incomplete"
     ):
@@ -263,12 +263,15 @@ def _classify_with_artifact(
             and artifact_payload.get("schema") == "curie-bpf-oracle-run/v1"
             and artifact_payload.get("ratchet_ok") is True
         ):
-            if artifact_payload.get("mode") == "dry-run":
+            mode = artifact_payload.get("mode")
+            if mode == "dry-run":
                 return (
                     "skipped:no-bpf-guest",
                     "eBPF oracle ratchet validated (dry-run); live host/guest probe not executed",
                 )
-            return "pass", None
+            if mode in ("host-probe", "linux-oracle", "moss-kernel"):
+                return "pass", None
+            return "fail", f"curie-bpf-oracle exited 0 with unexpected mode {mode!r}"
         return "fail", "curie-bpf-oracle exited 0 without valid passing ratchet artifact"
     if (
         oracle.name == "curie-zts-live"
