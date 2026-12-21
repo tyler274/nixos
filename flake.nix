@@ -284,6 +284,11 @@
       curieZtsRunner = import ./packages/curie-sandbox/zts-runner.nix {
         pkgs = pinnedPkgs;
       };
+      curieZtsLive = import ./packages/curie-sandbox/zts-live.nix {
+        lib = nixpkgs.lib;
+        pkgs = pinnedPkgs;
+        curieFirecracker = curieSandbox.curie-firecracker;
+      };
       curieCyreneHwOracle = import ./packages/curie-sandbox/cyrene-hw-oracle.nix {
         lib = nixpkgs.lib;
         pkgs = pinnedPkgs;
@@ -394,6 +399,7 @@
           inherit (curieCyreneHwOracle) curie-cyrene-hw-oracle;
           inherit (curieCyreneReadiness) curie-cyrene-readiness;
           inherit (curieZtsRunner) curie-zts-runner;
+          inherit (curieZtsLive) curie-zts-live;
           inherit (curieBrowserOracle) curie-browser-oracle;
           inherit (cyreneStage0Preflight) cyrene-stage0-preflight;
           elysian-realm = inputs.elysian-realm.packages.${system}.elysian-realm;
@@ -509,7 +515,7 @@
         cyrene-zfs-provision = cyreneZfsProvision;
         curie-live-usb-oracle = curieLiveUsbOracle;
         curie-browser-oracle = curieBrowserOracle.curie-browser-oracle;
-        curie-zts-live = (import ./packages/curie-sandbox/zts-live.nix { lib = nixpkgs.lib; pkgs = pinnedPkgs; curieFirecracker = curieSandbox.curie-firecracker; }).curie-zts-live;
+        curie-zts-live = curieZtsLive.curie-zts-live;
         cyrene-stage0-preflight = cyreneStage0Preflight.cyrene-stage0-preflight;
         cyrene-live-iso = self.nixosConfigurations.cyrene-live-usb.config.system.build.isoImage;
         elysian-realm = inputs.elysian-realm.packages.${system}.elysian-realm;

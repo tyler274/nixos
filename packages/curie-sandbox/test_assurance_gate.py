@@ -176,6 +176,40 @@ class AssuranceGateTests(unittest.TestCase):
         )
         self.assertEqual(fail_verdict, "fail")
 
+    def test_zts_live_is_wired_and_validates_accounting(self):
+        by_name = {o.name: o for o in gate.ORACLES}
+        zl = by_name["curie-zts-live"]
+        self.assertEqual(zl.env, "CURIE_ASSURANCE_ZTS_LIVE_BIN")
+        self.assertFalse(zl.kvm)
+        self.assertEqual(zl.json_artifact, "curie-zts-live.json")
+
+        verdict, detail = gate._classify_with_artifact(
+            zl,
+            2,
+            "",
+            {
+                "schema": "curie-zts-live/v1",
+                "accounting_ok": True,
+                "inventory": {"suite_count": 181, "total_ksh_tests": 1504},
+                "overall": {"verdict": "incomplete"},
+            },
+        )
+        self.assertEqual(verdict, "skipped:no-zts-guest")
+        self.assertIn("181 suites / 1504 scripts", detail or "")
+
+        bad_verdict, _ = gate._classify_with_artifact(
+            zl,
+            2,
+            "",
+            {
+                "schema": "curie-zts-live/v1",
+                "accounting_ok": False,
+                "inventory": {"suite_count": 181, "total_ksh_tests": 1504},
+                "overall": {"verdict": "incomplete"},
+            },
+        )
+        self.assertEqual(bad_verdict, "fail")
+
     def test_zts_runner_skips_without_moss_zfs_cli_and_emits_artifact_when_set(self):
         by_name = {o.name: o for o in gate.ORACLES}
         oracle = by_name["curie-zts-runner"]

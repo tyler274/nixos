@@ -692,6 +692,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             with tempfile.TemporaryDirectory(prefix=f"curie-zts-{args.backend}.") as td:
                 td_path = Path(td)
                 log_path = td_path / "serial.log"
+                manifest_path = td_path / "manifest.json"
+                manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+                boot_args = args.boot_args
+                if "curie_zts_manifest=" not in boot_args:
+                    boot_args = f"{boot_args} curie_zts_manifest={manifest_path.name}".strip()
                 rw_rootfs: str | None = None
                 if args.rootfs:
                     copy = td_path / "guest-rootfs.img"
@@ -704,7 +709,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                         kernel=args.kernel,
                         initrd=args.initrd,
                         rootfs=rw_rootfs,
-                        boot_args=args.boot_args,
+                        boot_args=boot_args,
                         log_path=log_path,
                         timeout=args.timeout,
                         vcpus=args.vcpus,
@@ -716,28 +721,35 @@ def main(argv: Sequence[str] | None = None) -> int:
                         kernel=args.kernel,
                         initrd=args.initrd,
                         rootfs=rw_rootfs,
-                        boot_args=args.boot_args,
+                        boot_args=boot_args,
                         vcpus=args.vcpus,
                         mem_mib=args.mem_mib,
                         use_kvm=has_kvm,
                     )
-                proc = subprocess.run(
-                    cmd,
-                    capture_output=True,
-                    text=True,
-                    timeout=args.timeout + 30,
-                    stdin=subprocess.DEVNULL,
-                    check=False,
-                )
-                combined = proc.stdout
-                if log_path.is_file():
-                    combined += "\n" + log_path.read_text(encoding="utf-8", errors="replace")
-                parsed = parse_guest_json(combined)
-                if parsed is None:
-                    default_status = "fail"
-                    default_reason = f"{args.backend} exited {proc.returncode} without {JSON_PREFIX}"
+                try:
+                    proc = subprocess.run(
+                        cmd,
+                        capture_output=True,
+                        text=True,
+                        timeout=args.timeout + 30,
+                        stdin=subprocess.DEVNULL,
+                        check=False,
+                    )
+                except subprocess.TimeoutExpired:
+                    default_status = "timeout"
+                    default_reason = f"{args.backend} timed out after {args.timeout + 30:g}s"
                     gaps.append(default_reason)
+                    parsed = None
                 else:
+                    combined = proc.stdout
+                    if log_path.is_file():
+                        combined += "\n" + log_path.read_text(encoding="utf-8", errors="replace")
+                    parsed = parse_guest_json(combined)
+                    if parsed is None:
+                        default_status = "fail"
+                        default_reason = f"{args.backend} exited {proc.returncode} without {JSON_PREFIX}"
+                        gaps.append(default_reason)
+                if parsed is not None:
                     lifecycle = parsed.get("lifecycle") or {}
                     for rec in parsed.get("results") or []:
                         results_by_id[str(rec["id"])] = rec

@@ -102,6 +102,13 @@ ORACLES: tuple[Oracle, ...] = (
         requires_env="CURIE_MOSS_ZFS_CLI",
     ),
     Oracle(
+        "curie-zts-live",
+        "curie-zts-live",
+        ("plan", "--out", "{tmp}/curie-zts-live.json", "--quiet"),
+        kvm=False,
+        json_artifact="curie-zts-live.json",
+    ),
+    Oracle(
         "cyrene-stage0-preflight",
         "cyrene-stage0-preflight",
         ("--json-out", "{tmp}/stage0-preflight.json"),
@@ -220,6 +227,20 @@ def _classify_with_artifact(
     artifact_payload: dict | None,
 ) -> tuple[str, str | None]:
     if (
+        oracle.name == "curie-zts-live"
+        and rc == SCAFFOLD_EXIT
+        and isinstance(artifact_payload, dict)
+        and artifact_payload.get("schema") == "curie-zts-live/v1"
+        and artifact_payload.get("accounting_ok") is True
+        and isinstance(artifact_payload.get("overall"), dict)
+        and artifact_payload["overall"].get("verdict") == "incomplete"
+    ):
+        inv = artifact_payload.get("inventory") or {}
+        return (
+            "skipped:no-zts-guest",
+            f"181-suite live ZTS accounting verified ({inv.get('suite_count')} suites / {inv.get('total_ksh_tests')} scripts); guest execution not run",
+        )
+    if (
         oracle.name == "curie-browser-oracle"
         and rc == SCAFFOLD_EXIT
         and isinstance(artifact_payload, dict)
@@ -297,6 +318,17 @@ def run_oracle(
                     "inventory": artifact_payload.get("inventory"),
                     "summary": artifact_payload.get("summary"),
                     "prioritized_gaps": artifact_payload.get("prioritized_gaps", []),
+                }
+            elif oracle.name == "curie-zts-live":
+                summary = {
+                    "name": oracle.json_artifact,
+                    "schema": artifact_payload.get("schema"),
+                    "openzfs_version": artifact_payload.get("openzfs_version"),
+                    "inventory": artifact_payload.get("inventory"),
+                    "summary": artifact_payload.get("summary"),
+                    "accounting_ok": artifact_payload.get("accounting_ok"),
+                    "overall": artifact_payload.get("overall"),
+                    "gaps": artifact_payload.get("gaps", []),
                 }
             elif oracle.name == "cyrene-stage0-preflight":
                 summary = {

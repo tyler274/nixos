@@ -2397,6 +2397,15 @@ def _run_extended_cli_suites(
     # 1. cli_root/json — valid JSON output from `zpool status -j` / `--json`.
     json_src = suite_source("cli_root/json", "json_sanity.ksh")
     for flag in ("-j", "--json"):
+        if not applet_wired.get("zpool", False):
+            add(
+                "cli_root/json",
+                f"zpool_status_{_slug(flag)}",
+                "expected_gap",
+                "applet `zpool` not wired in multicall dispatch",
+                json_src,
+            )
+            continue
         proc = _run_applet(symlinks, "zpool", ["status", flag, str(pool_img)])
         if proc.returncode != 0:
             add("cli_root/json", f"zpool_status_{_slug(flag)}", "fail", _first_output_line(proc), json_src)

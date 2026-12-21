@@ -6,11 +6,11 @@
     "suite_count": 181
   },
   "summary": {
-    "passed": 1809,
+    "passed": 1886,
     "failed": 0,
-    "skipped": 9,
-    "expected_gaps": 0,
-    "total": 1818
+    "skipped": 10,
+    "expected_gaps": 39,
+    "total": 1935
   },
   "suites": {
     "cli_root/zdb": {
@@ -166,10 +166,390 @@
       "skipped": 0,
       "expected_gaps": 0,
       "total": 17
+    },
+    "cli_root/json": {
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 0,
+      "total": 2
+    },
+    "cli_root/zfs": {
+      "passed": 3,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 0,
+      "total": 3
+    },
+    "cli_root/zfs_bookmark": {
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 1,
+      "total": 3
+    },
+    "cli_root/zfs_change-key": {
+      "passed": 0,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 1,
+      "total": 1
+    },
+    "cli_root/zfs_copies": {
+      "passed": 0,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 2,
+      "total": 2
+    },
+    "cli_root/zfs_diff": {
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 0,
+      "total": 2
+    },
+    "cli_root/zfs_ids_to_path": {
+      "passed": 0,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 1,
+      "total": 1
+    },
+    "cli_root/zfs_jail": {
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 2,
+      "total": 3
+    },
+    "cli_root/zfs_load-key": {
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 0,
+      "total": 2
+    },
+    "cli_root/zfs_unload-key": {
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 0,
+      "total": 2
+    },
+    "cli_root/zfs_mount": {
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 0,
+      "total": 2
+    },
+    "cli_root/zfs_unmount": {
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 0,
+      "total": 2
+    },
+    "cli_root/zfs_program": {
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 1,
+      "total": 2
+    },
+    "cli_root/zfs_property": {
+      "passed": 0,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 1,
+      "total": 1
+    },
+    "cli_root/zfs_receive": {
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 0,
+      "total": 2
+    },
+    "cli_root/zfs_send": {
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 1,
+      "total": 3
+    },
+    "cli_root/zfs_reservation": {
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 1,
+      "total": 2
+    },
+    "cli_root/zfs_rewrite": {
+      "passed": 0,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 1,
+      "total": 1
+    },
+    "cli_root/zfs_rollback": {
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 0,
+      "total": 2
+    },
+    "cli_root/zfs_share": {
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 1,
+      "total": 2
+    },
+    "cli_root/zfs_unshare": {
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 1,
+      "total": 2
+    },
+    "cli_root/zfs_sysfs": {
+      "passed": 1,
+      "failed": 0,
+      "skipped": 1,
+      "expected_gaps": 0,
+      "total": 2
+    },
+    "cli_root/zfs_upgrade": {
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 0,
+      "total": 2
+    },
+    "cli_root/zfs_wait": {
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 0,
+      "total": 1
+    },
+    "cli_root/zhack": {
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 0,
+      "total": 1
+    },
+    "cli_root/zinject": {
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 0,
+      "total": 1
+    },
+    "cli_root/zpool": {
+      "passed": 3,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 0,
+      "total": 3
+    },
+    "cli_root/zpool_add": {
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 1,
+      "total": 2
+    },
+    "cli_root/zpool_attach": {
+      "passed": 0,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 1,
+      "total": 1
+    },
+    "cli_root/zpool_detach": {
+      "passed": 0,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 1,
+      "total": 1
+    },
+    "cli_root/zpool_replace": {
+      "passed": 0,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 1,
+      "total": 1
+    },
+    "cli_root/zpool_clear": {
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 1,
+      "total": 3
+    },
+    "cli_root/zpool_create": {
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 1,
+      "total": 3
+    },
+    "cli_root/zpool_destroy": {
+      "passed": 0,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 1,
+      "total": 1
+    },
+    "cli_root/zpool_events": {
+      "passed": 3,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 1,
+      "total": 4
+    },
+    "cli_root/zpool_expand": {
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 0,
+      "total": 1
+    },
+    "cli_root/zpool_initialize": {
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 2,
+      "total": 3
+    },
+    "cli_root/zpool_iostat": {
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 0,
+      "total": 2
+    },
+    "cli_root/zpool_labelclear": {
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 0,
+      "total": 2
+    },
+    "cli_root/zpool_offline": {
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 1,
+      "total": 2
+    },
+    "cli_root/zpool_online": {
+      "passed": 0,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 1,
+      "total": 1
+    },
+    "cli_root/zpool_prefetch": {
+      "passed": 0,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 1,
+      "total": 1
+    },
+    "cli_root/zpool_reguid": {
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 1,
+      "total": 2
+    },
+    "cli_root/zpool_remove": {
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 1,
+      "total": 3
+    },
+    "cli_root/zpool_reopen": {
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 0,
+      "total": 1
+    },
+    "cli_root/zpool_resilver": {
+      "passed": 0,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 1,
+      "total": 1
+    },
+    "cli_root/zpool_split": {
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 1,
+      "total": 2
+    },
+    "cli_root/zpool_sync": {
+      "passed": 0,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 2,
+      "total": 2
+    },
+    "cli_root/zpool_trim": {
+      "passed": 3,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 1,
+      "total": 4
+    },
+    "cli_root/zpool_upgrade": {
+      "passed": 3,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 2,
+      "total": 5
+    },
+    "cli_root/zpool_wait": {
+      "passed": 3,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 0,
+      "total": 3
+    },
+    "cli_user/misc": {
+      "passed": 6,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 1,
+      "total": 7
+    },
+    "cli_user/zpool_iostat": {
+      "passed": 3,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 1,
+      "total": 4
+    },
+    "cli_user/zpool_status": {
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0,
+      "expected_gaps": 1,
+      "total": 3
     }
   },
   "known_failures": [],
   "cases": {
+    "cli_root/json::zpool_status_--json": "pass",
+    "cli_root/json::zpool_status_-j": "pass",
     "cli_root/zdb/flags::flag_C": "pass",
     "cli_root/zdb/flags::flag_L_c": "pass",
     "cli_root/zdb/flags::flag_M": "pass",
@@ -268,6 +648,13 @@
     "cli_root/zdb/zdb_args_pos::vdev:-Aqu": "pass",
     "cli_root/zdb/zdb_args_pos::vdev:-q": "pass",
     "cli_root/zdb/zdb_args_pos::vdev:-u": "pass",
+    "cli_root/zfs::help": "pass",
+    "cli_root/zfs::unknown_subcmd": "pass",
+    "cli_root/zfs::version": "pass",
+    "cli_root/zfs_bookmark::create_gap": "expected_gap",
+    "cli_root/zfs_bookmark::missing_args": "pass",
+    "cli_root/zfs_bookmark::missing_snapshot": "pass",
+    "cli_root/zfs_change-key::subcmd_gap": "expected_gap",
     "cli_root/zfs_clone/roundtrip::create_clone": "pass",
     "cli_root/zfs_clone/roundtrip::create_snap": "pass",
     "cli_root/zfs_clone/roundtrip::create_src": "pass",
@@ -301,6 +688,8 @@
     "cli_root/zfs_clone/zfs_clone_001_neg::_24TESTPOOL_2f_24TESTFS_40blah_2a_20_24target1": "pass",
     "cli_root/zfs_clone/zfs_clone_001_neg::_24TESTPOOL_2f_24TESTVOL_40blah_20_24target1": "pass",
     "cli_root/zfs_clone/zfs_clone_001_neg::_24TESTPOOL_2f_24TESTVOL_40blah_2a_20_24target1": "pass",
+    "cli_root/zfs_copies::invalid_copies_9_gap": "expected_gap",
+    "cli_root/zfs_copies::set_copies_2": "expected_gap",
     "cli_root/zfs_create/roundtrip::duplicate_rejected": "pass",
     "cli_root/zfs_create/roundtrip::nested_list": "pass",
     "cli_root/zfs_create/roundtrip::seed_fs": "pass",
@@ -593,6 +982,8 @@
     "cli_root/zfs_destroy/zfs_destroy_006_neg::_24TESTPOOL_2fblah": "pass",
     "cli_root/zfs_destroy/zfs_destroy_006_neg::_2f_24TESTPOOL_2f_24TESTFS": "pass",
     "cli_root/zfs_destroy/zfs_destroy_006_neg::_empty": "pass",
+    "cli_root/zfs_diff::missing_args": "pass",
+    "cli_root/zfs_diff::missing_snapshot": "pass",
     "cli_root/zfs_get/zfs_get_005_neg::inval_opt:P": "pass",
     "cli_root/zfs_get/zfs_get_005_neg::inval_opt:R": "pass",
     "cli_root/zfs_get/zfs_get_005_neg::inval_opt:_2a": "pass",
@@ -669,6 +1060,7 @@
     "cli_root/zfs_holds/roundtrip::setup_snap": "pass",
     "cli_root/zfs_holds/roundtrip::zdb_after_destroy": "pass",
     "cli_root/zfs_holds/roundtrip::zdb_held": "pass",
+    "cli_root/zfs_ids_to_path::subcmd_gap": "expected_gap",
     "cli_root/zfs_inherit/roundtrip::atime": "pass",
     "cli_root/zfs_inherit/roundtrip::com.curie_3atag": "pass",
     "cli_root/zfs_inherit/roundtrip::compression": "pass",
@@ -766,6 +1158,9 @@
     "cli_root/zfs_inherit/zfs_inherit_002_neg::too_many:rec:sharenfs_checksum": "pass",
     "cli_root/zfs_inherit/zfs_inherit_002_neg::too_many:rec:snapdir_aclmode": "pass",
     "cli_root/zfs_inherit/zfs_inherit_003_pos::snapshot_inherit": "pass",
+    "cli_root/zfs_jail::jail_missing_args": "pass",
+    "cli_root/zfs_jail::jail_unsupported_gap": "expected_gap",
+    "cli_root/zfs_jail::unjail_unsupported_gap": "expected_gap",
     "cli_root/zfs_list/parity::cols_extended": "pass",
     "cli_root/zfs_list/parity::depth_0_all": "pass",
     "cli_root/zfs_list/parity::depth_1_all": "pass",
@@ -778,6 +1173,12 @@
     "cli_root/zfs_list/parity::type_snapshot": "pass",
     "cli_root/zfs_list/smoke::default": "pass",
     "cli_root/zfs_list/smoke::scripted_parseable": "pass",
+    "cli_root/zfs_load-key::missing_args": "pass",
+    "cli_root/zfs_load-key::missing_key_material": "pass",
+    "cli_root/zfs_mount::invalid_flag": "pass",
+    "cli_root/zfs_mount::mount_all_ok": "pass",
+    "cli_root/zfs_program::eval_gap": "expected_gap",
+    "cli_root/zfs_program::missing_args": "pass",
     "cli_root/zfs_promote/roundtrip::destroy_promoted_snap_busy": "pass",
     "cli_root/zfs_promote/roundtrip::promote_clone": "pass",
     "cli_root/zfs_promote/roundtrip::snap_owner_moved": "pass",
@@ -793,6 +1194,9 @@
     "cli_root/zfs_promote/zfs_promote_006_neg::_24recvfs_2f_25recv": "pass",
     "cli_root/zfs_promote/zfs_promote_006_neg::_24snap": "pass",
     "cli_root/zfs_promote/zfs_promote_007_neg::name_conflict": "pass",
+    "cli_root/zfs_property::get_written": "expected_gap",
+    "cli_root/zfs_receive::missing_args": "pass",
+    "cli_root/zfs_receive::recv_alias_missing_args": "pass",
     "cli_root/zfs_rename/roundtrip::listed_after": "pass",
     "cli_root/zfs_rename/roundtrip::reject_same": "pass",
     "cli_root/zfs_rename/roundtrip::rename_dataset": "pass",
@@ -984,6 +1388,14 @@
     "cli_root/zfs_rename/zfs_rename_012_neg::_24TESTPOOL_2f_24TESTVOL:opt_R": "pass",
     "cli_root/zfs_rename/zfs_rename_012_neg::_24TESTPOOL_2f_24TESTVOL:opt_r": "pass",
     "cli_root/zfs_rename/zfs_rename_012_neg::_24TESTPOOL_2f_24TESTVOL:too_many_args": "pass",
+    "cli_root/zfs_reservation::get_reservation": "pass",
+    "cli_root/zfs_reservation::set_reservation_gap": "expected_gap",
+    "cli_root/zfs_rewrite::subcmd_gap": "expected_gap",
+    "cli_root/zfs_rollback::invalid_flag": "pass",
+    "cli_root/zfs_rollback::missing_args": "pass",
+    "cli_root/zfs_send::conflict_i_I": "pass",
+    "cli_root/zfs_send::intermediary_I_gap": "expected_gap",
+    "cli_root/zfs_send::missing_args": "pass",
     "cli_root/zfs_set/compression_001_pos::compress:gzip": "pass",
     "cli_root/zfs_set/compression_001_pos::compress:lz4": "pass",
     "cli_root/zfs_set/compression_001_pos::compress:lzjb": "pass",
@@ -1538,6 +1950,8 @@
     "cli_root/zfs_set/zfs_set_002_neg::_empty:volsize": "pass",
     "cli_root/zfs_set/zfs_set_002_neg::_empty:xattr": "pass",
     "cli_root/zfs_set/zfs_set_002_neg::_empty:zoned": "pass",
+    "cli_root/zfs_share::missing_args": "pass",
+    "cli_root/zfs_share::share_all_gap": "expected_gap",
     "cli_root/zfs_snapshot/roundtrip::create_snap": "pass",
     "cli_root/zfs_snapshot/roundtrip::destroy_snap": "pass",
     "cli_root/zfs_snapshot/roundtrip::dup_rejected": "pass",
@@ -1604,6 +2018,38 @@
     "cli_root/zfs_snapshot/zfs_snapshot_003_neg::tank_2fvol:opt_r": "pass",
     "cli_root/zfs_snapshot/zfs_snapshot_003_neg::tank_2fvol:too_many": "pass",
     "cli_root/zfs_snapshot/zfs_snapshot_003_neg::tank_2fvol:too_many_r": "pass",
+    "cli_root/zfs_sysfs::sys_module_zfs": "skip",
+    "cli_root/zfs_sysfs::unsupported_prop": "pass",
+    "cli_root/zfs_unload-key::missing_args": "pass",
+    "cli_root/zfs_unload-key::unload_key_ok": "pass",
+    "cli_root/zfs_unmount::missing_args": "pass",
+    "cli_root/zfs_unmount::unmount_all_ok": "pass",
+    "cli_root/zfs_unshare::missing_args": "pass",
+    "cli_root/zfs_unshare::unshare_all_gap": "expected_gap",
+    "cli_root/zfs_upgrade::invalid_version": "pass",
+    "cli_root/zfs_upgrade::list_versions_v": "pass",
+    "cli_root/zfs_wait::reject_getsubopt": "pass",
+    "cli_root/zhack::help_or_router": "pass",
+    "cli_root/zinject::help_or_router": "pass",
+    "cli_root/zpool::help": "pass",
+    "cli_root/zpool::status_ok": "pass",
+    "cli_root/zpool::unknown_subcmd": "pass",
+    "cli_root/zpool_add::dry_run": "pass",
+    "cli_root/zpool_add::live_add_gap": "expected_gap",
+    "cli_root/zpool_attach::live_attach_gap": "expected_gap",
+    "cli_root/zpool_clear::live_clear_gap": "expected_gap",
+    "cli_root/zpool_clear::n_without_F": "pass",
+    "cli_root/zpool_clear::power_with_F": "pass",
+    "cli_root/zpool_create::dry_run_mirror": "pass",
+    "cli_root/zpool_create::invalid_ashift": "pass",
+    "cli_root/zpool_create::mirror_create_gap": "expected_gap",
+    "cli_root/zpool_destroy::live_destroy_gap_preserves_file": "expected_gap",
+    "cli_root/zpool_detach::live_detach_gap": "expected_gap",
+    "cli_root/zpool_events::clear_conflict_v": "pass",
+    "cli_root/zpool_events::clear_live_gap": "expected_gap",
+    "cli_root/zpool_events::header": "pass",
+    "cli_root/zpool_events::scripted_H": "pass",
+    "cli_root/zpool_expand::get_autoexpand": "pass",
     "cli_root/zpool_export/zpool_export_003_neg::-QWERTYUIO_20_24TESTPOOL": "pass",
     "cli_root/zpool_export/zpool_export_003_neg::-_3f_20_24TESTPOOL": "pass",
     "cli_root/zpool_export/zpool_export_003_neg::-f": "pass",
@@ -1710,10 +2156,29 @@
     "cli_root/zpool_import/zpool_import_009_neg::_24TESTPOOL_20_24_7bTESTPOOL1_7d_3f": "pass",
     "cli_root/zpool_import/zpool_import_009_neg::_24TESTPOOL_20_24_7bTESTPOOL_7d-new_20_24_7bTESTPOOL_7d-new": "pass",
     "cli_root/zpool_import/zpool_import_009_neg::blah": "pass",
+    "cli_root/zpool_initialize::conflict_c_s": "pass",
+    "cli_root/zpool_initialize::init_all_gap": "expected_gap",
+    "cli_root/zpool_initialize::live_init_gap": "expected_gap",
+    "cli_root/zpool_iostat::human_flag_h": "pass",
+    "cli_root/zpool_iostat::scripted_Hp": "pass",
+    "cli_root/zpool_labelclear::clear_with_f": "pass",
+    "cli_root/zpool_labelclear::refuse_without_f": "pass",
     "cli_root/zpool_list/parity::end_of_opts": "pass",
     "cli_root/zpool_list/parity::sort_asc_cap": "pass",
     "cli_root/zpool_list/parity::sort_desc_capacity": "pass",
     "cli_root/zpool_list/smoke::default": "pass",
+    "cli_root/zpool_offline::live_offline_gap": "expected_gap",
+    "cli_root/zpool_offline::power_conflict_f": "pass",
+    "cli_root/zpool_online::live_online_gap": "expected_gap",
+    "cli_root/zpool_prefetch::subcmd_gap": "expected_gap",
+    "cli_root/zpool_reguid::live_reguid_gap": "expected_gap",
+    "cli_root/zpool_reguid::reject_zero_guid": "pass",
+    "cli_root/zpool_remove::conflict_s_w": "pass",
+    "cli_root/zpool_remove::dry_run": "pass",
+    "cli_root/zpool_remove::live_remove_gap": "expected_gap",
+    "cli_root/zpool_reopen::reopen_ok": "pass",
+    "cli_root/zpool_replace::live_replace_gap": "expected_gap",
+    "cli_root/zpool_resilver::live_resilver_gap": "expected_gap",
     "cli_root/zpool_scrub/zpool_scrub_001_neg::--_3f": "pass",
     "cli_root/zpool_scrub/zpool_scrub_001_neg::-A": "pass",
     "cli_root/zpool_scrub/zpool_scrub_001_neg::-B": "pass",
@@ -1832,6 +2297,8 @@
     "cli_root/zpool_set/zpool_set_003_neg::readonly:used": "pass",
     "cli_root/zpool_set/zpool_set_clear_userprop::clear_cool_pool": "pass",
     "cli_root/zpool_set/zpool_set_clear_userprop::set_cool_pool": "pass",
+    "cli_root/zpool_split::dry_run": "pass",
+    "cli_root/zpool_split::live_split_gap": "expected_gap",
     "cli_root/zpool_status/smoke::default": "pass",
     "cli_root/zpool_status/zpool_status_001_pos::-_3f": "pass",
     "cli_root/zpool_status/zpool_status_001_pos::-v_20_24TESTPOOL_2f_24TESTFS": "pass",
@@ -1842,6 +2309,27 @@
     "cli_root/zpool_status/zpool_status_001_pos::-x_20fakepool": "pass",
     "cli_root/zpool_status/zpool_status_001_pos::-xv_20_24TESTPOOL_2f_24TESTFS": "pass",
     "cli_root/zpool_status/zpool_status_001_pos::-xv_20fakepool": "pass",
+    "cli_root/zpool_sync::live_sync_all_gap": "expected_gap",
+    "cli_root/zpool_sync::live_sync_pool_gap": "expected_gap",
+    "cli_root/zpool_trim::all_with_pool": "pass",
+    "cli_root/zpool_trim::conflict_c_s": "pass",
+    "cli_root/zpool_trim::single_pool_trim": "pass",
+    "cli_root/zpool_trim::trim_all_gap": "expected_gap",
+    "cli_root/zpool_upgrade::all_with_pool": "pass",
+    "cli_root/zpool_upgrade::invalid_version": "pass",
+    "cli_root/zpool_upgrade::list_features_v": "pass",
+    "cli_root/zpool_upgrade::live_upgrade_all_gap": "expected_gap",
+    "cli_root/zpool_upgrade::live_upgrade_pool_gap": "expected_gap",
+    "cli_root/zpool_wait::invalid_activity": "pass",
+    "cli_root/zpool_wait::invalid_interval_zero": "pass",
+    "cli_root/zpool_wait::scrub_trim_ok": "pass",
+    "cli_user/misc::zarcstat_zarcsummary_zilstat": "expected_gap",
+    "cli_user/misc::zdb_label_ro": "pass",
+    "cli_user/misc::zfs_list_ro": "pass",
+    "cli_user/misc::zpool_list_ro": "pass",
+    "cli_user/misc::zstream_help_or_router": "pass",
+    "cli_user/misc::zstreamdump_help_or_router": "pass",
+    "cli_user/misc::ztest_help": "pass",
     "cli_user/zfs_list/zfs_list_001_pos::d0:f0_default": "pass",
     "cli_user/zfs_list/zfs_list_001_pos::d0:f10_-p_5f-o_5fname_2cused_2crefer": "pass",
     "cli_user/zfs_list/zfs_list_001_pos::d0:f11_-H_5f-t_5fall_5f-o_5fname": "pass",
@@ -1974,6 +2462,10 @@
     "cli_user/zfs_list/zfs_list_008_neg::depth:a2b": "pass",
     "cli_user/zfs_list/zfs_list_008_neg::depth:aB2": "pass",
     "cli_user/zfs_list/zfs_list_008_neg::depth:aBc": "pass",
+    "cli_user/zpool_iostat::cmd_script_c_gap": "expected_gap",
+    "cli_user/zpool_iostat::human_flag_h": "pass",
+    "cli_user/zpool_iostat::invalid_flag": "pass",
+    "cli_user/zpool_iostat::scripted_Hp": "pass",
     "cli_user/zpool_list/zpool_list_001_pos::list": "pass",
     "cli_user/zpool_list/zpool_list_001_pos::list_20-H": "pass",
     "cli_user/zpool_list/zpool_list_001_pos::list_20-H_20-o_20name_20_24TESTPOOL": "pass",
@@ -1987,7 +2479,10 @@
     "cli_user/zpool_list/zpool_list_002_neg::-f": "pass",
     "cli_user/zpool_list/zpool_list_002_neg::-o": "pass",
     "cli_user/zpool_list/zpool_list_002_neg::-o_20fakeproperty": "pass",
-    "cli_user/zpool_list/zpool_list_002_neg::-o_20name_2csize_2cfakeproperty": "pass"
+    "cli_user/zpool_list/zpool_list_002_neg::-o_20name_2csize_2cfakeproperty": "pass",
+    "cli_user/zpool_status::basic_ok": "pass",
+    "cli_user/zpool_status::cmd_script_c_gap": "expected_gap",
+    "cli_user/zpool_status::json_ok": "pass"
   },
   "prioritized_gaps": [
     {
