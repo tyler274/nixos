@@ -1,6 +1,6 @@
 # Cyrene Sprout Bootloader Switchover & Rollback Runbook (TYL-155)
 
-Cyrene's bootloader switchover from Lanzaboote to [Sprout](https://github.com/tyler274/sprout) is strictly **opt-in** behind `cyrene.boot.useSprout = false;` (`hosts/cyrene/zfs/sprout.nix`). Leaving it `false` keeps Cyrene's bare-metal Lanzaboote configuration unchanged.
+Cyrene's bootloader switchover from Lanzaboote to [PhiLia093 (formerly Sprout)](https://github.com/tyler274/PhiLia093) is strictly **opt-in** behind `cyrene.boot.useSprout = false;` (`hosts/cyrene/zfs/sprout.nix`). Leaving it `false` keeps Cyrene's bare-metal Lanzaboote configuration unchanged.
 
 ## 1. Architecture Summary
 
