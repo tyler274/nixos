@@ -68,30 +68,18 @@ in
     };
   };
 
-  # Take a recursive rpool snapshot on every nixos-rebuild switch so each
-  # generation has a matching ZFS checkpoint for block-level rollback.
-  system.activationScripts.zfs-generation-snapshot = {
-    supportsDryActivation = false;
-    text = ''
-      ts=$(${pkgs.coreutils}/bin/date +%Y%m%d-%H%M%S)
-      ${pkgs.zfs}/bin/zfs snapshot -r rpool/nixos@nixos-$ts 2>/dev/null || true
-      for ds in ${lib.escapeShellArgs noGenerationSnapshot}; do
-        ${pkgs.zfs}/bin/zfs destroy "$ds@nixos-$ts" 2>/dev/null || true
-      done
-
-      cutoff=$(${pkgs.coreutils}/bin/date -d "${toString nixosSnapshotRetentionDays} days ago" +%Y%m%d)
-      while IFS= read -r snap; do
-        case "$snap" in
-          *@nixos-*)
-            snap_date=''${snap##*@nixos-}
-            snap_date=''${snap_date%%-*}
-            if [ "''${#snap_date}" -eq 8 ] && [ "$snap_date" -lt "$cutoff" ]; then
-              ${pkgs.zfs}/bin/zfs destroy "$snap" 2>/dev/null || true
-            fi
-            ;;
-        esac
-      done < <(${pkgs.zfs}/bin/zfs list -H -t snapshot -o name -r rpool/nixos 2>/dev/null)
-    '';
+  # Declarative rebuild-time ZFS checkpoints and rollback CLI (DAB-726).
+  # Replaces the former inline `zfs-generation-snapshot` activation script;
+  # excludes /tmp and rebuildable home datasets so deleted games/caches are
+  # not pinned for the whole retention window.
+  elysian.zfs.rebuildSnapshots = {
+    enable = true;
+    datasets = [ "rpool/nixos" ];
+    excludeDatasets = noGenerationSnapshot;
+    retentionDays = nixosSnapshotRetentionDays;
+    minKeep = 5;
+    prefix = "elysian-rebuild";
+    enablePreRebuildWrapper = true;
   };
 
   # Prune sanoid-managed snapshots when rpool is nearly full, without waiting
