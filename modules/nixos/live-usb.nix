@@ -16,14 +16,6 @@
 
 let
   cfg = config.cyrene.liveUsb;
-  demoEfi = if cfg.elysiaDemoEfi != null then cfg.elysiaDemoEfi else cfg.mossDemoEfi;
-  demoTitle =
-    if cfg.elysiaDemoTitle != "Elysia Kernel Demo (x86_64 EFI)" then
-      cfg.elysiaDemoTitle
-    else if cfg.mossDemoTitle != "Elysia Kernel Demo (x86_64 EFI)" then
-      cfg.mossDemoTitle
-    else
-      cfg.elysiaDemoTitle;
 in
 {
   imports = [
@@ -53,23 +45,6 @@ in
         `cyrene.liveUsb.elysiaDemoEfi` is set.
       '';
     };
-
-    mossDemoEfi = lib.mkOption {
-      type = lib.types.nullOr lib.types.path;
-      default = null;
-      description = ''
-        Legacy alias for `cyrene.liveUsb.elysiaDemoEfi`. Stages the demo `.efi`
-        binary on the live ISO at `/EFI/moss/moss-demo.efi` when set.
-      '';
-    };
-
-    mossDemoTitle = lib.mkOption {
-      type = lib.types.str;
-      default = "Elysia Kernel Demo (x86_64 EFI)";
-      description = ''
-        Legacy alias for `cyrene.liveUsb.elysiaDemoTitle`.
-      '';
-    };
   };
 
   config = {
@@ -91,43 +66,24 @@ in
       volumeID = lib.mkDefault "CYRENE_LIVE";
       makeEfiBootable = true;
       makeUsbBootable = true;
-      contents =
-        lib.optionals (cfg.elysiaDemoEfi != null) [
-          {
-            source = cfg.elysiaDemoEfi;
-            target = "/EFI/elysia/elysia-demo.efi";
-          }
-          {
-            source = pkgs.writeText "elysia-demo-readme.txt" ''
-              ${demoTitle}
+      contents = lib.optionals (cfg.elysiaDemoEfi != null) [
+        {
+          source = cfg.elysiaDemoEfi;
+          target = "/EFI/elysia/elysia-demo.efi";
+        }
+        {
+          source = pkgs.writeText "elysia-demo-readme.txt" ''
+            ${cfg.elysiaDemoTitle}
 
-              Staged path on this ISO: /EFI/elysia/elysia-demo.efi
+            Staged path on this ISO: /EFI/elysia/elysia-demo.efi
 
-              From a UEFI Shell or GRUB command line, chainload this binary to
-              trial the Elysia + Sprout demo profile without touching local disks.
-              Alternatively, copy it onto a FAT32 EFI System Partition.
-            '';
-            target = "/EFI/elysia/README.txt";
-          }
-        ]
-        ++ lib.optionals (cfg.elysiaDemoEfi == null && demoEfi != null) [
-          {
-            source = demoEfi;
-            target = "/EFI/moss/moss-demo.efi";
-          }
-          {
-            source = pkgs.writeText "elysia-demo-readme.txt" ''
-              ${demoTitle}
-
-              Staged path on this ISO: /EFI/moss/moss-demo.efi
-
-              From a UEFI Shell or GRUB command line, chainload this binary to
-              trial the Elysia + Sprout demo profile without touching local disks.
-              Alternatively, copy it onto a FAT32 EFI System Partition.
-            '';
-            target = "/EFI/moss/README.txt";
-          }
-        ];
+            From a UEFI Shell or GRUB command line, chainload this binary to
+            trial the Elysia + Sprout demo profile without touching local disks.
+            Alternatively, copy it onto a FAT32 EFI System Partition.
+          '';
+          target = "/EFI/elysia/README.txt";
+        }
+      ];
     };
 
     boot = {

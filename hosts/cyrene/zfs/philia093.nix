@@ -152,11 +152,10 @@ in
                   "efi"
                   "linux-uki"
                   "elysia"
-                  "moss"
                   "rescue"
                 ];
                 default = "efi";
-                description = "Profile kind forwarded to PhiLia093 (`efi`, `linux-uki`, `elysia`, `rescue`; legacy alias `moss`).";
+                description = "Profile kind forwarded to PhiLia093 (`efi`, `linux-uki`, `elysia`, `rescue`).";
               };
               title = lib.mkOption {
                 type = lib.types.str;
