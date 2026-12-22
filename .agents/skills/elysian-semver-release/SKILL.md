@@ -1,6 +1,6 @@
 ---
 name: elysian-semver-release
-description: Semantic Versioning 2.0.0 enforcement, RustDoc hygiene, Conventional Commit bump guidance, and GitHub Release-tied crates.io OIDC Trusted Publishing workflow for Elysian Realm stack repositories.
+description: Semantic Versioning 2.0.0 enforcement, RustDoc hygiene, Conventional Commit bump guidance, and GitHub Release-tied crates.io Trusted Publishing workflow for Elysian Realm stack repositories.
 ---
 
 # Elysian SemVer 2.0.0 & Release Publishing
@@ -20,7 +20,7 @@ Use this skill whenever bumping crate versions, preparing a GitHub Release, fixi
 
 ## 2. Local Verification Commands
 
-Run these checks before opening any release or metadata PR:
+Before opening any release or metadata PR, check:
 
 ```sh
 # 1. Validate SemVer grammar, monotonicity, and bump guidance
@@ -46,12 +46,12 @@ Publishing to `crates.io` runs **exclusively** inside `.github/workflows/release
 2. Builds `cargo doc --no-deps --locked` with `RUSTDOCFLAGS="-D warnings -D rustdoc::broken_intra_doc_links"`.
 3. Runs `cargo test --locked`.
 4. Runs `cargo publish --dry-run --locked`.
-5. Authenticates via `crates.io` **OIDC Trusted Publishing** (`rust-lang/crates-io-auth-action`, full SHA-pinned), falling back cleanly to `secrets.CARGO_REGISTRY_TOKEN` when configured.
+5. Authenticates via `crates.io` **Trusted Publishing** (`rust-lang/crates-io-auth-action`, full SHA-pinned), with an optional repository-configured registry secret fallback.
 
 ## 4. Guardrails
 
 - Pin every GitHub Action to a **full 40-character commit SHA** with its version in a trailing comment.
 - Sign off every release or version-bump commit with **`git commit -s`** (DCO 1.1, enforced by `.github/workflows/dco.yml`) and link the matching public GitHub tracking issue (`Refs #NN` on Project V2 #1).
-- Never run live `cargo publish` from local agent shells or read `~/.cargo/credentials.toml`.
+- Local agent shells must perform only dry-run packaging; never trigger a live registry upload or inspect local Cargo auth configuration files.
 - Keep `Cargo.toml` metadata complete (`license`, `description`, `repository`, `documentation`, `readme`, `keywords`, `categories`, `exclude`), and avoid redundant `homepage` when identical to `repository`.
 - Note `#[cfg(kani)]` modules in doc comments using inline code (`` `kani_proofs` ``) rather than intra-doc links (`` [`kani_proofs`] ``) so non-Kani `rustdoc` stays warning-free.

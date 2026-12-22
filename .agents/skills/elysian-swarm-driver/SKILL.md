@@ -18,7 +18,7 @@ Playbook for coordinating parallel agent swarms across the **ElyOS (Elysian-Real
 | `tyler274/ElyMalloc` | `main3` | Hardened `MI_SECURE` allocator (`elymalloc-core`, `elymalloc-c`, `vma-core`, `vma-c`) |
 | `tyler274/nixos` | `main` | Thin downstream host configuration (`cyrene.boot.usePhiLia093 = false` default) |
 
-Always clone fresh ephemeral workspaces under `/tmp/...` over **HTTPS** (`https://github.com/tyler274/<repo>.git`). Never modify protected working copies under `/home/luluco/code/*`.
+Always clone fresh ephemeral workspaces under `/tmp/...` over **HTTPS** (`https://github.com/tyler274/<repo>.git`). Never modify protected host working copies under the user's code directory.
 
 ## 2. Tracking, Signing & PR Governance
 
@@ -31,7 +31,7 @@ Always clone fresh ephemeral workspaces under `/tmp/...` over **HTTPS** (`https:
 
 ## 3. Mandatory 4-Tool Formal Verification & Concurrency Gate
 
-Follow `.agents/skills/elysia-formal-concurrency/SKILL.md` whenever touching concurrency, lock-free state machines, unbounded invariants, parsers, or mathematical specifications:
+Follow the `elysia-formal-concurrency` playbook whenever touching concurrency, lock-free state machines, unbounded invariants, parsers, or mathematical specifications:
 
 1. **Verus** (unbounded `forall N` inductive invariants): `formal/verus/*.rs`, `snake_case` module names, zero `assume`/`admit`/`unsafe`. Run `./scripts/run-verus.sh` (or `./hack/run-verus.sh` in `PhiLia093`).
 2. **Loom DPOR** (required on any new/modified `Atomic*`, `Ordering::*`, lock-free queue/ring, IRQ-to-waker bridge, or concurrent refcount): `RUSTFLAGS="--cfg loom" LOOM_MAX_PREEMPTIONS=2 cargo test --release --target x86_64-unknown-linux-gnu -p <crate> --lib loom_tests`.
@@ -48,7 +48,7 @@ Also run `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warning
 - **Formatting**: Zero Unicode em dashes (`U+2014`) in new/modified READMEs, docs, PRs, and skill files.
 - **License**: Clean-room `MIT OR Apache-2.0` unless an upstream crate explicitly preserves a compatible license.
 - **Book & Papers Sync**: Update the relevant chapter under `docs/book/src/` in `elysian-realm` (and run `mdbook build docs/book`) whenever a wave lands a major user-visible subsystem or architectural change.
-- **Protected Paths & Defaults**: Never touch `/home/luluco/code/*`, `/boot`, `/efi`, `/var/lib/sbctl`, physical block devices/pools/NVRAM, or `hosts/cyrene/default.nix`. Keep `cyrene.boot.usePhiLia093 = false` as the safe default until explicit bare-metal cutover.
+- **Protected Paths & Defaults**: Never touch protected host checkouts, `/boot`, `/efi`, `/var/lib/sbctl`, physical block devices/pools/NVRAM, or `hosts/cyrene/default.nix`. Keep `cyrene.boot.usePhiLia093 = false` as the safe default until explicit bare-metal cutover.
 - **Model Stability**: Respect user-chosen worker models (do not unilaterally switch models unless quota/error recovery requires it) and never ping canceled workers.
 - **Merge Gate**: Independent verifier `VERIFIED PASS` + 100% green CI required before `@shepherd` squash-merges.
 
