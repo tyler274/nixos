@@ -1,6 +1,7 @@
 {
   config,
   lib,
+  inputs,
   ...
 }:
 
@@ -116,13 +117,24 @@ in
         type = lib.types.attrsOf (
           lib.types.submodule {
             options = {
+              kind = lib.mkOption {
+                type = lib.types.enum [
+                  "efi"
+                  "linux-uki"
+                  "elysia"
+                  "moss"
+                  "rescue"
+                ];
+                default = "efi";
+                description = "Profile kind forwarded to PhiLia093 (`efi`, `linux-uki`, `elysia`, `rescue`; legacy alias `moss`).";
+              };
               title = lib.mkOption {
                 type = lib.types.str;
-                description = "Display title in Sprout's boot menu.";
+                description = "Display title in PhiLia093's boot menu.";
               };
               efiBinary = lib.mkOption {
                 type = lib.types.path;
-                description = "Signed/signable PE/EFI binary or UKI (e.g. Moss kernel x86_64 EFI stub).";
+                description = "Signed/signable PE/EFI binary or UKI (e.g. Elysia kernel x86_64 EFI stub).";
               };
               sortKey = lib.mkOption {
                 type = lib.types.nullOr lib.types.str;
@@ -147,10 +159,19 @@ in
             };
           }
         );
-        default = { };
+        default = {
+          elysia = {
+            kind = "elysia";
+            title = "Elysia Kernel (x86_64)";
+            efiBinary = "${inputs.elysia.packages.x86_64-linux.elysia-uefi}/share/elysia/elysia-x86_64.efi";
+            sortKey = "elysia";
+            options = [ "console=ttyS0" ];
+          };
+        };
         description = ''
           Additional signed boot profiles installed alongside Cyrene's NixOS Linux
-          generations (for example, `extraProfiles.moss` for dual-kernel Moss boot).
+          generations (defaults to `extraProfiles.elysia` pointing at `inputs.elysia`'s
+          `elysia-uefi` output for dual-kernel boot when `useSprout = true`).
         '';
       };
 
@@ -163,10 +184,10 @@ in
   };
 
   config = lib.mkIf cfg.useSprout {
-    # Explicitly disable Lanzaboote so only Sprout owns `system.build.installBootLoader`.
+    # Explicitly disable Lanzaboote so only PhiLia093 owns `system.build.installBootLoader`.
     boot.lanzaboote.enable = lib.mkForce false;
 
-    boot.sprout = {
+    boot.philia093 = {
       enable = true;
       pkiBundle = sproutCfg.pkiBundle;
       configurationLimit = sproutCfg.configurationLimit;

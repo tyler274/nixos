@@ -109,6 +109,28 @@
         "type": "github"
       }
     },
+    "elysia": {
+      "inputs": {
+        "fenix": "fenix",
+        "flake-utils": "flake-utils",
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1797899794,
+        "narHash": "sha256-37DH0/CLREc/qiDCA6CGc7p94yQdEPp1aJ0JLsMxCWE=",
+        "owner": "tyler274",
+        "repo": "Elysia",
+        "rev": "0cf68851a85a5094afe6a72cef42df5e31153f16",
+        "type": "github"
+      },
+      "original": {
+        "owner": "tyler274",
+        "repo": "Elysia",
+        "type": "github"
+      }
+    },
     "elysian-realm": {
       "inputs": {
         "elyld": [
@@ -120,21 +142,65 @@
         "nixpkgs": [
           "nixpkgs"
         ],
-        "sprout": [
-          "sprout"
+        "philia093": [
+          "philia093"
         ]
       },
       "locked": {
-        "lastModified": 1797856957,
-        "narHash": "sha256-YON+flQhR9rxThARr4D69QfijFTPUq4hmUVxs9tP6uw=",
+        "lastModified": 1797899271,
+        "narHash": "sha256-6tOKZS+upp1v2LIOkz77SQS9ShxdbBsRrmfaLzju8xw=",
         "owner": "tyler274",
         "repo": "elysian-realm",
-        "rev": "37b07daa2fc4e4d66a9d64edb6935e23f75aa8c9",
+        "rev": "ce29f11f84daecbdaf1f1bb5aad4e8e323d57973",
         "type": "github"
       },
       "original": {
         "owner": "tyler274",
         "repo": "elysian-realm",
+        "type": "github"
+      }
+    },
+    "fenix": {
+      "inputs": {
+        "nixpkgs": [
+          "elysia",
+          "nixpkgs"
+        ],
+        "rust-analyzer-src": "rust-analyzer-src"
+      },
+      "locked": {
+        "lastModified": 1772261909,
+        "narHash": "sha256-8XbJXrhMFhLgoBrjFIJx5XJi+SD+7/gbvaIXCuqy9Z0=",
+        "owner": "nix-community",
+        "repo": "fenix",
+        "rev": "e4c413b9546d6c9e6426b33b4d6de1a49a375024",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nix-community",
+        "repo": "fenix",
+        "type": "github"
+      }
+    },
+    "fenix_2": {
+      "inputs": {
+        "nixpkgs": [
+          "philia093",
+          "nixpkgs"
+        ],
+        "rust-analyzer-src": "rust-analyzer-src_2"
+      },
+      "locked": {
+        "lastModified": 1797864182,
+        "narHash": "sha256-JqUYy8/hjsHZw/HnCyY3TcjUrsUdadkoZ2YZ3ap54ZA=",
+        "owner": "nix-community",
+        "repo": "fenix",
+        "rev": "2fc69d738d83bb152abe53341709d49952ab45d5",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nix-community",
+        "repo": "fenix",
         "type": "github"
       }
     },
@@ -204,6 +270,24 @@
       "original": {
         "owner": "hercules-ci",
         "repo": "flake-parts",
+        "type": "github"
+      }
+    },
+    "flake-utils": {
+      "inputs": {
+        "systems": "systems"
+      },
+      "locked": {
+        "lastModified": 1731533236,
+        "narHash": "sha256-l0KFg5HjrsfsO/JpG+r7fRrqm12kzFHyUHqHCVpMMbI=",
+        "owner": "numtide",
+        "repo": "flake-utils",
+        "rev": "11707dc2f618dd54ca8739b309ec4fc024de578b",
+        "type": "github"
+      },
+      "original": {
+        "owner": "numtide",
+        "repo": "flake-utils",
         "type": "github"
       }
     },
@@ -443,6 +527,27 @@
         "url": "https://github.com/nixos/nixpkgs.git"
       }
     },
+    "philia093": {
+      "inputs": {
+        "fenix": "fenix_2",
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1797899015,
+        "narHash": "sha256-4oMmiqVwGJY/k7hXtZGWrd+Q/CI2daZlAVTcOwolvP4=",
+        "owner": "tyler274",
+        "repo": "PhiLia093",
+        "rev": "22ca856ca30af103623f159c07b6f89f7fcb3498",
+        "type": "github"
+      },
+      "original": {
+        "owner": "tyler274",
+        "repo": "PhiLia093",
+        "type": "github"
+      }
+    },
     "plasma-manager": {
       "inputs": {
         "home-manager": [
@@ -543,6 +648,7 @@
         "aagl": "aagl",
         "elyld": "elyld",
         "elymalloc": "elymalloc",
+        "elysia": "elysia",
         "elysian-realm": "elysian-realm",
         "hermes-agent": "hermes-agent",
         "home-manager": "home-manager_2",
@@ -553,9 +659,43 @@
         "nixos-wsl": "nixos-wsl",
         "nixpkgs": "nixpkgs",
         "nixpkgs-stable": "nixpkgs-stable",
+        "philia093": "philia093",
         "plasma-manager": "plasma-manager",
-        "sprout": "sprout",
         "ungate": "ungate"
+      }
+    },
+    "rust-analyzer-src": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1772178959,
+        "narHash": "sha256-DkjUvrEnnhHjOcjMx6aXfYGIZ0PWmcYzvVayhRj1r4M=",
+        "owner": "rust-lang",
+        "repo": "rust-analyzer",
+        "rev": "8494a8b3b769c17e8594d811012cc1b0fab090c7",
+        "type": "github"
+      },
+      "original": {
+        "owner": "rust-lang",
+        "ref": "nightly",
+        "repo": "rust-analyzer",
+        "type": "github"
+      }
+    },
+    "rust-analyzer-src_2": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1797750889,
+        "narHash": "sha256-skLD7QK2YmoUpxTv3sLDC2NVgENq4anMEcbAuTG1640=",
+        "owner": "rust-lang",
+        "repo": "rust-analyzer",
+        "rev": "93f48034d8e96a3428438ad77da548025550bf84",
+        "type": "github"
+      },
+      "original": {
+        "owner": "rust-lang",
+        "ref": "nightly",
+        "repo": "rust-analyzer",
+        "type": "github"
       }
     },
     "rust-overlay": {
@@ -637,23 +777,18 @@
         "url": "https://spectrum-os.org/git/spectrum"
       }
     },
-    "sprout": {
-      "inputs": {
-        "nixpkgs": [
-          "nixpkgs"
-        ]
-      },
+    "systems": {
       "locked": {
-        "lastModified": 1797805212,
-        "narHash": "sha256-Q1Jk3zWWV0ZXmKTsiFtgRfldSloe1RXR6mZ5jQFE5Zg=",
-        "owner": "tyler274",
-        "repo": "sprout",
-        "rev": "9fb962e9f6774b0512b273a71912e55c9983b979",
+        "lastModified": 1681028828,
+        "narHash": "sha256-Vy1rq5AaRuLzOxct8nz4T6wlgyUR7zLU309k9mBC768=",
+        "owner": "nix-systems",
+        "repo": "default",
+        "rev": "da67096a3b9bf56a91d16901293e51ba5b49a27e",
         "type": "github"
       },
       "original": {
-        "owner": "tyler274",
-        "repo": "sprout",
+        "owner": "nix-systems",
+        "repo": "default",
         "type": "github"
       }
     },

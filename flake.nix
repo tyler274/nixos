@@ -23,10 +23,17 @@
       url = "git+https://github.com/nix-community/lanzaboote.git?shallow=1";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    # Sprout UEFI bootloader with declarative NixOS Secure Boot integration
-    # (opt-in Cyrene switchover in hosts/cyrene/zfs/sprout.nix, default off).
-    sprout = {
-      url = "github:tyler274/sprout";
+    # PhiLia093 UEFI bootloader (derived from Edera Sprout) with declarative
+    # NixOS Secure Boot integration (opt-in Cyrene switchover in
+    # hosts/cyrene/zfs/sprout.nix, cyrene.boot.useSprout = false by default).
+    philia093 = {
+      url = "github:tyler274/PhiLia093";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+    # Elysia high-assurance Rust OS kernel (exports elysia-uefi and
+    # elysia-kernel-x86_64 for optional dual-boot profiling in PhiLia093).
+    elysia = {
+      url = "github:tyler274/Elysia";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     # Enables a certain anime game launcher
@@ -97,7 +104,7 @@
       url = "github:tyler274/elysian-realm";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.lanzaboote.follows = "lanzaboote";
-      inputs.sprout.follows = "sprout";
+      inputs.philia093.follows = "philia093";
       inputs.elyld.follows = "elyld";
     };
   };
@@ -110,7 +117,7 @@
       nixos-wsl,
       home-manager,
       lanzaboote,
-      sprout,
+      philia093,
       plasma-manager,
       ...
     }@inputs:
@@ -312,7 +319,7 @@
       nixosConfigurations = {
         Cyrene = mkHost ./hosts/cyrene [
           lanzaboote.nixosModules.lanzaboote
-          sprout.nixosModules.sprout
+          philia093.nixosModules.sprout
           inputs.elysian-realm.nixosModules.workstation-cyrene
           # Silence aagl release-branch mismatch warning (DAB-360) without touching hosts/cyrene/default.nix.
           { aagl.enableNixpkgsReleaseBranchCheck = false; }
@@ -320,7 +327,7 @@
 
         CyreneMinimal = mkHost ./hosts/cyrene/minimal.nix [
           lanzaboote.nixosModules.lanzaboote
-          sprout.nixosModules.sprout
+          philia093.nixosModules.sprout
         ];
 
         eula = mkHost ./hosts/wsl [
