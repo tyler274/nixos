@@ -1,12 +1,12 @@
-# Cyrene Sprout Bootloader Switchover & Rollback Runbook (TYL-155)
+# Cyrene PhiLia093 Bootloader Switchover & Rollback Runbook (TYL-155)
 
-Cyrene's bootloader switchover from Lanzaboote to [PhiLia093 (formerly Sprout)](https://github.com/tyler274/PhiLia093) is strictly **opt-in** behind `cyrene.boot.useSprout = false;` (`hosts/cyrene/zfs/sprout.nix`). Leaving it `false` keeps Cyrene's bare-metal Lanzaboote configuration unchanged.
+Cyrene's bootloader switchover from Lanzaboote to [PhiLia093 (derived from Edera Sprout)](https://github.com/tyler274/PhiLia093) is strictly **opt-in** behind `cyrene.boot.usePhiLia093 = false;` (`hosts/cyrene/zfs/philia093.nix`; legacy alias `cyrene.boot.useSprout` retained via `lib.mkRenamedOptionModule`). Leaving it `false` keeps Cyrene's bare-metal Lanzaboote configuration unchanged.
 
 ## 1. Architecture Summary
 
-- **`hosts/cyrene/zfs/sprout.nix`** (imported by `hosts/cyrene/zfs/boot.nix`):
-  - Default (`cyrene.boot.useSprout = false`): `boot.lanzaboote.enable = true`, `boot.sprout.enable = false`.
-  - Enabled (`cyrene.boot.useSprout = true`): disables `boot.lanzaboote`, enables `boot.sprout`, reuses Cyrene's existing `/var/lib/sbctl` PKI store (`pkiBundle = "/var/lib/sbctl"`), keeps `configurationLimit = 20`, preserves `boot.zfs.requestEncryptionCredentials = [ "rpool" ]` and `boot.zfs.forceImportRoot = true`, and exposes `cyrene.boot.sprout.extraProfiles` (for example, `extraProfiles.elysia` for signed dual-kernel Linux + Elysia boot; legacy alias `moss` retained).
+- **`hosts/cyrene/zfs/philia093.nix`** (imported by `hosts/cyrene/zfs/boot.nix`):
+  - Default (`cyrene.boot.usePhiLia093 = false`): `boot.lanzaboote.enable = true`, `boot.philia093.enable = false`.
+  - Enabled (`cyrene.boot.usePhiLia093 = true`): disables `boot.lanzaboote`, enables `boot.philia093`, reuses Cyrene's existing `/var/lib/sbctl` PKI store (`pkiBundle = "/var/lib/sbctl"`), keeps `configurationLimit = 20`, preserves `boot.zfs.requestEncryptionCredentials = [ "rpool" ]` and `boot.zfs.forceImportRoot = true`, and exposes `cyrene.boot.philia093.extraProfiles` (defaulting to `extraProfiles.elysia` pointing at `inputs.elysia.packages.x86_64-linux.elysia-uefi` for signed dual-kernel Linux + Elysia boot; legacy aliases `cyrene.boot.sprout` and `kind = "moss"` retained).
 - **Safe ESP coexistence**: `sprout-nixos-tool install` writes Sprout to `\EFI\sprout\sproutx64.efi` (and fallback `\EFI\BOOT\BOOTX64.EFI`), signs NixOS UKIs under `\EFI\Linux\nixos-generation-*.efi`, and never deletes foreign ESP files (including Lanzaboote's `\EFI\systemd\systemd-bootx64.efi`).
 
 ## 2. Pre-Switchover Verification (Zero Bare-Metal Risk)
@@ -25,9 +25,9 @@ The automated NixOS evaluation, ElyLD build audit, and ephemeral-key OVMF Secure
 2. **Enable opt-in switchover in `hosts/cyrene/default.nix`** (or a dedicated local override):
    ```nix
    cyrene.boot = {
-     useSprout = true;
-     sprout = {
-       efiBinaryPath = /path/to/verified/sprout.efi;
+     usePhiLia093 = true;
+     philia093 = {
+       efiBinaryPath = /path/to/verified/philia093.efi;
        # Optional dual-kernel Elysia profile (legacy `kind = "moss"` retained):
        # extraProfiles.elysia = {
        #   kind = "elysia";
@@ -55,6 +55,6 @@ The automated NixOS evaluation, ElyLD build audit, and ephemeral-key OVMF Secure
 If a Sprout boot fails or needs to be reverted:
 
 1. Select the preserved Lanzaboote (`Linux Boot Manager` / `\EFI\systemd\systemd-bootx64.efi`) entry in the UEFI firmware boot menu (or simply reboot if testing via `--bootnext`).
-2. Once booted into Cyrene, set `cyrene.boot.useSprout = false;` (or revert the commit).
+2. Once booted into Cyrene, set `cyrene.boot.usePhiLia093 = false;` (or revert the commit).
 3. Run `nixos-rebuild switch --flake ~/code/nixos#Cyrene --sudo` to restore Lanzaboote as `system.build.installBootLoader` and re-sign generations with Lanzaboote.
 4. Confirm `efibootmgr -v` and `sbctl verify`.
