@@ -81,11 +81,11 @@ in
       '';
     };
 
-    useSprout = lib.mkOption {
+    usePhiLia093 = lib.mkOption {
       type = lib.types.bool;
       default = false;
       description = ''
-        Optional PhiLia093/Sprout staging hint (never overrides `cyrene.boot.useSprout`).
+        Optional PhiLia093 staging hint (never overrides `cyrene.boot.usePhiLia093`).
       '';
     };
   };

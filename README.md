@@ -13,7 +13,7 @@ Multi-host NixOS flake for Tyler's machines, licensed under the [MIT License](LI
 │   ├── orca-ide/             Orca IDE AppImage, served by modules/home/orca.nix
 │   └── linear-bottles/       Linear desktop via Bottles, served by modules/home/linear.nix
 ├── .agents/skills/           agent skill docs checked by CI frontmatter validation
-├── docs/                     sprout switchover, live USB, bitwarden-halloy
+├── docs/                     PhiLia093 switchover, live USB, bitwarden-halloy
 ├── modules/
 │   ├── nixos/                system-level modules (root-only concerns)
 │   │   ├── common.nix        nix settings + GC, locale, ElyMalloc, nix-ld, sshd,
@@ -61,7 +61,7 @@ Multi-host NixOS flake for Tyler's machines, licensed under the [MIT License](LI
 │   │   ├── scratch.nix       encrypted scratch + swap on the 990 PRO
 │   │   ├── radios.nix        wired-only: Bluetooth and Wi-Fi disabled in the kernel
 │   │   └── zfs/              rpool, newest ZFS-compatible kernel, lanzaboote
-│   │       │                 (Sprout opt-in), sanoid/syncoid, filesystems
+│   │       │                 (PhiLia093 opt-in), sanoid/syncoid, filesystems
 │   ├── wsl/                  WSL2 dev box (hostname eula, Cursor IDE remote)
 │   ├── laptop/               placeholder for a future portable machine
 │   ├── macbook/              macOS: user nix.conf + Home Manager (mcp-nixos)
@@ -74,10 +74,10 @@ Multi-host NixOS flake for Tyler's machines, licensed under the [MIT License](LI
 
 The flake exposes these `nixosConfigurations` (the attribute name is the deploy target):
 
-- **Cyrene** (`./hosts/cyrene`) — AMD Zen 5 (Ryzen 9 9950X3D) workstation with an NVIDIA RTX 4090, encrypted ZFS rpool, lanzaboote Secure Boot (Sprout is wired but off), sanoid plus syncoid to rsync.net and a local-backup pool, Plasma 6, Ollama, Tailscale, and the mole agent sandbox. Two users exist: `luluco` (the configured one) and `phainon` (a second account whose ZFS home is already mounted). Glibc malloc is ElyMalloc (`environment.memoryAllocator.provider = "elymalloc"` in `modules/nixos/common.nix`).
-- **CyreneMinimal** (`./hosts/cyrene/minimal.nix`) — same hardware, stripped bootstrap: SSH, the encrypted rpool, and the ZFS home, without the desktop, the agents pool, or sanoid/syncoid. Install this first, boot in, then switch to `Cyrene`.
-- **eula** (`./hosts/wsl`) — NixOS-WSL on Windows. Carries the bash wrapper plus nix-ld and the `wsl.{wrapBinSh,extraBin}` block that Cursor IDE's remote server depends on, plus `cuda.nix` for GPU passthrough. No desktop, no system services beyond `common.nix`.
-- **Laptop** (`./hosts/laptop`) — placeholder. Imports the desktop stack but is gated behind a real `hardware-configuration.nix` before it can build. Replace `networking.hostName` and the hardware config after first install.
+- **Cyrene** (`./hosts/cyrene`): AMD Zen 5 (Ryzen 9 9950X3D) workstation with an NVIDIA RTX 4090, encrypted ZFS rpool, lanzaboote Secure Boot (PhiLia093 is wired but off), sanoid plus syncoid to rsync.net and a local-backup pool, Plasma 6, Ollama, Tailscale, and the mole agent sandbox. Two users exist: `luluco` (the configured one) and `phainon` (a second account whose ZFS home is already mounted). Glibc malloc is ElyMalloc (`environment.memoryAllocator.provider = "elymalloc"` in `modules/nixos/common.nix`).
+- **CyreneMinimal** (`./hosts/cyrene/minimal.nix`): same hardware, stripped bootstrap: SSH, the encrypted rpool, and the ZFS home, without the desktop, the agents pool, or sanoid/syncoid. Install this first, boot in, then switch to `Cyrene`.
+- **eula** (`./hosts/wsl`): NixOS-WSL on Windows. Carries the bash wrapper plus nix-ld and the `wsl.{wrapBinSh,extraBin}` block that Cursor IDE's remote server depends on, plus `cuda.nix` for GPU passthrough. No desktop, no system services beyond `common.nix`.
+- **Laptop** (`./hosts/laptop`): placeholder. Imports the desktop stack but is gated behind a real `hardware-configuration.nix` before it can build. Replace `networking.hostName` and the hardware config after first install.
 
 `hosts/phainon` and `hosts/sulla` exist but are **not** referenced in `flake.nix`, so they never build (see Known rough edges).
 
@@ -94,7 +94,7 @@ nix run home-manager -- switch --flake ~/code/nixos#macbook
 `mkHost` in [flake.nix](flake.nix) is what every `nixosConfigurations` entry goes through. It fixes the system to `x86_64-linux`, passes `inputs` as `specialArgs`, and stacks modules in this order:
 
 1. An overlay module. Always on: `stable-pkgs`, the CUDA/CMake workaround, and the Bambu Studio, Snapmaker Orca, Cursor, Antigravity, T3 Code, and Freebuff version pins. Then ElyMalloc's overlay (with its `mold-unwrapped` override removed, so linking stays on stock mold) and `overlays/wild.nix`, which builds ElyLD from `github:tyler274/ElyLD` in a nested nixpkgs.
-2. The core-package fix overlays — LLVM, znver5, nodejs, nix, starlark, rsync, elfutils — but only while `cyrene.worldRebuild.enable` is true. Each one changes a core derivation's hash, so leaving them on permanently would miss cache.nixos.org for most of the system.
+2. The core-package fix overlays (LLVM, znver5, nodejs, nix, starlark, rsync, elfutils), but only while `cyrene.worldRebuild.enable` is true. Each one changes a core derivation's hash, so leaving them on permanently would miss cache.nixos.org for most of the system.
 3. `overlays/allocator-exclusions.nix` via `lib.mkAfter`, so it wraps the packages the other overlays produce. It hides `/etc/ld-nix.so.preload` for Chromium, Mozilla, and Electron, which ship their own allocators and crash under the system-wide ElyMalloc preload.
 4. The Home Manager NixOS module, then the host path, then any extra modules (lanzaboote for the Cyrene configs, `nixos-wsl` for eula).
 
@@ -148,7 +148,7 @@ Sandbox CI is switched off (`services.mole-sandbox.ci.enable = false`): no contr
 
 ## Boot
 
-[hosts/cyrene/zfs/boot.nix](hosts/cyrene/zfs/boot.nix) picks the newest `linux_*` kernel package whose ZFS module is not marked broken, so the kernel moves as nixpkgs adds and drops kernels. Secure Boot stays on lanzaboote. Sprout (`cyrene.boot.useSprout` in [hosts/cyrene/zfs/sprout.nix](hosts/cyrene/zfs/sprout.nix)) is imported and defaults to off; the switchover runbook is [docs/cyrene-sprout-switchover.md](docs/cyrene-sprout-switchover.md). `boot.zfs.forceImportRoot` stays on so a hostid mismatch never stops boot. The local-backup pool is not imported while its disk is detached (`localBackupAttached = false` in [hosts/cyrene/zfs/lib.nix](hosts/cyrene/zfs/lib.nix)).
+[hosts/cyrene/zfs/boot.nix](hosts/cyrene/zfs/boot.nix) picks the newest `linux_*` kernel package whose ZFS module is not marked broken, so the kernel moves as nixpkgs adds and drops kernels. Secure Boot stays on lanzaboote. PhiLia093 (`cyrene.boot.usePhiLia093` in [hosts/cyrene/zfs/philia093.nix](hosts/cyrene/zfs/philia093.nix); legacy alias `cyrene.boot.useSprout`) is imported and defaults to off; the switchover runbook is [docs/cyrene-philia093-switchover.md](docs/cyrene-philia093-switchover.md). `boot.zfs.forceImportRoot` stays on so a hostid mismatch never stops boot. The local-backup pool is not imported while its disk is detached (`localBackupAttached = false` in [hosts/cyrene/zfs/lib.nix](hosts/cyrene/zfs/lib.nix)).
 
 ## Update inputs
 
@@ -165,7 +165,7 @@ The lockfile is committed. Inputs:
 | `nixos-wsl` | `main` | the eula module |
 | `home-manager` | `master` | user configuration |
 | `lanzaboote` | default branch | Secure Boot UKIs on Cyrene (current bootloader) |
-| `philia093` | `tyler274/PhiLia093` | opt-in UEFI bootloader (derived from Edera Sprout); `cyrene.boot.useSprout` defaults to false |
+| `philia093` | `tyler274/PhiLia093` | opt-in UEFI bootloader (derived from Edera Sprout); `cyrene.boot.usePhiLia093` defaults to false |
 | `aagl` | `ezKEa/aagl-gtk-on-nix` | anime game launchers on Cyrene |
 | `plasma-manager` | `nix-community/plasma-manager` | declarative Plasma, shared with every host |
 | `mini-diarium` | `tyler274/mini-diarium`, `nix-flake-packaging` | the journaling app; switch to upstream once its packaging PR lands |
@@ -194,10 +194,10 @@ The flake also exposes `packages` and `apps` for the pinned apps (`code-cursor`,
 
 Four things in [hosts/wsl/default.nix](hosts/wsl/default.nix) and [modules/nixos/common.nix](modules/nixos/common.nix) keep Cursor's WSL remote working. Do not remove any of them without a tested replacement:
 
-1. `programs.nix-ld.enable = true` (in `modules/nixos/common.nix`) — Cursor ships a prebuilt Linux binary that requires a glibc-style dynamic linker.
-2. `bashWrapper` derivation — prepends `gnugrep coreutils gnutar gzip getconf gnused procps which gawk wget curl util-linux` onto bash's PATH so Cursor's bootstrap scripts find them.
-3. `wsl.wrapBinSh = true` — replaces `/bin/sh` with a NixOS-aware shell.
-4. `wsl.extraBin = [ { name = "bash"; src = "${bashWrapper}/bin/bash"; } ]` — exposes the wrapped bash at `/bin/bash`.
+1. `programs.nix-ld.enable = true` (in `modules/nixos/common.nix`): Cursor ships a prebuilt Linux binary that requires a glibc-style dynamic linker.
+2. `bashWrapper` derivation: prepends `gnugrep coreutils gnutar gzip getconf gnused procps which gawk wget curl util-linux` onto bash's PATH so Cursor's bootstrap scripts find them.
+3. `wsl.wrapBinSh = true`: replaces `/bin/sh` with a NixOS-aware shell.
+4. `wsl.extraBin = [ { name = "bash"; src = "${bashWrapper}/bin/bash"; } ]`: exposes the wrapped bash at `/bin/bash`.
 
 ## Editor tooling
 
@@ -209,7 +209,7 @@ Four things in [hosts/wsl/default.nix](hosts/wsl/default.nix) and [modules/nixos
 
 ## Bitwarden and Halloy
 
-Libera IRC SASL passwords are fetched from Bitwarden at runtime, not stored in the Nix store. Desktop unlock does **not** unlock the CLI — see [docs/bitwarden-halloy.md](docs/bitwarden-halloy.md) for setup, the security model, upstream CLI status, and open work.
+Libera IRC SASL passwords are fetched from Bitwarden at runtime, not stored in the Nix store. Desktop unlock does **not** unlock the CLI; see [docs/bitwarden-halloy.md](docs/bitwarden-halloy.md) for setup, the security model, upstream CLI status, and open work.
 
 ## Agent desktop tools on Plasma Wayland
 

@@ -26,7 +26,7 @@ nix run .#curie-diff-fuzz -- --zfs --diff --seed 1 --ops 24 \
   --kernel /path/to/moss
 ```
 
-Runs identical seeded VFS/fsync/dir sequences on `/zfs` inside OpenZFS `2.4.5` (`zfs.ko`) and `Moss-ZFS`, diffs `(ret, errno)`, `read_hash`, and `workspace_hash`, and runs `curie-zfs-oracle verify-image` on Moss's mutated `plain.img`.
+Runs identical seeded VFS/fsync/dir sequences on `/zfs` inside OpenZFS `2.4.5` (`zfs.ko`) and `elysia-zfs`, diffs `(ret, errno)`, `read_hash`, and `workspace_hash`, and runs `curie-zfs-oracle verify-image` on Moss's mutated `plain.img`.
 
 ## 3. `.mosstrace`, `/proc/moss_wire`, & `curie-moss-dev-mcp` Inspection
 

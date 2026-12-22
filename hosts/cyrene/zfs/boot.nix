@@ -20,7 +20,7 @@ let
   );
 in
 {
-  imports = [ ./sprout.nix ];
+  imports = [ ./philia093.nix ];
 
   boot.supportedFilesystems = [
     "zfs"
@@ -60,10 +60,11 @@ in
   };
 
   boot.lanzaboote = {
-    # Opt-in switchover to Sprout lives in ./sprout.nix (`cyrene.boot.useSprout`,
-    # default false). Keeping `mkDefault` here preserves Lanzaboote by default
-    # while allowing `sprout.nix` to switch bootloaders cleanly without conflict.
-    enable = lib.mkDefault (!config.cyrene.boot.useSprout);
+    # Opt-in switchover to PhiLia093 lives in ./philia093.nix (`cyrene.boot.usePhiLia093`,
+    # default false; legacy alias `cyrene.boot.useSprout`). Keeping `mkDefault` here
+    # preserves Lanzaboote by default while allowing `philia093.nix` to switch
+    # bootloaders cleanly without conflict.
+    enable = lib.mkDefault (!config.cyrene.boot.usePhiLia093);
     # Point straight at sbctl's own canonical key store rather than a separate
     # copy: sbctl >=0.15 moved from /usr/share/secureboot to /var/lib/sbctl,
     # and `sbctl setup --migrate` only updates ITS OWN store - it has no idea

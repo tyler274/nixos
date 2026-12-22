@@ -25,7 +25,7 @@
     };
     # PhiLia093 UEFI bootloader (derived from Edera Sprout) with declarative
     # NixOS Secure Boot integration (opt-in Cyrene switchover in
-    # hosts/cyrene/zfs/sprout.nix, cyrene.boot.useSprout = false by default).
+    # hosts/cyrene/zfs/philia093.nix, cyrene.boot.usePhiLia093 = false by default).
     philia093 = {
       url = "github:tyler274/PhiLia093";
       inputs.nixpkgs.follows = "nixpkgs";
