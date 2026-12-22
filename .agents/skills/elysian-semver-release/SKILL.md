@@ -54,4 +54,4 @@ Publishing to `crates.io` runs **exclusively** inside `.github/workflows/release
 - Sign off every release or version-bump commit with **`git commit -s`** (DCO 1.1, enforced by `.github/workflows/dco.yml`) and link the matching public GitHub tracking issue (`Refs #NN` on Project V2 #1).
 - Use only dry-run packaging from local agent shells; live releases belong exclusively in the GitHub Actions workflow.
 - Keep `Cargo.toml` metadata complete (`license`, `description`, `repository`, `documentation`, `readme`, `keywords`, `categories`, `exclude`), and avoid redundant `homepage` when identical to `repository`.
-- Note `#[cfg(kani)]` modules in doc comments using inline code (`` `kani_proofs` ``) rather than intra-doc links (`` [`kani_proofs`] ``) so non-Kani `rustdoc` stays warning-free.
+- Note `#[cfg(kani)]` modules in doc comments using inline code (`kani_proofs`) rather than bracketed intra-doc links so non-Kani `rustdoc` stays warning-free.
