@@ -13,7 +13,7 @@ The image is built on nixpkgs' `installer/cd-dvd/installation-cd-minimal.nix` wi
 - `linux-firmware` + NetworkManager with `iwd` Wi-Fi backend + SSH rescue (`services.openssh.enable = true`)
 - Rescue/install toolchain: `nixos-install-tools` (`nixos-install`), `zfs`, `cryptsetup`, `mdadm`, `parted`, `gptfdisk`, `sbctl`, `nvme-cli`, `smartmontools`, `git`, `curl`, `tmux`, `ripgrep`
 - Deadlock-free swap tuning: `zswap` (`zstd` / `zsmalloc`, `maxPoolPercent = 25`) and `vm.swappiness = 10` (zero ZVOL swap by default)
-- Optional Elysia + Sprout demo staging hook: `cyrene.liveUsb.elysiaDemoEfi` (default `null`; legacy alias `cyrene.liveUsb.mossDemoEfi` retained)
+- Optional Elysia + Sprout demo staging hook: `cyrene.liveUsb.elysiaDemoEfi` (default `null`)
 
 ## Build
 
@@ -68,22 +68,22 @@ sudo zfs load-key rpool
 
 See [`hosts/cyrene/rescue.sh`](../hosts/cyrene/rescue.sh) for the existing mount/enter/install/umount rescue helper.
 
-## Optional Moss + Sprout Demo Profile
+## Optional Elysia + Sprout Demo Profile
 
-To include a built Moss + Sprout demo `.efi` binary in the ISO, import `modules/nixos/live-usb.nix` in a NixOS configuration and set `cyrene.liveUsb.mossDemoEfi`:
+To include a built Elysia + Sprout demo `.efi` binary in the ISO, import `modules/nixos/live-usb.nix` in a NixOS configuration and set `cyrene.liveUsb.elysiaDemoEfi`:
 
 ```nix
 {
   imports = [ ./modules/nixos/live-usb.nix ];
 
   cyrene.liveUsb = {
-    mossDemoEfi = /path/to/moss-demo.efi;
-    mossDemoTitle = "Moss Kernel Demo (x86_64 EFI)";
+    elysiaDemoEfi = /path/to/elysia-demo.efi;
+    elysiaDemoTitle = "Elysia Kernel Demo (x86_64 EFI)";
   };
 }
 ```
 
-Because nixpkgs' `iso-image.nix` keeps the El Torito FAT image (`boot/efi.img`) internal, `mossDemoEfi` is staged on the ISO9660 tree at `/EFI/moss/moss-demo.efi` alongside `/EFI/moss/README.txt`. It can be chainloaded from a UEFI Shell or GRUB command line, or copied onto a FAT32 EFI System Partition. Automatic FAT ESP integration and a Sprout menu entry are tracked under the follow-up `M6.9d`/`M6.9e` milestones.
+Because nixpkgs' `iso-image.nix` keeps the El Torito FAT image (`boot/efi.img`) internal, `elysiaDemoEfi` is staged on the ISO9660 tree at `/EFI/elysia/elysia-demo.efi` alongside `/EFI/elysia/README.txt`. It can be chainloaded from a UEFI Shell or GRUB command line, or copied onto a FAT32 EFI System Partition. Automatic FAT ESP integration and a Sprout menu entry are tracked under the follow-up `M6.9d`/`M6.9e` milestones.
 
 ## Automated QEMU + OVMF Oracle (`M6.9e` / `DAB-457`)
 

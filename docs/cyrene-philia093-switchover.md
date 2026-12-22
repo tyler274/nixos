@@ -6,7 +6,7 @@ Cyrene's bootloader switchover from Lanzaboote to [PhiLia093 (derived from Edera
 
 - **`hosts/cyrene/zfs/philia093.nix`** (imported by `hosts/cyrene/zfs/boot.nix`):
   - Default (`cyrene.boot.usePhiLia093 = false`): `boot.lanzaboote.enable = true`, `boot.philia093.enable = false`.
-  - Enabled (`cyrene.boot.usePhiLia093 = true`): disables `boot.lanzaboote`, enables `boot.philia093`, reuses Cyrene's existing `/var/lib/sbctl` PKI store (`pkiBundle = "/var/lib/sbctl"`), keeps `configurationLimit = 20`, preserves `boot.zfs.requestEncryptionCredentials = [ "rpool" ]` and `boot.zfs.forceImportRoot = true`, and exposes `cyrene.boot.philia093.extraProfiles` (defaulting to `extraProfiles.elysia` pointing at `inputs.elysia.packages.x86_64-linux.elysia-uefi` for signed dual-kernel Linux + Elysia boot; legacy aliases `cyrene.boot.sprout` and `kind = "moss"` retained).
+  - Enabled (`cyrene.boot.usePhiLia093 = true`): disables `boot.lanzaboote`, enables `boot.philia093`, reuses Cyrene's existing `/var/lib/sbctl` PKI store (`pkiBundle = "/var/lib/sbctl"`), keeps `configurationLimit = 20`, preserves `boot.zfs.requestEncryptionCredentials = [ "rpool" ]` and `boot.zfs.forceImportRoot = true`, and exposes `cyrene.boot.philia093.extraProfiles` (defaulting to `extraProfiles.elysia` pointing at `inputs.elysia.packages.x86_64-linux.elysia-uefi` for signed dual-kernel Linux + Elysia boot; legacy alias `cyrene.boot.sprout` retained).
 - **Safe ESP coexistence**: `sprout-nixos-tool install` writes Sprout to `\EFI\sprout\sproutx64.efi` (and fallback `\EFI\BOOT\BOOTX64.EFI`), signs NixOS UKIs under `\EFI\Linux\nixos-generation-*.efi`, and never deletes foreign ESP files (including Lanzaboote's `\EFI\systemd\systemd-bootx64.efi`).
 
 ## 2. Pre-Switchover Verification (Zero Bare-Metal Risk)
@@ -28,7 +28,7 @@ The automated NixOS evaluation, ElyLD build audit, and ephemeral-key OVMF Secure
      usePhiLia093 = true;
      philia093 = {
        efiBinaryPath = /path/to/verified/philia093.efi;
-       # Optional dual-kernel Elysia profile (legacy `kind = "moss"` retained):
+       # Optional dual-kernel Elysia profile:
        # extraProfiles.elysia = {
        #   kind = "elysia";
        #   title = "Elysia Kernel (x86_64)";
