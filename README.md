@@ -165,7 +165,7 @@ The lockfile is committed. Inputs:
 | `nixos-wsl` | `main` | the eula module |
 | `home-manager` | `master` | user configuration |
 | `lanzaboote` | default branch | Secure Boot UKIs on Cyrene (current bootloader) |
-| `sprout` | `tyler274/sprout` | opt-in UEFI bootloader; `cyrene.boot.useSprout` defaults to false |
+| `philia093` | `tyler274/PhiLia093` | opt-in UEFI bootloader (derived from Edera Sprout); `cyrene.boot.useSprout` defaults to false |
 | `aagl` | `ezKEa/aagl-gtk-on-nix` | anime game launchers on Cyrene |
 | `plasma-manager` | `nix-community/plasma-manager` | declarative Plasma, shared with every host |
 | `mini-diarium` | `tyler274/mini-diarium`, `nix-flake-packaging` | the journaling app; switch to upstream once its packaging PR lands |
