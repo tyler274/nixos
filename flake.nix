@@ -321,6 +321,7 @@
           lanzaboote.nixosModules.lanzaboote
           philia093.nixosModules.sprout
           inputs.elysian-realm.nixosModules.workstation-cyrene
+          inputs.elysian-realm.nixosModules.zfsRebuildSnapshots
           # Silence aagl release-branch mismatch warning (DAB-360) without touching hosts/cyrene/default.nix.
           { aagl.enableNixpkgsReleaseBranchCheck = false; }
         ];
