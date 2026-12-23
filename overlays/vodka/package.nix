@@ -1,0 +1,154 @@
+# VODKA (Xbox Series compatibility layer launcher) from the official Linux
+# release tarball (git.gtahub.st/skuza/vodka).
+#
+# The native Tauri launcher hardcodes /bin/bash, /usr/bin/realpath, and
+# /usr/bin/xdg-open (plus optional /usr/bin/nvidia-smi), so we run it inside
+# buildFHSEnv rather than using autoPatchelfHook. GE-Proton is supplied from
+# nixpkgs via PROTONPATH (using only the .steamcompattool output).
+#
+# Because linux/setup.sh --install-compiler tries to write into the directory
+# beside vodka.exe (read-only in the Nix store), withShaderCompiler ? false
+# fetches and verifies Microsoft's Windows SDK d3dcompiler_47.dll at build
+# time instead. That DLL is redistributed under Microsoft Windows SDK license
+# terms; set withShaderCompiler = false to opt out and supply it in the
+# Proton prefix yourself.
+#
+# `vodka-fhs` exposes the same FHS environment with a bash shell, used to run
+# local dev builds (launcher/src-tauri/target/release/larp-launcher) and for
+# debugging.
+{
+  lib,
+  stdenvNoCC,
+  fetchurl,
+  buildFHSEnv,
+  cabextract,
+  makeDesktopItem,
+  proton-ge-bin,
+  withShaderCompiler ? false,
+}:
+
+let
+  sources = lib.importJSON ./sources.json;
+
+  compilerMember = "fil3585cb2ea5db13cc0838f8d06b5c9679";
+  compilerSha256 = "3e56c1a0867aa04cbca948b3664fcac5d51275865cd044a45a3fd6ce636ee914";
+  compilerCab = fetchurl {
+    url = "https://download.microsoft.com/download/38ab8f6d-3676-4860-ae84-3361308b9d7f/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/Installers/61d57a7a82309cd161a854a6f4619e52.cab";
+    hash = "sha256-2VHx7vwFFkPtKKC6i+6AQJe7nW5+4wnVwb4E+CcsBIY=";
+  };
+
+  vodka-release = stdenvNoCC.mkDerivation {
+    pname = "vodka-release";
+    inherit (sources) version;
+
+    src = fetchurl {
+      inherit (sources) url hash;
+    };
+
+    nativeBuildInputs = lib.optional withShaderCompiler cabextract;
+
+    dontConfigure = true;
+    dontBuild = true;
+    dontFixup = true;
+
+    installPhase = ''
+      runHook preInstall
+      mkdir -p "$out/share"
+      cp -r . "$out/share/vodka"
+    ''
+    + lib.optionalString withShaderCompiler ''
+      mkdir -p "$TMPDIR/cab"
+      cabextract -q -L -F ${compilerMember} -d "$TMPDIR/cab" ${compilerCab}
+      echo "${compilerSha256}  $TMPDIR/cab/${compilerMember}" | sha256sum -c -
+      install -m644 "$TMPDIR/cab/${compilerMember}" "$out/share/vodka/d3dcompiler_47.dll"
+    ''
+    + ''
+      runHook postInstall
+    '';
+
+    meta = {
+      description = "VODKA Xbox Series compatibility layer (Windows runtime + Linux launcher)";
+      homepage = "https://git.gtahub.st/skuza/vodka";
+      # VODKA itself is GPL-3.0-or-later; when withShaderCompiler is enabled,
+      # the bundled d3dcompiler_47.dll is from the Microsoft Windows SDK.
+      license = lib.licenses.gpl3Plus;
+      platforms = [ "x86_64-linux" ];
+    };
+  };
+
+  targetPkgs =
+    pkgs: with pkgs; [
+      bashInteractive
+      coreutils
+      gnugrep
+      gnused
+      gawk
+      findutils
+      util-linux
+      procps
+      which
+      curl
+      cabextract
+      xdg-utils
+      umu-launcher
+      vulkan-tools
+      vulkan-loader
+      gtk3
+      webkitgtk_4_1
+      libsoup_3
+      glib
+      glib-networking
+      cairo
+      pango
+      gdk-pixbuf
+      atk
+      harfbuzz
+      dbus
+      zlib
+      libGL
+      libdrm
+      fontconfig
+      freetype
+      dejavu_fonts
+      gsettings-desktop-schemas
+      adwaita-icon-theme
+      shared-mime-info
+    ];
+
+  profile = ''
+    export PROTONPATH="''${PROTONPATH:-${proton-ge-bin.steamcompattool}}"
+    export VODKA_HOME=${vodka-release}/share/vodka
+    export PRESSURE_VESSEL_FILESYSTEMS_RO="''${PRESSURE_VESSEL_FILESYSTEMS_RO:+$PRESSURE_VESSEL_FILESYSTEMS_RO:}/nix/store"
+  '';
+
+  desktopItem = makeDesktopItem {
+    name = "vodka";
+    desktopName = "VODKA";
+    exec = "vodka";
+    icon = "applications-games";
+    categories = [ "Game" ];
+    comment = "VODKA launcher (Proton/umu)";
+  };
+
+  vodka = buildFHSEnv {
+    name = "vodka";
+    inherit targetPkgs profile;
+    runScript = "${vodka-release}/share/vodka/vodka-launcher";
+    extraInstallCommands = ''
+      mkdir -p "$out/share/applications"
+      cp ${desktopItem}/share/applications/*.desktop "$out/share/applications/"
+    '';
+    meta = vodka-release.meta // {
+      mainProgram = "vodka";
+    };
+  };
+
+  vodka-fhs = buildFHSEnv {
+    name = "vodka-fhs";
+    inherit targetPkgs profile;
+    runScript = "bash";
+  };
+in
+{
+  inherit vodka vodka-fhs vodka-release;
+}
