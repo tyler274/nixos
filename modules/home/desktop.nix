@@ -101,6 +101,9 @@ in
     orca-slicer
     snapmaker-orca
     snapmaker-orca-update
+    # VODKA launcher (FHS + umu + GE-Proton); vodka-fhs runs dev builds from ~/code/vodka
+    vodka
+    vodka-fhs
 
     vlc
     mpv

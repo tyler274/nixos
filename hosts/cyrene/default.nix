@@ -253,7 +253,7 @@
   # Bitwarden Desktop serves the SSH agent on Cyrene (bitwarden.sshAgent below).
   programs.ssh.startAgent = false;
 
-  home-manager.users.luluco = { lib, ... }: {
+  home-manager.users.luluco = { config, lib, ... }: {
     imports = [
       ../../modules/home/common.nix
       ../../modules/home/desktop.nix
@@ -265,10 +265,10 @@
 
     bitwarden.sshAgent = true;
 
-    # Private key lives in Bitwarden's SSH agent; pointing IdentityFile at the
-    # public key lets OpenSSH match it in the agent without warning about a
-    # missing ~/.ssh/id_ed25519 private file.
+    # Select the matching key in Bitwarden even when a shell or IDE inherits
+    # a stale SSH_AUTH_SOCK from the system agent.
     programs.ssh.settings."github.com" = lib.hm.dag.entryBefore [ "*" ] {
+      IdentityAgent = config.home.sessionVariables.SSH_AUTH_SOCK;
       IdentityFile = "~/.ssh/id_ed25519.pub";
     };
 

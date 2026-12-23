@@ -160,6 +160,9 @@
       # Freebuff Desktop is not in nixpkgs; bump with `nix run .#update-freebuff`.
       freebuffOverlay = import ./overlays/freebuff/overlay.nix;
 
+      # VODKA launcher; bump with `nix run .#update-vodka`.
+      vodkaOverlay = import ./overlays/vodka/overlay.nix;
+
       # Plain nixpkgs + the pinned-app overlays, for the flake's packages/apps.
       pinnedPkgs = import nixpkgs {
         inherit system;
@@ -169,6 +172,7 @@
           antigravityOverlay
           t3codeOverlay
           freebuffOverlay
+          vodkaOverlay
         ];
       };
 
@@ -228,6 +232,7 @@
                   antigravityOverlay
                   t3codeOverlay
                   freebuffOverlay
+                  vodkaOverlay
                 ]
                 # Only during Cyrene's world rebuild (hosts/cyrene/world-rebuild.nix):
                 # each overrides a core derivation (openssl, gnutls, llvm, nix,
@@ -419,6 +424,10 @@
           update-t3code
           freebuff
           update-freebuff
+          vodka
+          vodka-fhs
+          vodka-release
+          update-vodka
           ;
         inherit (curieSandbox)
           curie-firecracker
@@ -536,6 +545,10 @@
         update-freebuff = {
           type = "app";
           program = "${pinnedPkgs.update-freebuff}/bin/update-freebuff";
+        };
+        update-vodka = {
+          type = "app";
+          program = "${pinnedPkgs.update-vodka}/bin/update-vodka";
         };
         curie-firecracker = {
           type = "app";
