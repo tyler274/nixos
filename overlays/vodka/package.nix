@@ -13,6 +13,14 @@
 # terms; set withShaderCompiler = false to opt out and supply it in the
 # Proton prefix yourself.
 #
+# The launcher treats the directory that holds `vodka-launcher` as its
+# installation root. That root must be writable: 0.9.0 locks it with
+# `.vodka-install.lock` and installs runtime components (SDL3, Agility SDK,
+# DLSS) as files beside `vodka.exe`. A read-only Nix store path therefore fails
+# with "Cannot open the installation lock". The wrapper copies the release into
+# `${XDG_DATA_HOME:-~/.local/share}/vodka/install` once per version and runs the
+# launcher from there. Set VODKA_INSTALL_DIR to use another folder.
+#
 # `vodka-fhs` exposes the same FHS environment with a bash shell, used to run
 # local dev builds (launcher/src-tauri/target/release/larp-launcher) and for
 # debugging.
@@ -24,6 +32,7 @@
   cabextract,
   makeDesktopItem,
   proton-ge-bin,
+  writeShellScript,
   withShaderCompiler ? false,
 }:
 
@@ -117,8 +126,29 @@ let
 
   profile = ''
     export PROTONPATH="''${PROTONPATH:-${proton-ge-bin.steamcompattool}}"
-    export VODKA_HOME=${vodka-release}/share/vodka
     export PRESSURE_VESSEL_FILESYSTEMS_RO="''${PRESSURE_VESSEL_FILESYSTEMS_RO:+$PRESSURE_VESSEL_FILESYSTEMS_RO:}/nix/store"
+  '';
+
+  launch = writeShellScript "vodka-launch" ''
+    set -euo pipefail
+    src=${lib.escapeShellArg "${vodka-release}/share/vodka"}
+    version=${lib.escapeShellArg sources.version}
+    dest="''${VODKA_INSTALL_DIR:-''${XDG_DATA_HOME:-$HOME/.local/share}/vodka/install}"
+
+    if [ "$(cat "$dest/.vodka-version" 2>/dev/null || true)" != "$version" ]; then
+      echo "vodka: creating a writable VODKA $version installation in $dest" >&2
+      mkdir -p "$dest"
+      cp -r --no-preserve=ownership "$src"/. "$dest"/
+      chmod -R u+w "$dest"
+      printf '%s\n' "$version" >"$dest/.vodka-version"
+    fi
+
+    # The launcher also creates this itself, but a stale read-only copy (for
+    # example from an older package) would keep the install unwritable.
+    touch "$dest/.vodka-install.lock"
+
+    export VODKA_HOME="$dest"
+    exec "$dest/vodka-launcher" "$@"
   '';
 
   desktopItem = makeDesktopItem {
@@ -133,7 +163,7 @@ let
   vodka = buildFHSEnv {
     name = "vodka";
     inherit targetPkgs profile;
-    runScript = "${vodka-release}/share/vodka/vodka-launcher";
+    runScript = launch;
     extraInstallCommands = ''
       mkdir -p "$out/share/applications"
       cp ${desktopItem}/share/applications/*.desktop "$out/share/applications/"
