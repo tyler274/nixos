@@ -42,7 +42,9 @@ sums_url="$(jq -r '.assets[] | select(.name == "SHA256SUMS.txt") | .browser_down
 [[ -n "$new_url" && "$new_url" != "null" ]] || die "missing $asset_name asset in $tag"
 [[ -n "$sums_url" && "$sums_url" != "null" ]] || die "missing SHA256SUMS.txt asset in $tag"
 
-sums="$(curl -fsSL "$sums_url")" || die "failed to fetch $sums_url"
+# The checksum file has CRLF line endings, so strip the carriage returns
+# before matching the asset name.
+sums="$(curl -fsSL "$sums_url" | tr -d '\r')" || die "failed to fetch $sums_url"
 expected_hex="$(awk -v name="$asset_name" '$2 == name { print $1; exit }' <<<"$sums")"
 [[ "$expected_hex" =~ ^[0-9a-f]{64}$ ]] ||
   die "could not find sha256 for $asset_name in SHA256SUMS.txt"
