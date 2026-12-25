@@ -19,7 +19,7 @@ Guidelines for bare-metal `#![no_std]` development across **Elysia**, **ElyLD**,
 - Avoid creating `&` or `&mut` references to MMIO or DMA rings; use `&raw const` / `&raw mut` and volatile reads/writes.
 - Guard ABI structs with `#[repr(C)]` plus compile-time `const { assert!(size_of::<T>() == ...); }` and `core::mem::offset_of!`.
 - Avoid floating point inside kernel scheduling, admission, and geometric-pricing crates; use checked/widened fixed-point integers.
-- Never allow `unwrap()`/`expect()` on untrusted user, disk, or network inputs-fail closed with explicit Linux `errno` values.
+- Never allow `unwrap()`/`expect()` on untrusted user, disk, or network inputs; fail closed with explicit Linux `errno` values.
 
 ## 3. Verification Loop
 

@@ -7,7 +7,7 @@ description: Enforce end-to-end Linear ticket/subticket traceability and the uni
 
 Keep system design, Linear tickets (`DAB-NNN`), git branches, pull requests, verifier checks, and Linear status transitions connected end-to-end across all Elysian Realm repositories (`elysian-realm`, `Elysia`, `PhiLia093`, `ElyLD`, `ElyMalloc`, and downstream `nixos`).
 
-## 1. Core Rule - No Orphan PRs
+## 1. Core Rule: No Orphan PRs
 
 1. Every implementation, bugfix, CI, docs, or tooling PR **must** reference both a public GitHub tracking issue (`Refs #NN` / `Closes #NN` on [Project V2 #1](https://github.com/users/tyler274/projects/1)) and its corresponding Linear issue or subticket (`DAB-NNN`).
 2. Use `Refs #NN` / `Refs DAB-NNN` for incremental slices and `Closes` **only** when 100% of acceptance criteria are verified.
@@ -24,12 +24,12 @@ Keep system design, Linear tickets (`DAB-NNN`), git branches, pull requests, ver
 
 Every PR body must include these six headings:
 
-1. `## Summary` - What changed and why, with file/scope overview.
-2. `## Traceability` - Exact `Refs DAB-NNN` / `Closes DAB-NNN` links.
-3. `## Verification` - Exact commands run on the PR `HEAD` and observed results.
-4. `## Unverified` - Every bullet **must** start with `[hardware-blocked]` (referencing `DAB-638`) or `[followup-required: DAB-NNN]`.
-5. `## Impact` - Affected crates/modules/workflows/docs and any breaking changes.
-6. `## Safety` - `unsafe`/TCB impact, secrets hygiene, licensing/attribution, and rollback notes.
+1. `## Summary`: What changed and why, with file/scope overview.
+2. `## Traceability`: Exact `Refs DAB-NNN` / `Closes DAB-NNN` links.
+3. `## Verification`: Exact commands run on the PR `HEAD` and observed results.
+4. `## Unverified`: Every bullet **must** start with `[hardware-blocked]` (referencing `DAB-638`) or `[followup-required: DAB-NNN]`.
+5. `## Impact`: Affected crates/modules/workflows/docs and any breaking changes.
+6. `## Safety`: `unsafe`/TCB impact, secrets hygiene, licensing/attribution, and rollback notes.
 
 ## 4. Verifier & Linear Transitions
 

@@ -1,0 +1,25 @@
+{
+  "source": "https://github.com/tyler274/agent-skills",
+  "revision": "ca13a78f52780c216e53430033a52ecfbd2ffad1",
+  "profiles": [
+    "elyos-full"
+  ],
+  "sha256": {
+    ".agents/skills/elysia-formal-concurrency/SKILL.md": "f1dae30a7be1b9c34e91ea26c5859df48c478979c963eaee2bdd5f96e2fcef69",
+    ".agents/skills/elysia-kernel-debugging/SKILL.md": "062d8d923f9bf9c1ebdc03a9cbd8870919188db28f9f0f57aa3fc5e440486b54",
+    ".agents/skills/elysia-kernel-redteam/SKILL.md": "ad5a55e2e8d115153a61165a9966d79a57821d50d3084a614e3a36c2ce111f60",
+    ".agents/skills/elysia-nested-vmm-debug/SKILL.md": "acc1ca1c0d69f998acbf64e771ef201d1ad30911b380b8accc01c7daf3987ad0",
+    ".agents/skills/elysia-perf-profiling/SKILL.md": "e09bb6f0198b98af284612cbeed1647530ca68e15cfb269839c67b27fe4a09b6",
+    ".agents/skills/elysia-time-travel-debug/SKILL.md": "897e7a51709e97957136198803aa01ab69921675091bb69dc908498c20fd7adc",
+    ".agents/skills/elysian-semver-release/SKILL.md": "b9380cb21b37ddd654f21057af017d958f41bba8516e3b5d5d43699befd4f5a6",
+    ".agents/skills/elysian-swarm-driver/SKILL.md": "0533488fddaea81f00d95409cc932900fbf4412e6fd30a16d24d4057443143d6",
+    ".agents/skills/firecracker-kernel-debug/SKILL.md": "2dc2b117246fd91ec4042e43b25fc7a4ff47be2d55affc63044ba7a471064c48",
+    ".agents/skills/linear-delivery/SKILL.md": "fd8b9256bd938eaff7724fcb97295aa09f6e154a094a2c3eb26b447da938fcc9",
+    ".agents/skills/linear-pr-traceability/SKILL.md": "d68f7ab1c4322df39659378a4cc672230c07548a5f0a199f64cd68c2b220e1bc",
+    ".agents/skills/linear-prompt-spec/SKILL.md": "4399b0155d7415f1b476bcc24842202d4760c1561bb6d51dd6672ba5719f41df",
+    ".agents/skills/linux-driver-porting-elysia/SKILL.md": "11713bf4af6073aa681b6b04b146e1140c55fd3d85c6a3ad9837a8d08ee62aa1",
+    ".agents/skills/pr-with-evidence/SKILL.md": "2d32073c711000e7d6fb485cc6f685bd44db01fac9c76ef7bd3409fc769d49a5",
+    ".agents/skills/rust-linux-kernel-dev/SKILL.md": "ea9db9b398a44de18e46139638e140b88b4ee72056cd4f4e5d1cd5de54596c2e",
+    ".agents/skills/rust-uefi-secureboot-dev/SKILL.md": "684407e1ea32c4acd820fa6c4d7cca53a7d3ff307d43a75e3a99bcd1aa370de1"
+  }
+}
