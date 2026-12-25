@@ -260,6 +260,19 @@ class CyreneRunnerGateTests(unittest.TestCase):
             nix_text,
         )
 
+    def test_kvm_sandbox_and_runtime_env_configuration(self) -> None:
+        nix_text = RUNNER_NIX.read_text(encoding="utf-8")
+        for expected in (
+            "PrivateDevices = lib.mkForce false;",
+            "PrivateUsers = lib.mkForce false;",
+            'DevicePolicy = "closed";',
+            '"/dev/kvm rw"',
+            "SSL_CERT_FILE",
+            "NIX_LD_LIBRARY_PATH",
+            "programs.nix-ld.enable = lib.mkDefault true;",
+        ):
+            self.assertIn(expected, nix_text)
+
 
 if __name__ == "__main__":
     unittest.main()
