@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-RUNNER_NIX = REPO_ROOT / "hosts" / "cyrene" / "github-runners.nix"
+RUNNER_NIX = REPO_ROOT / "modules" / "nixos" / "elyos-github-runners.nix"
 
 ALLOWED_REPOS = [
     "tyler274/Elysia",
@@ -22,7 +22,7 @@ ALLOWED_REPOS = [
 
 
 def extract_gate_script() -> str:
-    """Extract and instantiate the exact Python hook embedded in github-runners.nix."""
+    """Extract and instantiate the exact Python hook embedded in elyos-github-runners.nix."""
     nix_text = RUNNER_NIX.read_text(encoding="utf-8")
     match = re.search(
         r"preJobGateSource = ''\n(.*?)\n  '';",
@@ -30,7 +30,7 @@ def extract_gate_script() -> str:
         re.DOTALL,
     )
     if not match:
-        raise AssertionError("Could not locate preJobGateSource in hosts/cyrene/github-runners.nix")
+        raise AssertionError("Could not locate preJobGateSource in modules/nixos/elyos-github-runners.nix")
     body = textwrap.dedent(match.group(1))
     body = body.replace("#!${pkgs.python3}/bin/python3", "#!/usr/bin/env python3")
     body = body.replace("${builtins.toJSON allowedRepos}", json.dumps(ALLOWED_REPOS))

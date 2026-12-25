@@ -1,0 +1,320 @@
+# Hardened owner-only self-hosted KVM GitHub Actions runners for ElyOS repos (DAB-810).
+#
+# Defense-in-depth layers:
+# 1. GitHub repo settings: fork-pr-contributor-approval = all_external_contributors,
+#    protected `cyrene-kvm` environment, and CYRENE_KVM_ENABLED=false until armed.
+# 2. Dedicated unprivileged `github-runner` user (only `kvm` extra group), ephemeral
+#    single-job runners, strict systemd sandboxing, declarative tmpfiles directories
+#    ordered before mount namespacing, and ConditionPathExists on tokenFile.
+# 3. Root-owned immutable Nix-store pre-job hook (ACTIONS_RUNNER_HOOK_JOB_STARTED)
+#    that fails closed before actions/checkout or any job step executes.
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
+let
+  cfg = config.services.elyosGithubRunners;
+  hostSlug = lib.toLower config.networking.hostName;
+
+  allowedRepos = [
+    "tyler274/Elysia"
+    "tyler274/elysian-realm"
+    "tyler274/PhiLia093"
+    "tyler274/ElyLD"
+    "tyler274/ElyMalloc"
+  ];
+
+  # Standalone Python gate script (also tested directly by tests/test_github_runner_gate.py).
+  preJobGateSource = ''
+    #!${pkgs.python3}/bin/python3
+    import json
+    import os
+    import sys
+
+    ALLOWED_REPOS = frozenset(${builtins.toJSON allowedRepos})
+    ALLOWED_ACTOR = ${builtins.toJSON cfg.allowedActor}
+    ALLOWED_EVENTS = frozenset({
+        "push",
+        "pull_request",
+        "workflow_dispatch",
+        "repository_dispatch",
+        "schedule",
+    })
+    ALLOWED_SCHEDULE_REFS = frozenset({
+        "refs/heads/master",
+        "refs/heads/main",
+        "refs/heads/main3",
+    })
+
+
+    def deny(reason: str) -> int:
+        print(f"cyrene-runner-gate: DENIED ({reason})", file=sys.stderr)
+        return 1
+
+
+    def evaluate_env(env: dict[str, str]) -> tuple[bool, str]:
+        if not ALLOWED_ACTOR:
+            return False, "allowed_actor_empty"
+
+        repo = env.get("GITHUB_REPOSITORY", "")
+        if repo not in ALLOWED_REPOS:
+            return False, f"repo_not_allowed:{repo!r}"
+
+        actor = env.get("GITHUB_ACTOR", "")
+        if actor != ALLOWED_ACTOR:
+            return False, f"actor_not_allowed:{actor!r}"
+
+        triggering_actor = env.get("GITHUB_TRIGGERING_ACTOR", "")
+        if triggering_actor and triggering_actor != ALLOWED_ACTOR:
+            return False, f"triggering_actor_not_allowed:{triggering_actor!r}"
+
+        event_name = env.get("GITHUB_EVENT_NAME", "")
+        if event_name not in ALLOWED_EVENTS:
+            return False, f"event_not_allowed:{event_name!r}"
+
+        event_path = env.get("GITHUB_EVENT_PATH", "")
+        if not event_path or not os.path.isfile(event_path):
+            return False, "event_path_missing"
+
+        try:
+            with open(event_path, "r", encoding="utf-8") as fh:
+                payload = json.load(fh)
+        except (OSError, ValueError) as exc:
+            return False, f"event_json_invalid:{exc.__class__.__name__}"
+
+        if not isinstance(payload, dict):
+            return False, "event_payload_not_object"
+
+        if event_name == "pull_request":
+            pr = payload.get("pull_request")
+            sender = payload.get("sender")
+            if not isinstance(pr, dict) or not isinstance(sender, dict):
+                return False, "pr_payload_missing"
+            head = pr.get("head")
+            head_repo = head.get("repo") if isinstance(head, dict) else None
+            head_full_name = head_repo.get("full_name") if isinstance(head_repo, dict) else None
+            if head_full_name != repo:
+                return False, f"fork_pr_denied:{head_full_name!r}"
+            pr_user = pr.get("user")
+            pr_login = pr_user.get("login") if isinstance(pr_user, dict) else None
+            if pr_login != ALLOWED_ACTOR:
+                return False, f"pr_author_not_allowed:{pr_login!r}"
+            sender_login = sender.get("login")
+            if sender_login != ALLOWED_ACTOR:
+                return False, f"pr_sender_not_allowed:{sender_login!r}"
+            return True, "allow_pull_request"
+
+        if event_name in ("push", "workflow_dispatch", "repository_dispatch"):
+            sender = payload.get("sender")
+            sender_login = sender.get("login") if isinstance(sender, dict) else None
+            if sender_login != ALLOWED_ACTOR:
+                return False, f"sender_not_allowed:{sender_login!r}"
+            return True, f"allow_{event_name}"
+
+        if event_name == "schedule":
+            ref = env.get("GITHUB_REF", "")
+            if ref not in ALLOWED_SCHEDULE_REFS:
+                return False, f"schedule_ref_not_allowed:{ref!r}"
+            if actor != ALLOWED_ACTOR:
+                return False, f"schedule_actor_not_allowed:{actor!r}"
+            return True, "allow_schedule"
+
+        return False, "unhandled_event"
+
+
+    def main() -> int:
+        allowed, reason = evaluate_env(dict(os.environ))
+        if not allowed:
+            return deny(reason)
+        print(f"cyrene-runner-gate: ALLOWED ({reason})", file=sys.stderr)
+        return 0
+
+
+    if __name__ == "__main__":
+        sys.exit(main())
+  '';
+
+  preJobGateHook = pkgs.writeScript "cyrene-runner-pre-job-gate.py" preJobGateSource;
+
+  runnerPackages =
+    with pkgs;
+    [
+      nix
+      git
+      gh
+      qemu_kvm
+      firecracker
+      swtpm
+      OVMF.fd
+      e2fsprogs
+      dosfstools
+      mtools
+      python3
+      jq
+      curl
+      zstd
+      gcc
+      pkg-config
+      rustup
+      coreutils
+      gnutar
+      xz
+      yq-go
+      bash
+    ]
+    # `pkgs.opensbi` only supports riscv64/riscv32 hostPlatform in nixpkgs.
+    ++ lib.optional pkgs.stdenv.hostPlatform.isRiscV pkgs.opensbi;
+
+  mkRunner = name: url: {
+    enable = true;
+    inherit url;
+    tokenFile = cfg.tokenFile;
+    ephemeral = true;
+    replace = true;
+    extraLabels = [
+      "elyos-kvm"
+      "${hostSlug}-kvm"
+      "kvm"
+      "x86_64"
+    ];
+    user = cfg.user;
+    group = cfg.group;
+    workDir = "${cfg.workDirRoot}/${name}";
+    extraPackages = runnerPackages;
+    extraEnvironment = {
+      ACTIONS_RUNNER_HOOK_JOB_STARTED = "${preJobGateHook}";
+    };
+    serviceOverrides = {
+      ProtectSystem = "strict";
+      ProtectHome = true;
+      PrivateTmp = true;
+      NoNewPrivileges = true;
+      CapabilityBoundingSet = lib.mkForce "";
+      DevicePolicy = "closed";
+      DeviceAllow = [
+        "/dev/kvm rw"
+        "/dev/net/tun rw"
+        "/dev/null rw"
+        "/dev/zero rw"
+        "/dev/urandom r"
+        "/dev/random r"
+        "char-pts rw"
+      ];
+      MemoryMax = cfg.memoryMax;
+      CPUQuota = cfg.cpuQuota;
+      # Keep nixpkgs github-runner's stricter StateDirectoryMode = "0700" for
+      # per-runner state; workDirRoot itself is managed via systemd.tmpfiles.rules
+      # below as 0750 root:<group> so the runner user cannot replace tokenFile
+      # while still traversing into its per-repo workDir.
+    };
+  };
+in
+{
+  options.services.elyosGithubRunners = {
+    enable = lib.mkEnableOption "hardened owner-only self-hosted KVM GitHub Actions runners for ElyOS repositories (inactive until tokenFile exists)";
+
+    tokenFile = lib.mkOption {
+      type = lib.types.str;
+      default = "/var/lib/github-runners/pat.token";
+      description = "Path to the GitHub PAT or runner registration token file (never committed to git).";
+    };
+
+    workDirRoot = lib.mkOption {
+      type = lib.types.str;
+      default = "/var/lib/github-runners";
+      description = "Root directory holding per-repo runner work directories.";
+    };
+
+    user = lib.mkOption {
+      type = lib.types.str;
+      default = "github-runner";
+      description = "Dedicated unprivileged system user running the self-hosted GitHub Actions runners.";
+    };
+
+    group = lib.mkOption {
+      type = lib.types.str;
+      default = "github-runner";
+      description = "Primary group for the self-hosted GitHub Actions runner user and work directories.";
+    };
+
+    allowedActor = lib.mkOption {
+      type = lib.types.str;
+      default = "tyler274";
+      description = "Exact GitHub login permitted to execute jobs on the self-hosted runners.";
+    };
+
+    memoryMax = lib.mkOption {
+      type = lib.types.str;
+      default = "16G";
+      description = "Per-runner systemd MemoryMax limit.";
+    };
+
+    cpuQuota = lib.mkOption {
+      type = lib.types.str;
+      default = "800%";
+      description = "Per-runner systemd CPUQuota limit.";
+    };
+
+    repos = lib.mkOption {
+      type = lib.types.attrsOf lib.types.str;
+      default = {
+        elysia = "https://github.com/tyler274/Elysia";
+        elysian-realm = "https://github.com/tyler274/elysian-realm";
+      };
+      description = "Mapping of runner name suffix to allowed GitHub repository URL. Optional entries may include philia093, elyld, and elymalloc.";
+    };
+  };
+
+  config = lib.mkIf cfg.enable {
+    assertions = [
+      {
+        assertion = hostSlug != "";
+        message = "services.elyosGithubRunners requires a non-empty networking.hostName.";
+      }
+      {
+        assertion = cfg.allowedActor != "";
+        message = "services.elyosGithubRunners.allowedActor must be non-empty.";
+      }
+      {
+        assertion = lib.all (url: lib.any (repo: url == "https://github.com/${repo}") allowedRepos) (
+          lib.attrValues cfg.repos
+        );
+        message = "services.elyosGithubRunners.repos may only target allowlisted tyler274 ElyOS repositories.";
+      }
+    ];
+
+    users.groups.${cfg.group} = { };
+    users.users.${cfg.user} = {
+      isSystemUser = true;
+      group = cfg.group;
+      extraGroups = [ "kvm" ];
+      home = cfg.workDirRoot;
+      createHome = false;
+      description = "Unprivileged self-hosted GitHub Actions KVM runner";
+    };
+
+    # Create workDirRoot and per-runner workDirs before systemd sets up
+    # ProtectSystem=strict + BindPaths mount namespacing (which runs before
+    # ExecStartPre and otherwise fails with status=226/NAMESPACE).
+    systemd.tmpfiles.rules = [
+      "d ${cfg.workDirRoot} 0750 root ${cfg.group} -"
+    ]
+    ++ lib.mapAttrsToList (
+      name: _url: "d ${cfg.workDirRoot}/${name} 0750 ${cfg.user} ${cfg.group} -"
+    ) cfg.repos;
+
+    services.github-runners = lib.mapAttrs' (
+      name: url: lib.nameValuePair "${hostSlug}-${name}" (mkRunner name url)
+    ) cfg.repos;
+
+    systemd.services = lib.mapAttrs' (
+      name: _url:
+      lib.nameValuePair "github-runner-${hostSlug}-${name}" {
+        after = [ "systemd-tmpfiles-setup.service" ];
+        unitConfig.ConditionPathExists = cfg.tokenFile;
+      }
+    ) cfg.repos;
+  };
+}
