@@ -26,7 +26,7 @@
     ./scratch.nix
     ./ccache.nix
     ./world-rebuild.nix
-    ./coda-sandbox.nix
+    ./elysian-sandbox.nix
     ./github-runners.nix
     ./zfs
     inputs.aagl.nixosModules.default

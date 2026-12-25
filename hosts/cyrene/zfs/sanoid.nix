@@ -16,25 +16,37 @@ let
     autoprune = false;
   });
 
-  # Agent worktrees are snapshotted so a bad agent edit can be rolled back.
-  # Build output, CI scratch and ccache are rebuildable churn and are not.
+  # Agent worktrees, read-only base origins, and host-owned audit logs are
+  # snapshotted so bad edits or tampering can be inspected and rolled back.
+  # Build output, CI scratch, caches, workers, and VM scratch are rebuildable
+  # churn and are not snapshotted automatically.
   # While the pool is absent sanoid only warns about these, and the module's
   # `zfs allow` pre-steps are failure-tolerant, so rpool snapshots still run.
-  agentsSanoidEntries = lib.optionalAttrs agentsPoolCreated {
-    "agents/coda/src" = {
+  agentsSanoidEntries = lib.optionalAttrs agentsPoolCreated (
+    lib.genAttrs [ "agents/elysian/src" "agents/elysian/base" "agents/elysian/audit" ] (_: {
       autosnap = true;
       autoprune = true;
       hourly = 48;
       daily = 14;
       monthly = 0;
       yearly = 0;
-    };
-  }
-  // lib.optionalAttrs agentsPoolCreated (
-    lib.genAttrs [ "agents/ccache" "agents/coda/build" "agents/coda/ci" "agents/coda/host" ] (_: {
-      autosnap = false;
-      autoprune = false;
     })
+  )
+  // lib.optionalAttrs agentsPoolCreated (
+    lib.genAttrs
+      [
+        "agents/ccache"
+        "agents/elysian/build"
+        "agents/elysian/ci"
+        "agents/elysian/host"
+        "agents/elysian/workers"
+        "agents/elysian/cache"
+        "agents/elysian/vms"
+      ]
+      (_: {
+        autosnap = false;
+        autoprune = false;
+      })
   );
 in
 {

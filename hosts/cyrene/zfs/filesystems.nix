@@ -69,21 +69,21 @@
     ];
   };
 
-  # Coda builds put CARGO_TARGET_DIR at /tmp/coda-target-<worktree>, tens of GB
-  # each, and nothing removes them. /tmp is only wiped at boot, so on a
-  # long-running system they fill the pool. Remove a whole directory once
-  # nothing in it has been written for 2 days. Not a tmpfiles age rule: that
-  # deletes old files one by one inside a live target dir (/tmp is noatime),
-  # leaving cargo a half-deleted cache.
-  systemd.services.clean-stale-coda-targets = {
-    description = "Remove /tmp/coda-target-* dirs untouched for 2 days";
+  # Agent builds put CARGO_TARGET_DIR at /tmp/elysian-target-<worktree> (or
+  # /tmp/agent-target-<worktree>), tens of GB each, and nothing removes them.
+  # /tmp is only wiped at boot, so on a long-running system they fill the pool.
+  # Remove a whole directory once nothing in it has been written for 2 days.
+  # Not a tmpfiles age rule: that deletes old files one by one inside a live
+  # target dir (/tmp is noatime), leaving cargo a half-deleted cache.
+  systemd.services.clean-stale-agent-targets = {
+    description = "Remove stale /tmp/elysian-target-* and /tmp/agent-target-* dirs untouched for 2 days";
     path = [
       pkgs.coreutils
       pkgs.findutils
     ];
     serviceConfig.Type = "oneshot";
     script = ''
-      for dir in /tmp/coda-target-*; do
+      for dir in /tmp/elysian-target-* /tmp/agent-target-*; do
         [ -d "$dir" ] || continue
         if [ -z "$(find "$dir" -mmin -2880 -print -quit)" ]; then
           echo "removing stale $dir"
@@ -92,7 +92,7 @@
       done
     '';
   };
-  systemd.timers.clean-stale-coda-targets = {
+  systemd.timers.clean-stale-agent-targets = {
     wantedBy = [ "timers.target" ];
     timerConfig = {
       OnCalendar = "daily";

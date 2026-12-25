@@ -20,9 +20,9 @@ zfs() {
 findmnt() {
   case "$3" in
     /var/cache/ccache) printf 'agents/ccache\n' ;;
-    /agents/coda/build) test "$MODE" != missing-required && printf 'agents/coda/build\n' ;;
-    /agents/coda/ci) printf 'agents/coda/ci\n' ;;
-    /agents/coda/src) printf 'agents/coda/src\n' ;;
+    /agents/elysian/build) test "$MODE" != missing-required && printf 'agents/elysian/build\n' ;;
+    /agents/elysian/ci) printf 'agents/elysian/ci\n' ;;
+    /agents/elysian/src) printf 'agents/elysian/src\n' ;;
     *) return 1 ;;
   esac
 }
