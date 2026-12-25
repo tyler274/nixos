@@ -1,6 +1,6 @@
 {
   "source": "https://github.com/tyler274/agent-skills",
-  "revision": "ca13a78f52780c216e53430033a52ecfbd2ffad1",
+  "revision": "154b5a0018d6d7a2f0dff53b6b1b20d9ec192e19",
   "profiles": [
     "elyos-full"
   ],
@@ -11,8 +11,8 @@
     ".agents/skills/elysia-nested-vmm-debug/SKILL.md": "acc1ca1c0d69f998acbf64e771ef201d1ad30911b380b8accc01c7daf3987ad0",
     ".agents/skills/elysia-perf-profiling/SKILL.md": "e09bb6f0198b98af284612cbeed1647530ca68e15cfb269839c67b27fe4a09b6",
     ".agents/skills/elysia-time-travel-debug/SKILL.md": "897e7a51709e97957136198803aa01ab69921675091bb69dc908498c20fd7adc",
-    ".agents/skills/elysian-semver-release/SKILL.md": "b9380cb21b37ddd654f21057af017d958f41bba8516e3b5d5d43699befd4f5a6",
-    ".agents/skills/elysian-swarm-driver/SKILL.md": "0533488fddaea81f00d95409cc932900fbf4412e6fd30a16d24d4057443143d6",
+    ".agents/skills/elysian-semver-release/SKILL.md": "213555fdf2b30e43c207a1a6f0e5a67018fbf7a2e89d4e498565659723125e74",
+    ".agents/skills/elysian-swarm-driver/SKILL.md": "4061a88991c261b03b7b5b59c533e62c008e296228c087e08070cc984ca9e8d4",
     ".agents/skills/firecracker-kernel-debug/SKILL.md": "2dc2b117246fd91ec4042e43b25fc7a4ff47be2d55affc63044ba7a471064c48",
     ".agents/skills/linear-delivery/SKILL.md": "fd8b9256bd938eaff7724fcb97295aa09f6e154a094a2c3eb26b447da938fcc9",
     ".agents/skills/linear-pr-traceability/SKILL.md": "d68f7ab1c4322df39659378a4cc672230c07548a5f0a199f64cd68c2b220e1bc",
