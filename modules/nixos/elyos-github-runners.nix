@@ -169,6 +169,11 @@ let
       openssh
       file
       zstd
+      cacert
+      unzip
+      llvm
+      lld
+      gnumake
       gcc
       pkg-config
       rustup
@@ -199,11 +204,26 @@ let
     extraPackages = runnerPackages;
     extraEnvironment = {
       ACTIONS_RUNNER_HOOK_JOB_STARTED = "${preJobGateHook}";
+      SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
+      NIX_SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
+    }
+    // lib.optionalAttrs config.programs.nix-ld.enable {
+      NIX_LD = "/run/current-system/sw/share/nix-ld/lib/ld.so";
+      NIX_LD_LIBRARY_PATH = "/run/current-system/sw/share/nix-ld/lib";
     };
     serviceOverrides = {
       ProtectSystem = "strict";
       ProtectHome = true;
       PrivateTmp = true;
+      # nixpkgs defaults PrivateDevices=true which hides /dev/kvm and
+      # /dev/net/tun; DevicePolicy="closed" + explicit DeviceAllow below
+      # enforces strict device whitelisting.
+      PrivateDevices = lib.mkForce false;
+      # nixpkgs defaults PrivateUsers=true which unmaps the supplementary kvm
+      # group on hosts where /dev/kvm is 0660 root:kvm; NoNewPrivileges,
+      # CapabilityBoundingSet="", RestrictSUIDSGID, RestrictNamespaces,
+      # ProtectSystem="strict", and ProtectHome=true preserve confinement.
+      PrivateUsers = lib.mkForce false;
       NoNewPrivileges = true;
       CapabilityBoundingSet = lib.mkForce "";
       DevicePolicy = "closed";
@@ -314,6 +334,7 @@ in
     };
 
     nix.settings.allowed-users = lib.mkAfter [ cfg.user ];
+    programs.nix-ld.enable = lib.mkDefault true;
 
     # Create workDirRoot and per-runner workDirs before systemd sets up
     # ProtectSystem=strict + BindPaths mount namespacing (which runs before
