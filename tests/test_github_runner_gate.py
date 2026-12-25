@@ -1,0 +1,250 @@
+"""Unit tests for the Cyrene self-hosted GitHub Actions pre-job security gate (DAB-810)."""
+
+import json
+import os
+import re
+import subprocess
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+RUNNER_NIX = REPO_ROOT / "hosts" / "cyrene" / "github-runners.nix"
+
+ALLOWED_REPOS = [
+    "tyler274/Elysia",
+    "tyler274/elysian-realm",
+    "tyler274/PhiLia093",
+    "tyler274/ElyLD",
+    "tyler274/ElyMalloc",
+]
+
+
+def extract_gate_script() -> str:
+    """Extract and instantiate the exact Python hook embedded in github-runners.nix."""
+    nix_text = RUNNER_NIX.read_text(encoding="utf-8")
+    match = re.search(
+        r"preJobGateSource = ''\n(.*?)\n  '';",
+        nix_text,
+        re.DOTALL,
+    )
+    if not match:
+        raise AssertionError("Could not locate preJobGateSource in hosts/cyrene/github-runners.nix")
+    body = textwrap.dedent(match.group(1))
+    body = body.replace("#!${pkgs.python3}/bin/python3", "#!/usr/bin/env python3")
+    body = body.replace("${builtins.toJSON allowedRepos}", json.dumps(ALLOWED_REPOS))
+    body = body.replace("${builtins.toJSON cfg.allowedActor}", json.dumps("tyler274"))
+    return body
+
+
+class CyreneRunnerGateTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._tmpdir = tempfile.TemporaryDirectory()
+        cls.tmp = Path(cls._tmpdir.name)
+        cls.script = cls.tmp / "gate.py"
+        cls.script.write_text(extract_gate_script(), encoding="utf-8")
+        cls.script.chmod(0o755)
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._tmpdir.cleanup()
+
+    def _run_gate(self, env_overrides: dict[str, str], payload: object | None = None, raw_event: str | None = None) -> subprocess.CompletedProcess[str]:
+        event_file = self.tmp / "event.json"
+        if event_file.exists():
+            event_file.unlink()
+        env = {"PATH": os.environ.get("PATH", "")}
+        if raw_event is not None:
+            event_file.write_text(raw_event, encoding="utf-8")
+            env["GITHUB_EVENT_PATH"] = str(event_file)
+        elif payload is not None:
+            event_file.write_text(json.dumps(payload), encoding="utf-8")
+            env["GITHUB_EVENT_PATH"] = str(event_file)
+        env.update(env_overrides)
+        return subprocess.run(
+            ["python3", "-B", str(self.script)],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def _pr_payload(self, head_repo: str, author: str = "tyler274", sender: str = "tyler274") -> dict[str, object]:
+        return {
+            "pull_request": {
+                "head": {"repo": {"full_name": head_repo}},
+                "user": {"login": author},
+            },
+            "sender": {"login": sender},
+        }
+
+    # Allow cases
+    def test_allow_same_repo_pr_by_owner(self) -> None:
+        res = self._run_gate(
+            {
+                "GITHUB_REPOSITORY": "tyler274/Elysia",
+                "GITHUB_ACTOR": "tyler274",
+                "GITHUB_TRIGGERING_ACTOR": "tyler274",
+                "GITHUB_EVENT_NAME": "pull_request",
+            },
+            payload=self._pr_payload("tyler274/Elysia"),
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("ALLOWED (allow_pull_request)", res.stderr)
+
+    def test_allow_push_workflow_dispatch_and_repository_dispatch(self) -> None:
+        for event in ("push", "workflow_dispatch", "repository_dispatch"):
+            with self.subTest(event=event):
+                res = self._run_gate(
+                    {
+                        "GITHUB_REPOSITORY": "tyler274/elysian-realm",
+                        "GITHUB_ACTOR": "tyler274",
+                        "GITHUB_EVENT_NAME": event,
+                    },
+                    payload={"sender": {"login": "tyler274"}},
+                )
+                self.assertEqual(res.returncode, 0, res.stderr)
+
+    def test_allow_schedule_on_default_branches(self) -> None:
+        for ref in ("refs/heads/master", "refs/heads/main", "refs/heads/main3"):
+            with self.subTest(ref=ref):
+                res = self._run_gate(
+                    {
+                        "GITHUB_REPOSITORY": "tyler274/ElyMalloc",
+                        "GITHUB_ACTOR": "tyler274",
+                        "GITHUB_EVENT_NAME": "schedule",
+                        "GITHUB_REF": ref,
+                    },
+                    payload={},
+                )
+                self.assertEqual(res.returncode, 0, res.stderr)
+
+    # Deny cases
+    def test_deny_fork_pr_even_when_actor_spoofed(self) -> None:
+        res = self._run_gate(
+            {
+                "GITHUB_REPOSITORY": "tyler274/Elysia",
+                "GITHUB_ACTOR": "tyler274",
+                "GITHUB_TRIGGERING_ACTOR": "tyler274",
+                "GITHUB_EVENT_NAME": "pull_request",
+            },
+            payload=self._pr_payload("attacker/Elysia"),
+        )
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("fork_pr_denied", res.stderr)
+
+    def test_deny_pr_authored_or_sent_by_non_owner(self) -> None:
+        for author, sender in [("other", "tyler274"), ("tyler274", "other")]:
+            with self.subTest(author=author, sender=sender):
+                res = self._run_gate(
+                    {
+                        "GITHUB_REPOSITORY": "tyler274/Elysia",
+                        "GITHUB_ACTOR": "tyler274",
+                        "GITHUB_EVENT_NAME": "pull_request",
+                    },
+                    payload=self._pr_payload("tyler274/Elysia", author=author, sender=sender),
+                )
+                self.assertEqual(res.returncode, 1)
+
+    def test_deny_disallowed_events(self) -> None:
+        for event in ("pull_request_target", "issue_comment", "workflow_run", "fork"):
+            with self.subTest(event=event):
+                res = self._run_gate(
+                    {
+                        "GITHUB_REPOSITORY": "tyler274/Elysia",
+                        "GITHUB_ACTOR": "tyler274",
+                        "GITHUB_EVENT_NAME": event,
+                    },
+                    payload={"sender": {"login": "tyler274"}},
+                )
+                self.assertEqual(res.returncode, 1)
+                self.assertIn("event_not_allowed", res.stderr)
+
+    def test_deny_foreign_repo(self) -> None:
+        res = self._run_gate(
+            {
+                "GITHUB_REPOSITORY": "tyler274/unrelated-repo",
+                "GITHUB_ACTOR": "tyler274",
+                "GITHUB_EVENT_NAME": "push",
+            },
+            payload={"sender": {"login": "tyler274"}},
+        )
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("repo_not_allowed", res.stderr)
+
+    def test_deny_wrong_actor_and_wrong_triggering_actor(self) -> None:
+        res1 = self._run_gate(
+            {
+                "GITHUB_REPOSITORY": "tyler274/Elysia",
+                "GITHUB_ACTOR": "contributor",
+                "GITHUB_EVENT_NAME": "push",
+            },
+            payload={"sender": {"login": "contributor"}},
+        )
+        self.assertEqual(res1.returncode, 1)
+        self.assertIn("actor_not_allowed", res1.stderr)
+
+        res2 = self._run_gate(
+            {
+                "GITHUB_REPOSITORY": "tyler274/Elysia",
+                "GITHUB_ACTOR": "tyler274",
+                "GITHUB_TRIGGERING_ACTOR": "contributor",
+                "GITHUB_EVENT_NAME": "workflow_dispatch",
+            },
+            payload={"sender": {"login": "tyler274"}},
+        )
+        self.assertEqual(res2.returncode, 1)
+        self.assertIn("triggering_actor_not_allowed", res2.stderr)
+
+    def test_deny_missing_or_corrupt_event_path(self) -> None:
+        res_missing = self._run_gate(
+            {
+                "GITHUB_REPOSITORY": "tyler274/Elysia",
+                "GITHUB_ACTOR": "tyler274",
+                "GITHUB_EVENT_NAME": "push",
+            }
+        )
+        self.assertEqual(res_missing.returncode, 1)
+        self.assertIn("event_path_missing", res_missing.stderr)
+
+        res_corrupt = self._run_gate(
+            {
+                "GITHUB_REPOSITORY": "tyler274/Elysia",
+                "GITHUB_ACTOR": "tyler274",
+                "GITHUB_EVENT_NAME": "push",
+            },
+            raw_event="{not-json",
+        )
+        self.assertEqual(res_corrupt.returncode, 1)
+        self.assertIn("event_json_invalid", res_corrupt.stderr)
+
+    def test_deny_schedule_on_feature_branch(self) -> None:
+        res = self._run_gate(
+            {
+                "GITHUB_REPOSITORY": "tyler274/Elysia",
+                "GITHUB_ACTOR": "tyler274",
+                "GITHUB_EVENT_NAME": "schedule",
+                "GITHUB_REF": "refs/heads/feature/untrusted",
+            },
+            payload={},
+        )
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("schedule_ref_not_allowed", res.stderr)
+
+    def test_deny_push_from_non_owner_sender(self) -> None:
+        res = self._run_gate(
+            {
+                "GITHUB_REPOSITORY": "tyler274/Elysia",
+                "GITHUB_ACTOR": "tyler274",
+                "GITHUB_EVENT_NAME": "push",
+            },
+            payload={"sender": {"login": "bot"}},
+        )
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("sender_not_allowed", res.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

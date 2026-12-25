@@ -27,6 +27,7 @@
     ./ccache.nix
     ./world-rebuild.nix
     ./coda-sandbox.nix
+    ./github-runners.nix
     ./zfs
     inputs.aagl.nixosModules.default
   ];
