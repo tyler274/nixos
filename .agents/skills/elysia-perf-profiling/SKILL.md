@@ -24,3 +24,15 @@ nix run .#elysian-rt-bench -- --kernel /path/to/elysia --segv-recovery --cpu-fea
 ```
 
 Distinguish virtualized Firecracker/QEMU measurements from bare-metal Zen 5 (`Cyrene`), ThinkPad P16 Gen 2 (`21FA002TUS`), and Surface Pro 11 (`X1E80100`) runs explicitly in PR reports.
+
+## 3. Security-Invariant Preservation Gate for Performance Work
+
+Every performance PR across the Elysian Realm OS stack must include an explicit **Security-Invariant Preservation Audit** section in both the PR body and the verifier's report. Missing or unverified items are a **BLOCKING** audit finding.
+
+Checklist (verify every applicable item on exact PR `HEAD`):
+
+- [ ] **(a) Check, bounds, canary, and zeroization equivalence:** Zero skipped, reordered, or weakened bounds checks, integer-overflow guards, authorization checks, stack/heap canaries, quarantine rules, or zeroization paths.
+- [ ] **(b) Atomic memory-ordering and Loom DPOR proof:** Every added or modified atomic load/store/CAS on a concurrent fast path has an explicit happens-before proof and passes Loom DPOR (`LOOM_MAX_PREEMPTIONS=2`, see `elysia-formal-concurrency`) so concurrent readers never observe partially initialized or stale state.
+- [ ] **(c) Bounded caches and persistent handle pools:** Every new cache or persistent handle pool documents and enforces bounded memory, eviction or growth caps, invalidation on free/destroy, and ABA/generation safety (zero `CWE-400` pool starvation or stale-handle reuse).
+- [ ] **(d) Complete overwrite or zeroization for in-place buffer reuse:** Every reused buffer, pooled slot, or page frame is either completely overwritten before exposure or explicitly zeroized on release/drop (zero cross-tenant `CWE-200` data leak).
+- [ ] **(e) Purple-team targeted audit of new fast paths:** Newly introduced fast paths, tile/offset calculations, and pool-allocation fallbacks are exercised by adversarial negative-input tests inside authorized local sandboxes (see `elysia-kernel-redteam`).

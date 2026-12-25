@@ -13,3 +13,4 @@ Scope: **authorized local `elysian-realm` sandboxes only** (`elysian-redteam`, `
 - **Process & IPC isolation:** `pr_set_dumpable` / `ptrace` / `process_vm_readv` isolation, Capsicum `FdRights`, Landlock inheritance, `seccomp` / `io_uring` cBPF filtering, `futex` alignment checks.
 - **Information-leak scrubbing:** `kptr_restrict` on `/proc/kallsyms`, `dmesg`/syslog, and `/proc/<pid>/maps`, plus speculation-control status checks.
 - **Container escape & archive safety:** `am-i-isolated` escape self-checks and `cve-tarmageddon` traversal/link/PAX-desync regression vectors.
+- **Performance fast-path audit:** Exercise newly added hot paths, pool/cache caps, overflow guards, concurrent init latches, and in-place buffer reuse paths required by the **Security-Invariant Preservation Gate for Performance Work** (`elysia-perf-profiling/SKILL.md`, Section 3).
