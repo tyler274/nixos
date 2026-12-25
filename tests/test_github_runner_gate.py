@@ -297,6 +297,44 @@ class CyreneRunnerGateTests(unittest.TestCase):
         ):
             self.assertIn(expected, nix_text)
 
+    def test_cyrene_parallel_runner_slots_and_allowlist(self) -> None:
+        cyrene_nix = (REPO_ROOT / "hosts" / "cyrene" / "github-runners.nix").read_text(
+            encoding="utf-8"
+        )
+        repos_match = re.search(r"repos\s*=\s*\{(.*?)\};", cyrene_nix, re.DOTALL)
+        self.assertIsNotNone(repos_match, "Expected explicit repos block in hosts/cyrene/github-runners.nix")
+        entries = dict(
+            re.findall(
+                r'([a-z0-9-]+)\s*=\s*"([^"]+)"\s*;',
+                repos_match.group(1),
+            )
+        )
+        expected_slots = {
+            "elysia": "https://github.com/tyler274/Elysia",
+            "elysia-2": "https://github.com/tyler274/Elysia",
+            "elysia-3": "https://github.com/tyler274/Elysia",
+            "elysian-realm": "https://github.com/tyler274/elysian-realm",
+            "elysian-realm-2": "https://github.com/tyler274/elysian-realm",
+        }
+        self.assertEqual(entries, expected_slots)
+        # Preserve original unit names and enforce bounded per-runner resource caps.
+        self.assertIn("elysia", entries)
+        self.assertIn("elysian-realm", entries)
+        self.assertIn('memoryMax = "12G";', cyrene_nix)
+        self.assertIn('cpuQuota = "1000%";', cyrene_nix)
+        # Every target URL must remain strictly within the owner allowlist.
+        allowed_urls = {f"https://github.com/{repo}" for repo in ALLOWED_REPOS}
+        for slot, url in entries.items():
+            with self.subTest(slot=slot, url=url):
+                self.assertIn(url, allowed_urls)
+                self.assertRegex(slot, r"^[a-z0-9][a-z0-9-]*$")
+        # Module must continue mapping each slot to an isolated workDir and unit.
+        nix_text = RUNNER_NIX.read_text(encoding="utf-8")
+        self.assertIn('workDir = "${cfg.workDirRoot}/${name}";', nix_text)
+        self.assertIn('lib.nameValuePair "${hostSlug}-${name}" (mkRunner name url)', nix_text)
+        self.assertIn('lib.nameValuePair "github-runner-${hostSlug}-${name}"', nix_text)
+        self.assertIn("lib.attrValues cfg.repos", nix_text)
+
 
 if __name__ == "__main__":
     unittest.main()
