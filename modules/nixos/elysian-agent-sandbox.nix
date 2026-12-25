@@ -12,6 +12,20 @@
 let
   cfg = config.services.elysianAgentSandbox;
 
+  # Reject path traversal (".."), backslash escapes, and case-insensitive
+  # ".zfs" snapshot directory segments anywhere in a path.
+  hasForbiddenSegment =
+    p:
+    let
+      segments = map lib.toLower (lib.splitString "/" p);
+    in
+    builtins.any (s: s == ".." || s == ".zfs") segments;
+
+  isSafeAbsPath = p: lib.hasPrefix "/" p && !(lib.hasInfix "\\" p) && !(hasForbiddenSegment p);
+
+  isSafeRelCacheDir =
+    p: p != "" && !(lib.hasPrefix "/" p) && !(lib.hasInfix "\\" p) && !(hasForbiddenSegment p);
+
   policyJson = builtins.toJSON {
     schema = "elysian.agent_sandbox_policy.v1";
     root = cfg.root;
@@ -128,8 +142,20 @@ in
   config = lib.mkIf cfg.enable {
     assertions = [
       {
-        assertion = lib.hasPrefix "/" cfg.root && !lib.hasInfix ".." cfg.root;
-        message = "services.elysianAgentSandbox.root must be an absolute path without '..'.";
+        assertion = isSafeAbsPath cfg.root;
+        message = "services.elysianAgentSandbox.root must be an absolute path without '..', '\\', or '.zfs' segments.";
+      }
+      {
+        assertion = isSafeAbsPath cfg.auditDir;
+        message = "services.elysianAgentSandbox.auditDir must be an absolute path without '..', '\\', or '.zfs' segments.";
+      }
+      {
+        assertion = isSafeAbsPath cfg.spoolDir;
+        message = "services.elysianAgentSandbox.spoolDir must be an absolute path without '..', '\\', or '.zfs' segments.";
+      }
+      {
+        assertion = builtins.all isSafeRelCacheDir cfg.cacheDirs;
+        message = "services.elysianAgentSandbox.cacheDirs entries must be non-empty relative paths without '..', '\\', or '.zfs' segments.";
       }
       {
         assertion = !cfg.exposeHostNixDaemon || config.users.users ? ${cfg.user};
