@@ -273,6 +273,20 @@ class CyreneRunnerGateTests(unittest.TestCase):
         ):
             self.assertIn(expected, nix_text)
 
+    def test_gpu_access_is_opt_in_and_least_privilege(self) -> None:
+        nix_text = RUNNER_NIX.read_text(encoding="utf-8")
+        for expected in (
+            "gpuAccess = lib.mkEnableOption",
+            'DevicePolicy = "closed";',
+            '"/dev/nvidia0 rw"',
+            '"/dev/dri/renderD128 rw"',
+            '"vulkan-hw"',
+            'ELYSIAN_VULKAN_ICD_DIR = "/run/opengl-driver/share/vulkan/icd.d";',
+        ):
+            self.assertIn(expected, nix_text)
+        self.assertNotIn("/dev/dri/card", nix_text)
+        self.assertNotIn("VK_ICD_FILENAMES =", nix_text)
+
 
 if __name__ == "__main__":
     unittest.main()
