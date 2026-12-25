@@ -13,9 +13,22 @@ let
 in
 {
   imports = [
+    ../../modules/nixos/elysian-agent-sandbox.nix
     inputs.mole-sandbox.nixosModules.default
     inputs.ungate.nixosModules.default
   ];
+
+  # Reusable sandbox policy (default-denies raw host nix-daemon socket exposure).
+  services.elysianAgentSandbox = {
+    enable = agentsPoolCreated;
+    user = "luluco";
+    dataset = "agents/elysian";
+    root = "/agents/elysian";
+    exposeHostNixDaemon = false;
+    memoryMax = "24G";
+    memoryHigh = "20G";
+    allowedHostTcpPorts = [ config.services.ollama.port ];
+  };
 
   # The model proxy: holds the Claude and ChatGPT sign-ins and records usage
   # per client key. Cursor's extension adopts it on its port; the container
@@ -44,15 +57,15 @@ in
     enable = agentsPoolCreated;
     user = "luluco";
     requires = [ "agents-pool.service" ];
-    # Cyrene's existing ZFS datasets (hosts/cyrene/zfs/agents.nix) mount under /agents/coda.
-    paths.root = "/agents/coda";
+    # Cyrene's existing ZFS datasets (hosts/cyrene/zfs/agents.nix) mount under /agents/elysian.
+    paths.root = "/agents/elysian";
     uidBase = 655360;
     hostAddress = "10.233.1.1";
     localAddress = "10.233.1.2";
     memoryMax = "24G";
     memoryHigh = "20G";
     authorizedKeys = [
-      "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBeBvlXnNHWV5nhvbyvTG0xe+41dxNtX9l/QRPDqOD8s coda-agent"
+      "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBeBvlXnNHWV5nhvbyvTG0xe+41dxNtX9l/QRPDqOD8s elysian-agent"
     ];
     # Off: no controller polls GitHub and no self-hosted runner registers, so
     # no workflow on GitHub can start a job on this machine. The spool stays

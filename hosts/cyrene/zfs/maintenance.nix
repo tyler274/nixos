@@ -97,7 +97,7 @@ in
       for pool in rpool agents; do
         cap=$(${pkgs.zfs}/bin/zpool list -Hpo capacity "$pool" 2>/dev/null) || continue
         if [ "$cap" -ge 80 ]; then
-          echo "<4>$pool at ''${cap}% capacity: clear build output (/tmp/coda-target-*, build roots, target/)"
+          echo "<4>$pool at ''${cap}% capacity: clear build output (/tmp/elysian-target-*, build roots, target/)"
         fi
       done
       USED=$(${pkgs.zfs}/bin/zpool list -Hpo capacity rpool)

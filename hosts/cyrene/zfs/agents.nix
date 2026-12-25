@@ -9,10 +9,10 @@ let
   cfg = config.cyrene.agentsPool;
 in
 {
-  # Pool `agents` holds the ccache and the sandboxed Coda agent and CI trees.
+  # Pool `agents` holds the ccache and the sandboxed Elysian agent and CI trees.
   # It must never be able to delay or fail boot, so it is NOT in
   # boot.zfs.extraPools (that adds a 60s-retry import unit that every mount on
-  # the pool requires, and would not load the agents/coda key anyway) and has
+  # the pool requires, and would not load the agents/elysian key anyway) and has
   # no fileSystems entries. One late unit imports, unlocks and mounts it after
   # boot instead. If the disk or the key is missing, only this unit and the
   # units that require it (the sandbox containers) fail.
@@ -30,26 +30,45 @@ in
   #   sudo install -d -m 0700 "$(dirname "$key")"
   #   sudo dd if=/dev/urandom of="$key" bs=32 count=1; sudo chmod 0400 "$key"
   #   sudo zfs create -o encryption=aes-256-gcm -o keyformat=raw \
-  #     -o keylocation=file://"$key" -o canmount=off -o mountpoint=none agents/coda
-  #   for d in src build ci; do sudo zfs create -o mountpoint=/agents/coda/$d agents/coda/$d; done
-  # Back the key file up offline; without it agents/coda is unreadable.
+  #     -o keylocation=file://"$key" -o canmount=off -o mountpoint=none agents/elysian
+  #   for d in src build ci host base workers cache vms audit; do
+  #     sudo zfs create -o mountpoint=/agents/elysian/$d agents/elysian/$d
+  #   done
+  #
+  # Existing hosts migrating from agents/coda should run the dry-run helper:
+  #   sudo bash hosts/cyrene/zfs/cutover-agents-elysian.sh
+  # and then re-run with --apply once verified.
+  # Back the key file up offline; without it agents/elysian is unreadable.
   options.cyrene.agentsPool = {
     enable = lib.mkEnableOption "the post-boot import of the agents ZFS pool";
     disk = lib.mkOption {
       type = lib.types.str;
       description = "Stable path of the pool's only disk; the import is skipped while it is absent.";
     };
+    dataset = lib.mkOption {
+      type = lib.types.str;
+      default = "agents/elysian";
+      description = "Encrypted root ZFS dataset holding Elysian agent sandboxes.";
+    };
     keyFile = lib.mkOption {
       type = lib.types.str;
+      default = "/etc/zfs/keys/agents-elysian.key";
+      description = "Primary raw key for agents/elysian, stored on the root pool.";
+    };
+    legacyKeyFile = lib.mkOption {
+      type = lib.types.str;
       default = "/etc/zfs/keys/agents-coda.key";
-      description = "Raw key for agents/coda, stored on the root pool.";
+      description = ''
+        Fallback raw key checked only when keyFile is absent during one-time
+        cutover, so an encrypted dataset cannot be locked out by a partial switch.
+      '';
     };
     mounts = lib.mkOption {
       type = lib.types.attrsOf lib.types.str;
       default = {
-        "agents/coda/src" = "/agents/coda/src";
-        "agents/coda/build" = "/agents/coda/build";
-        "agents/coda/ci" = "/agents/coda/ci";
+        "agents/elysian/src" = "/agents/elysian/src";
+        "agents/elysian/build" = "/agents/elysian/build";
+        "agents/elysian/ci" = "/agents/elysian/ci";
       };
       description = "Datasets that must be mounted at these paths before the pool counts as ready.";
     };
@@ -86,8 +105,13 @@ in
         if ! zpool list -H agents >/dev/null 2>&1; then
           zpool import -N -d "$(dirname ${cfg.disk})" -o cachefile=none agents
         fi
-        if [ "$(zfs get -H -o value keystatus agents/coda)" != available ]; then
-          zfs load-key -L file://${cfg.keyFile} agents/coda
+        key_file=${lib.escapeShellArg cfg.keyFile}
+        if [ ! -r "$key_file" ] && [ -r ${lib.escapeShellArg cfg.legacyKeyFile} ]; then
+          echo "<4>using fallback key ${cfg.legacyKeyFile}; copy to ${cfg.keyFile} to complete cutover"
+          key_file=${lib.escapeShellArg cfg.legacyKeyFile}
+        fi
+        if [ "$(zfs get -H -o value keystatus ${cfg.dataset})" != available ]; then
+          zfs load-key -L "file://$key_file" ${cfg.dataset}
         fi
         ${lib.concatStrings (
           lib.mapAttrsToList (dataset: mountpoint: ''
