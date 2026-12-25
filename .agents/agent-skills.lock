@@ -1,18 +1,18 @@
 {
   "source": "https://github.com/tyler274/agent-skills",
-  "revision": "154b5a0018d6d7a2f0dff53b6b1b20d9ec192e19",
+  "revision": "9298cb9aa3cd7a470428c8769c5a337d0dc5a253",
   "profiles": [
     "elyos-full"
   ],
   "sha256": {
-    ".agents/skills/elysia-formal-concurrency/SKILL.md": "f1dae30a7be1b9c34e91ea26c5859df48c478979c963eaee2bdd5f96e2fcef69",
+    ".agents/skills/elysia-formal-concurrency/SKILL.md": "7032501a5f68ee74edc3cea0c494b8375f04b32982f5eb89b51896823af421d6",
     ".agents/skills/elysia-kernel-debugging/SKILL.md": "062d8d923f9bf9c1ebdc03a9cbd8870919188db28f9f0f57aa3fc5e440486b54",
-    ".agents/skills/elysia-kernel-redteam/SKILL.md": "ad5a55e2e8d115153a61165a9966d79a57821d50d3084a614e3a36c2ce111f60",
+    ".agents/skills/elysia-kernel-redteam/SKILL.md": "f4036420aeaa0482b87b019504ce567802c74ff0bff9787057e45b6189aba1bd",
     ".agents/skills/elysia-nested-vmm-debug/SKILL.md": "acc1ca1c0d69f998acbf64e771ef201d1ad30911b380b8accc01c7daf3987ad0",
-    ".agents/skills/elysia-perf-profiling/SKILL.md": "e09bb6f0198b98af284612cbeed1647530ca68e15cfb269839c67b27fe4a09b6",
+    ".agents/skills/elysia-perf-profiling/SKILL.md": "a06b45cf495a77e7b89face0e1565ad2e454837d5a3916a730b3aa5db800f309",
     ".agents/skills/elysia-time-travel-debug/SKILL.md": "897e7a51709e97957136198803aa01ab69921675091bb69dc908498c20fd7adc",
     ".agents/skills/elysian-semver-release/SKILL.md": "213555fdf2b30e43c207a1a6f0e5a67018fbf7a2e89d4e498565659723125e74",
-    ".agents/skills/elysian-swarm-driver/SKILL.md": "4061a88991c261b03b7b5b59c533e62c008e296228c087e08070cc984ca9e8d4",
+    ".agents/skills/elysian-swarm-driver/SKILL.md": "b0bf8103ae0d03723c93e037fdad607ab542dbbaaa64f35b09af20427689fe5e",
     ".agents/skills/firecracker-kernel-debug/SKILL.md": "2dc2b117246fd91ec4042e43b25fc7a4ff47be2d55affc63044ba7a471064c48",
     ".agents/skills/linear-delivery/SKILL.md": "fd8b9256bd938eaff7724fcb97295aa09f6e154a094a2c3eb26b447da938fcc9",
     ".agents/skills/linear-pr-traceability/SKILL.md": "d68f7ab1c4322df39659378a4cc672230c07548a5f0a199f64cd68c2b220e1bc",

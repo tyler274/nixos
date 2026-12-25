@@ -51,6 +51,7 @@ Also run `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warning
 - **Protected Paths & Defaults**: Never touch protected host checkouts, `/boot`, `/efi`, `/var/lib/sbctl`, physical block devices/pools/NVRAM, or `hosts/cyrene/default.nix`. Keep `cyrene.boot.usePhiLia093 = false` as the safe default until explicit bare-metal cutover.
 - **Model Stability**: Respect user-chosen worker models (do not unilaterally switch models unless quota/error recovery requires it) and never ping canceled workers.
 - **Merge Gate**: Independent verifier `VERIFIED PASS` + 100% green CI required before `@shepherd` squash-merges.
+- **Performance Security Gate**: Every performance PR must satisfy the **Security-Invariant Preservation Gate for Performance Work** in `elysia-perf-profiling/SKILL.md` (Section 3) before verifier sign-off or merge (guard equivalence, happens-before + Loom DPOR proof for concurrent fast paths, bounded cache/pool eviction and ABA safety, complete overwrite/zeroization on buffer reuse, and targeted purple-team fast-path testing).
 
 ## 5. Parallel Swarm Loop
 

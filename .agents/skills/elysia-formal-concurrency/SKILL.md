@@ -75,3 +75,12 @@ or concurrent multi-actor state (refcounts, pin-vs-reclaim, GC vs insert) is a
 
 Ratchet rule: `verus_proof_fns` and `loom_tests` counts in
 `formal/proof-ratchet.json` must grow monotonically alongside `kani` and `miri`.
+
+## 4. Performance Fast-Path Cross-Reference
+
+Whenever an atomic load/store, lock-free latch, cache, or persistent pool is
+added or relaxed to speed up a hot path, also satisfy the mandatory
+**Security-Invariant Preservation Gate for Performance Work** in
+`elysia-perf-profiling/SKILL.md` (Section 3): guard equivalence, happens-before
+plus Loom DPOR proof, bounded cache/pool eviction and ABA safety, full
+overwrite/zeroization on buffer reuse, and targeted purple-team testing.
