@@ -3,13 +3,13 @@
 #
 #   Usage: nix run .#update-vodka [-- path/to/sources.json]
 #
-# Queries git.gtahub.st for the latest skuza/vodka release, verifies the
+# Queries git.gtahub.st for the latest VODKA release, verifies the
 # vodka-linux-x86_64.tar.gz checksum against both SHA256SUMS.txt and a Nix
 # prefetch, and rewrites sources.json in place. Run from the checkout root.
 # Leaves the file untouched when the pin is already current.
 
 sources="${1:-overlays/vodka/sources.json}"
-api_url="https://git.gtahub.st/api/v1/repos/skuza/vodka/releases/latest"
+api_url="https://git.gtahub.st/api/v1/repos/github/git.vodka.build--skuza--vodka/releases/latest"
 asset_name="vodka-linux-x86_64.tar.gz"
 
 die() {

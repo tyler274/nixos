@@ -1,5 +1,5 @@
 # VODKA (Xbox Series compatibility layer launcher) from the official Linux
-# release tarball (git.gtahub.st/skuza/vodka).
+# release tarball (git.gtahub.st/github/git.vodka.build--skuza--vodka).
 #
 # The native Tauri launcher hardcodes /bin/bash, /usr/bin/realpath, and
 # /usr/bin/xdg-open (plus optional /usr/bin/nvidia-smi), so we run it inside
@@ -86,7 +86,7 @@ let
 
     meta = {
       description = "VODKA Xbox Series compatibility layer (Windows runtime + Linux launcher)";
-      homepage = "https://git.gtahub.st/skuza/vodka";
+      homepage = "https://git.gtahub.st/github/git.vodka.build--skuza--vodka";
       # VODKA itself is GPL-3.0-or-later; when withShaderCompiler is enabled,
       # the bundled d3dcompiler_47.dll is from the Microsoft Windows SDK.
       license = lib.licenses.gpl3Plus;
