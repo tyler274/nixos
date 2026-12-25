@@ -287,6 +287,16 @@ class CyreneRunnerGateTests(unittest.TestCase):
         self.assertNotIn("/dev/dri/card", nix_text)
         self.assertNotIn("VK_ICD_FILENAMES =", nix_text)
 
+    def test_runner_restarts_always_with_bounded_burst(self) -> None:
+        nix_text = RUNNER_NIX.read_text(encoding="utf-8")
+        for expected in (
+            'Restart = lib.mkForce "always";',
+            'RestartSec = lib.mkForce "15s";',
+            "StartLimitIntervalSec = 300;",
+            "StartLimitBurst = 10;",
+        ):
+            self.assertIn(expected, nix_text)
+
 
 if __name__ == "__main__":
     unittest.main()
