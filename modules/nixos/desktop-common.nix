@@ -94,6 +94,33 @@ in
 
   services.opensnitch.enable = true;
 
+  # Precaution: the VODKA launcher gets no network. It downloads runtime DLLs
+  # (SDL3, DLSS) and checks for updates over HTTPS; this rule drops all of that.
+  # The game itself, started through umu/Proton, keeps the host network.
+  # Note: rule files in the rules directory that are symlinks to the store and
+  # are not declared here are deleted on the next rebuild.
+  services.opensnitch.rules = {
+    vodka-launcher = {
+      name = "vodka-launcher";
+      enabled = true;
+      action = "deny";
+      duration = "always";
+      operator = {
+        type = "list";
+        operand = "list";
+        list = [
+          {
+            type = "simple";
+            sensitive = false;
+            operand = "process.path";
+            # Matches "$XDG_DATA_HOME/vodka/install/vodka-launcher".
+            data = ".*/vodka/install/vodka-launcher";
+          }
+        ];
+      };
+    };
+  };
+
   services.mullvad-vpn.enable = true;
   services.fwupd.enable = true;
 

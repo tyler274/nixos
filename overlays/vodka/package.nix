@@ -21,6 +21,14 @@
 # `${XDG_DATA_HOME:-~/.local/share}/vodka/install` once per version and runs the
 # launcher from there. Set VODKA_INSTALL_DIR to use another folder.
 #
+# The launcher would download its runtime DLLs (SDL3, DLSS, FSR, Streamline,
+# MFG-Unlocker) from vendor URLs on first run. That set is instead fetched here
+# with fixed hashes (runtimes.json) and copied into the install directory, so
+# the launcher shows every component as verified and needs no network. Block
+# the launcher's network anyway (see the OpenSnitch rule in
+# modules/nixos/desktop-common.nix); a hijacked release URL cannot change
+# content that Nix checks against a pinned hash.
+#
 # `vodka-fhs` exposes the same FHS environment with a bash shell, used to run
 # local dev builds (launcher/src-tauri/target/release/larp-launcher) and for
 # debugging.
@@ -32,6 +40,7 @@
   cabextract,
   makeDesktopItem,
   proton-ge-bin,
+  unzip,
   writeShellScript,
   withShaderCompiler ? false,
 }:
@@ -132,6 +141,7 @@ let
   launch = writeShellScript "vodka-launch" ''
     set -euo pipefail
     src=${lib.escapeShellArg "${vodka-release}/share/vodka"}
+    runtimes=${lib.escapeShellArg "${vodka-runtimes}"}
     version=${lib.escapeShellArg sources.version}
     dest="''${VODKA_INSTALL_DIR:-''${XDG_DATA_HOME:-$HOME/.local/share}/vodka/install}"
 
@@ -139,6 +149,7 @@ let
       echo "vodka: creating a writable VODKA $version installation in $dest" >&2
       mkdir -p "$dest"
       cp -r --no-preserve=ownership "$src"/. "$dest"/
+      cp -r --no-preserve=ownership "$runtimes"/. "$dest"/
       chmod -R u+w "$dest"
       printf '%s\n' "$version" >"$dest/.vodka-version"
     fi
@@ -151,6 +162,36 @@ let
     exec "$dest/vodka-launcher" "$@"
   '';
 
+  runtimes = lib.importJSON ./runtimes.json;
+
+  # One shell fragment per package: unpack the archive (or fetch each file
+  # directly) and place every member at its final path under $out.
+  installRuntime =
+    pkg:
+    if pkg ? archive then
+      "work=$(mktemp -d)\n"
+      + "unzip -q -o ${fetchurl { inherit (pkg.archive) url hash; }} -d \"$work\"\n"
+      + lib.concatMapStringsSep "\n" (
+        m: "install -Dm644 \"$work\"/" + lib.escapeShellArg m.path + " \"$out\"/" + lib.escapeShellArg m.name
+      ) pkg.members
+      + "\nchmod -R u+w \"$work\"\nrm -rf \"$work\"\n"
+    else
+      lib.concatMapStringsSep "\n" (
+        f: "install -Dm644 ${fetchurl { inherit (f) url hash; }} \"$out\"/" + lib.escapeShellArg f.name
+      ) pkg.files
+      + "\n";
+
+  vodka-runtimes = stdenvNoCC.mkDerivation {
+    name = "vodka-runtimes-${sources.version}";
+    nativeBuildInputs = [ unzip ];
+    dontUnpack = true;
+    buildCommand = ''
+      runHook preBuild
+      mkdir -p "$out"
+      ${lib.concatMapStringsSep "\n" installRuntime runtimes.packages}
+      runHook postBuild
+    '';
+  };
   desktopItem = makeDesktopItem {
     name = "vodka";
     desktopName = "VODKA";
