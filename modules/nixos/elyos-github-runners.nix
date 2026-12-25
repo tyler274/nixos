@@ -259,6 +259,11 @@ let
       ];
       MemoryMax = cfg.memoryMax;
       CPUQuota = cfg.cpuQuota;
+      # nixpkgs sets Restart=on-success, which leaves the runner permanently
+      # failed after transient GitHub session-conflict or registration-delete
+      # exits (status=1/FAILURE). Always restart with a bounded burst limit.
+      Restart = lib.mkForce "always";
+      RestartSec = lib.mkForce "15s";
       ReadWritePaths = [
         "${cfg.workDirRoot}/${name}"
         "/nix/var/nix/daemon-socket"
@@ -377,7 +382,11 @@ in
       name: _url:
       lib.nameValuePair "github-runner-${hostSlug}-${name}" {
         after = [ "systemd-tmpfiles-setup.service" ];
-        unitConfig.ConditionPathExists = cfg.tokenFile;
+        unitConfig = {
+          ConditionPathExists = cfg.tokenFile;
+          StartLimitIntervalSec = 300;
+          StartLimitBurst = 10;
+        };
       }
     ) cfg.repos;
   };
