@@ -1,0 +1,100 @@
+{
+  "_comment": [
+    "Runtime DLLs that the VODKA launcher would download from the network on",
+    "first run, pinned to content hashes. Multi-user GitHub release URLs move",
+    "and can be re-pointed, so a hash pin is what makes a takeover harmless.",
+    "Paths are the final locations under the install root, and match the",
+    "PACKAGES table in launcher/src-tauri/src/runtimes.rs of the VODKA 0.9.2",
+    "sources. Bump this file together with sources.json.",
+    "Hashes were checked against the working install in",
+    "$XDG_DATA_HOME/vodka/install."
+  ],
+  "packages": [
+    {
+      "id": "sdl",
+      "archive": {
+        "url": "https://github.com/libsdl-org/SDL/releases/download/release-3.4.20/SDL3-3.4.20-win32-x64.zip",
+        "hash": "sha256-NovtiyTkStnqNymQgU8jQ/z7nkaKu3+PSjvBRscwR1I="
+      },
+      "members": [
+        { "name": "SDL3.dll", "path": "SDL3.dll" },
+        { "name": "sdl3-license.txt", "path": "LICENSE.txt" }
+      ]
+    },
+    {
+      "id": "dlss",
+      "files": [
+        {
+          "name": "dlss/nvngx_dlss.dll",
+          "url": "https://github.com/NVIDIA/DLSS/raw/9981c6350dc58c0ce21f024fd65e31e851c31689/lib/Windows_x86_64/rel/nvngx_dlss.dll",
+          "hash": "sha256-0AtbCrKcPKEBtww6Xss6AbfvM3ZqM4OiihhiMIPmEj4="
+        }
+      ]
+    },
+    {
+      "id": "dlss-rr",
+      "files": [
+        {
+          "name": "dlss/nvngx_dlssd.dll",
+          "url": "https://github.com/NVIDIA/DLSS/raw/9981c6350dc58c0ce21f024fd65e31e851c31689/lib/Windows_x86_64/rel/nvngx_dlssd.dll",
+          "hash": "sha256-tJQ1rjRvIn/q/nu+k32IJ36g7nMjl17AZIjzd/20bO4="
+        }
+      ]
+    },
+    {
+      "id": "dlss-latewarp",
+      "files": [
+        {
+          "name": "dlss/nvngx_latewarp.dll",
+          "url": "https://github.com/skuza-oss/vodka-runtimes/releases/download/latewarp-310.7/nvngx_latewarp.dll",
+          "hash": "sha256-TNB1wWAkWPcxSA2znIyEll+xXDbnfF7MMwSmwZmok9I="
+        }
+      ]
+    },
+    {
+      "id": "fsr",
+      "files": [
+        {
+          "name": "fsr/amd_fidelityfx_loader_dx12.dll",
+          "url": "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/raw/7539ae8b6568ad29ed78a753404351daf3b5cca7/Kits/FidelityFX/signedbin/amd_fidelityfx_loader_dx12.dll",
+          "hash": "sha256-4hkdPAgovkXriv/U4+wDePIpOtw0W3cqcXDtzzsCHss="
+        },
+        {
+          "name": "fsr/amd_fidelityfx_upscaler_dx12.dll",
+          "url": "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/raw/7539ae8b6568ad29ed78a753404351daf3b5cca7/Kits/FidelityFX/signedbin/amd_fidelityfx_upscaler_dx12.dll",
+          "hash": "sha256-qtT8zMspCEplX5pPn2E70iyMA/tKD4hAFIzGVDtMys4="
+        },
+        {
+          "name": "fsr/amd_fidelityfx_framegeneration_dx12.dll",
+          "url": "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/raw/7539ae8b6568ad29ed78a753404351daf3b5cca7/Kits/FidelityFX/signedbin/amd_fidelityfx_framegeneration_dx12.dll",
+          "hash": "sha256-5oQyUvWLA0Gg2A9qILwNhAZD7pW8SMIsrAh0U0RXe7Y="
+        }
+      ]
+    },
+    {
+      "id": "streamline",
+      "archive": {
+        "url": "https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.16/streamline-sdk-v2.14.16.zip",
+        "hash": "sha256-MgQeUdsMq3CaJxtyo1IoG2kMKrvWaagngJQBpd0jlWs="
+      },
+      "members": [
+        { "name": "streamline/sl.interposer.dll", "path": "bin/x64/sl.interposer.dll" },
+        { "name": "streamline/sl.common.dll", "path": "bin/x64/sl.common.dll" },
+        { "name": "streamline/sl.dlss_g.dll", "path": "bin/x64/sl.dlss_g.dll" },
+        { "name": "streamline/sl.reflex.dll", "path": "bin/x64/sl.reflex.dll" },
+        { "name": "streamline/sl.pcl.dll", "path": "bin/x64/sl.pcl.dll" },
+        { "name": "streamline/nvngx_dlssg.dll", "path": "bin/x64/nvngx_dlssg.dll" }
+      ]
+    },
+    {
+      "id": "mfg",
+      "archive": {
+        "url": "https://github.com/dashdogy/MFG-Unlocker/releases/download/v1.7.3/MFGUnlocker-v1.7.3.zip",
+        "hash": "sha256-AEoidH/QCqDqkGtdmm8vfvNVeGMbfzhJ2nPLqBHNEiI="
+      },
+      "members": [
+        { "name": "mfg/MFGUnlocker.dll", "path": "MFGUnlocker.dll" }
+      ]
+    }
+  ]
+}
