@@ -5,6 +5,7 @@
 
   services.elyosGithubRunners = {
     enable = true;
+    gpuAccess = true;
     memoryMax = "24G";
     cpuQuota = "1600%";
   };

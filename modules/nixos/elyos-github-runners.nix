@@ -184,7 +184,8 @@ let
       bash
     ]
     # `pkgs.opensbi` only supports riscv64/riscv32 hostPlatform in nixpkgs.
-    ++ lib.optional pkgs.stdenv.hostPlatform.isRiscV pkgs.opensbi;
+    ++ lib.optional pkgs.stdenv.hostPlatform.isRiscV pkgs.opensbi
+    ++ lib.optional cfg.gpuAccess pkgs.vulkan-tools;
 
   mkRunner = name: url: {
     enable = true;
@@ -197,6 +198,10 @@ let
       "${hostSlug}-kvm"
       "kvm"
       "x86_64"
+    ]
+    ++ lib.optionals cfg.gpuAccess [
+      "${hostSlug}-gpu"
+      "vulkan-hw"
     ];
     user = cfg.user;
     group = cfg.group;
@@ -210,6 +215,11 @@ let
     // lib.optionalAttrs config.programs.nix-ld.enable {
       NIX_LD = "/run/current-system/sw/share/nix-ld/lib/ld.so";
       NIX_LD_LIBRARY_PATH = "/run/current-system/sw/share/nix-ld/lib";
+    }
+    # Do not set VK_ICD_FILENAMES globally so cross-vendor tests can select
+    # NVIDIA, AMD Radeon, or Lavapipe ICDs from this directory individually.
+    // lib.optionalAttrs cfg.gpuAccess {
+      ELYSIAN_VULKAN_ICD_DIR = "/run/opengl-driver/share/vulkan/icd.d";
     };
     serviceOverrides = {
       ProtectSystem = "strict";
@@ -235,6 +245,17 @@ let
         "/dev/urandom r"
         "/dev/random r"
         "char-pts rw"
+      ]
+      ++ lib.optionals cfg.gpuAccess [
+        "/dev/dri/renderD128 rw"
+        "/dev/dri/renderD129 rw"
+        "/dev/nvidia0 rw"
+        "/dev/nvidiactl rw"
+        "/dev/nvidia-modeset rw"
+        "/dev/nvidia-uvm rw"
+        "/dev/nvidia-uvm-tools rw"
+        "/dev/nvidia-caps/nvidia-cap1 r"
+        "/dev/nvidia-caps/nvidia-cap2 r"
       ];
       MemoryMax = cfg.memoryMax;
       CPUQuota = cfg.cpuQuota;
@@ -252,6 +273,8 @@ in
 {
   options.services.elyosGithubRunners = {
     enable = lib.mkEnableOption "hardened owner-only self-hosted KVM GitHub Actions runners for ElyOS repositories (inactive until tokenFile exists)";
+
+    gpuAccess = lib.mkEnableOption "opt-in GPU render-node and NVIDIA Vulkan device access for hardware CUDA-over-Vulkan CI testing";
 
     tokenFile = lib.mkOption {
       type = lib.types.str;
@@ -327,7 +350,7 @@ in
     users.users.${cfg.user} = {
       isSystemUser = true;
       group = cfg.group;
-      extraGroups = [ "kvm" ];
+      extraGroups = [ "kvm" ] ++ lib.optional cfg.gpuAccess "render";
       home = cfg.workDirRoot;
       createHome = false;
       description = "Unprivileged self-hosted GitHub Actions KVM runner";
