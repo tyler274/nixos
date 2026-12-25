@@ -136,7 +136,12 @@ let
         sys.exit(main())
   '';
 
-  preJobGateHook = pkgs.writeScript "cyrene-runner-pre-job-gate.py" preJobGateSource;
+  preJobGatePy = pkgs.writeScript "cyrene-runner-pre-job-gate.py" preJobGateSource;
+
+  # GitHub Actions Runner rejects hook scripts that do not end in `.sh`.
+  preJobGateHook = pkgs.writeShellScript "cyrene-runner-pre-job-gate.sh" ''
+    exec ${pkgs.python3}/bin/python3 ${preJobGatePy} "$@"
+  '';
 
   runnerPackages =
     with pkgs;
@@ -144,7 +149,7 @@ let
       nix
       git
       gh
-      qemu_kvm
+      qemu
       firecracker
       swtpm
       OVMF.fd
@@ -154,6 +159,15 @@ let
       python3
       jq
       curl
+      wget
+      gawk
+      diffutils
+      which
+      util-linux
+      procps
+      bzip2
+      openssh
+      file
       zstd
       gcc
       pkg-config
@@ -204,6 +218,10 @@ let
       ];
       MemoryMax = cfg.memoryMax;
       CPUQuota = cfg.cpuQuota;
+      ReadWritePaths = [
+        "${cfg.workDirRoot}/${name}"
+        "/nix/var/nix/daemon-socket"
+      ];
       # Keep nixpkgs github-runner's stricter StateDirectoryMode = "0700" for
       # per-runner state; workDirRoot itself is managed via systemd.tmpfiles.rules
       # below as 0750 root:<group> so the runner user cannot replace tokenFile
@@ -294,6 +312,8 @@ in
       createHome = false;
       description = "Unprivileged self-hosted GitHub Actions KVM runner";
     };
+
+    nix.settings.allowed-users = lib.mkAfter [ cfg.user ];
 
     # Create workDirRoot and per-runner workDirs before systemd sets up
     # ProtectSystem=strict + BindPaths mount namespacing (which runs before

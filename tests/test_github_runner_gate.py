@@ -245,6 +245,21 @@ class CyreneRunnerGateTests(unittest.TestCase):
         self.assertEqual(res.returncode, 1)
         self.assertIn("sender_not_allowed", res.stderr)
 
+    def test_hook_env_uses_shell_wrapper_invoking_python_gate(self) -> None:
+        nix_text = RUNNER_NIX.read_text(encoding="utf-8")
+        self.assertIn(
+            'preJobGatePy = pkgs.writeScript "cyrene-runner-pre-job-gate.py" preJobGateSource;',
+            nix_text,
+        )
+        self.assertRegex(
+            nix_text,
+            r'preJobGateHook\s*=\s*pkgs\.writeShellScript\s+"cyrene-runner-pre-job-gate\.sh"\s*\'\'\s*exec\s+\$\{pkgs\.python3\}/bin/python3\s+\$\{preJobGatePy\}\s+"\$@"\s*\'\';',
+        )
+        self.assertIn(
+            'ACTIONS_RUNNER_HOOK_JOB_STARTED = "${preJobGateHook}";',
+            nix_text,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
