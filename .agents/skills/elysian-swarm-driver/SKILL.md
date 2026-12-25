@@ -55,7 +55,18 @@ Also run `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warning
 
 ## 5. Parallel Swarm Loop
 
+### Mandatory Quad-Pillar Wave Composition Rule
+
+Every wave going forward must include all four pillars before dispatch (no pillar may be omitted):
+
+1. **Feature / Linear Backlog tracks:** Roadmap and implementation deliverables tied to real `DAB-NNN` Linear tickets.
+2. **Dedicated Purple-Team Audit track:** Safe, non-destructive verification inside authorized local sandboxes covering both core security surfaces and newly introduced fast paths, backed by 4-tool non-regression proofs (Verus, Loom DPOR, Kani, Miri Tree Borrows; see `elysia-kernel-redteam`).
+3. **Independent Performance Profiling & Optimization track:** Real measured before/after benchmarks on representative workloads (with hardware vs virtualized context stated explicitly), strictly gated by the **Security-Invariant Preservation Gate for Performance Work** (`elysia-perf-profiling/SKILL.md`, Section 3) and 4-tool formal proofs.
+4. **Dedicated Docs, Benchmarks, READMEs & Book Sync track (`DAB-586`):** Keep `docs/book/` chapters, `metrics-snapshot.md`, appendices, `README.md`, `ROADMAP.md`, and published benchmark tables current on every wave so documentation and published metrics never drift (run `mdbook build docs/book` when book sources change).
+
+### Execution Cycle
+
 1. **Discover** open PRs, default branch SHAs, active `/tmp/` clones, and Linear milestones before assigning work.
-2. **Partition** tracks with strictly disjoint file scopes (avoid concurrent edits to root `Cargo.{toml,lock}`, `flake.{nix,lock}`, `SUMMARY.md`, and `scripts/tcb-unsafe-audit.sh` unless sequenced).
-3. **Verify** every PR through an independent verifier agent who re-runs checks on the exact PR `HEAD`.
+2. **Partition** all four pillars into tracks with strictly disjoint file scopes (avoid concurrent edits to root `Cargo.{toml,lock}`, `flake.{nix,lock}`, `SUMMARY.md`, and `scripts/tcb-unsafe-audit.sh` unless sequenced).
+3. **Verify** every PR across all four pillars through an independent verifier agent who re-runs checks on the exact PR `HEAD`.
 4. **Land** via `@shepherd` once verified and all CI checks pass, clean up ephemeral `/tmp/` workspaces, and transition Linear tickets only after the Section 6 closing gate passes.

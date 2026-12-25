@@ -84,3 +84,23 @@ added or relaxed to speed up a hot path, also satisfy the mandatory
 `elysia-perf-profiling/SKILL.md` (Section 3): guard equivalence, happens-before
 plus Loom DPOR proof, bounded cache/pool eviction and ABA safety, full
 overwrite/zeroization on buffer reuse, and targeted purple-team testing.
+
+## 5. Faulty & Malicious Hardware Threat Model & Safety-Critical Safeguards
+
+Whenever verifying drivers, DMA rings, IRQ-to-waker bridges, IOMMU domains, or
+firmware/bus parsers (PCIe, USB, Thunderbolt, NVMe, GPU), satisfy the mandatory
+DO-178C/ISO-26262-grade checklist in `linux-driver-porting-elysia/SKILL.md`
+(Section 3):
+
+- **(a)** Copy-once DMA bounce/descriptor snapshots (no double-fetch TOCTOU
+  `CWE-367`; model concurrent device mutation in Loom where applicable).
+- **(b)** Bounded MMIO polling rejecting `0xFFFF_FFFF` /
+  `0xFFFF_FFFF_FFFF_FFFF` bus-fault/hot-unplug reads (prove termination in
+  Verus/Kani).
+- **(c)** Strict default-deny IOMMU/DMA-window and BAR/ECAM/ACPI/FDT
+  overlap/overflow validation (Verus `forall N` disjointness + zero-`kani::assume`
+  overflow proofs).
+- **(d)** IRQ storm rate-limiting and MCE/ECC poison-page quarantine invariants
+  (monotonic quarantine state, never re-allocated).
+- **(e)** Full 4-tool formal verification (Verus, Loom DPOR, Kani zero
+  `kani::assume`, Miri Tree Borrows with leak detection ON).
