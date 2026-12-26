@@ -93,8 +93,20 @@ class TestCyreneSubhostL1(unittest.TestCase):
           runnerCount = builtins.length (builtins.attrNames c.services.elyosGithubRunners.repos);
           hasPrepare = svcs ? elysian-subhost-prepare;
           hasSwtpm = svcs ? elysian-subhost-swtpm;
+          hasVirtiofsd = svcs ? elysian-subhost-virtiofsd;
           hasVm = svcs ? elysian-subhost-vm;
           vmWantedBy = svcs.elysian-subhost-vm.wantedBy;
+          vmExecStart = svcs.elysian-subhost-vm.serviceConfig.ExecStart;
+          prepareScript = svcs.elysian-subhost-prepare.script;
+          virtiofsExecStart = svcs.elysian-subhost-virtiofsd.serviceConfig.ExecStart;
+          hasBaseImagePackage = vm.baseImagePackage != null;
+          baseImageName = if vm.baseImagePackage != null then vm.baseImagePackage.name else null;
+          authorizedKeys = vm.authorizedKeys;
+          moleAuthorizedKeys = c.services.mole-sandbox.authorizedKeys;
+          pkgNames = map (p: p.name) c.environment.systemPackages;
+          sshForwardPort = vm.sshForwardPort;
+          authorizedKeysFile = vm.authorizedKeysFile;
+          sharedCacheReadOnlyDir = vm.sharedCacheReadOnlyDir;
           hasNestedModprobe = builtins.match ".*options kvm_amd nested=1.*" c.boot.extraModprobeConfig != null;
         }}
         """
@@ -117,8 +129,27 @@ class TestCyreneSubhostL1(unittest.TestCase):
         self.assertEqual(data["runnerCount"], 7)
         self.assertEqual(data["hasPrepare"], True)
         self.assertEqual(data["hasSwtpm"], True)
+        self.assertEqual(data["hasVirtiofsd"], True)
         self.assertEqual(data["hasVm"], True)
         self.assertEqual(data["vmWantedBy"], [])
+        self.assertEqual(data["hasBaseImagePackage"], True)
+        self.assertEqual(data["baseImageName"], "elysian-subhost-l1-image")
+        self.assertTrue(len(data["authorizedKeys"]) > 0)
+        self.assertEqual(data["authorizedKeys"], data["moleAuthorizedKeys"])
+        self.assertIn("elysian-subhost-ssh", data["pkgNames"])
+        self.assertIn("elysian-subhost-reset", data["pkgNames"])
+        self.assertIn("cp --reflink=auto", data["prepareScript"])
+        self.assertIn("sha256sum", data["prepareScript"])
+        self.assertIn("org.elysian:image-path=", data["prepareScript"])
+        self.assertEqual(data["sshForwardPort"], 2222)
+        self.assertEqual(data["authorizedKeysFile"], "/agents/elysian/vms/authorized_keys")
+        self.assertEqual(data["sharedCacheReadOnlyDir"], "/agents/elysian/cache")
+        self.assertIn("hostfwd=tcp:127.0.0.1:2222-:22", data["vmExecStart"])
+        self.assertNotIn("0.0.0.0", data["vmExecStart"])
+        self.assertIn("fat:ro:/run/elysian-subhost/seed", data["vmExecStart"])
+        self.assertIn("vhost-user-fs-pci,chardev=chrcache,tag=elysian-cache", data["vmExecStart"])
+        self.assertIn("--readonly", data["virtiofsExecStart"])
+        self.assertIn("--shared-dir=/agents/elysian/cache", data["virtiofsExecStart"])
         self.assertEqual(data["hasNestedModprobe"], True)
 
     def test_cyrene_vm_ci_disables_subhost_l1(self) -> None:
