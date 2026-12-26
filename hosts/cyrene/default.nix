@@ -30,6 +30,7 @@
     ./world-rebuild.nix
     ./elysian-sandbox.nix
     ./github-runners.nix
+    ./subhost-l1.nix
     ./zfs
     inputs.aagl.nixosModules.default
   ];
@@ -134,12 +135,6 @@
   ];
 
   hardware.nvidia.package = config.boot.kernelPackages.nvidiaPackages.latest;
-
-  # Opt-in L1 Elysian sub-host lab VM (M28.1 / DAB-1475).
-  # Disabled by default; activate only when explicitly flipped on.
-  services.elysianSubhostVm = {
-    enable = false;
-  };
 
   services.earlyoom = {
     enable = false;

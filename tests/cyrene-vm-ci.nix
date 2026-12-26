@@ -18,6 +18,7 @@ vm.extendModules {
 
     # The hosted greeter VM does not mount the host agents ZFS pool.
     services.elyosGithubRunners.enable = lib.mkForce false;
+    services.elysianSubhostVm.enable = lib.mkForce false;
 
     # These modules unconditionally install third-party Windows software.
     disabledModules = [
