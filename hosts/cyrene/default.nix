@@ -17,6 +17,7 @@
     # ../../modules/nixos/kwin-git.nix
     ../../modules/nixos/zfs-home.nix
     ../../modules/nixos/nvidia.nix
+    ../../modules/nixos/nvbroadcast.nix
     ../../modules/nixos/ollama.nix
     ../../modules/nixos/steam-usb.nix
     ../../modules/nixos/xtool-studio
@@ -166,6 +167,26 @@
   # programs.chromium.enablePlasmaBrowserIntegration = true;
   programs.gamescope.enable = true;
   programs.gamemode.enable = true;
+
+  # NV Broadcast: AI virtual camera and microphone effects (overlays/nvbroadcast).
+  # Its virtual camera needs a v4l2loopback device. OBS already declares one
+  # (modules/nixos/desktop-common.nix, /dev/video1), and modprobe combines all
+  # `options v4l2loopback` lines for one kernel module, so a second line would
+  # clash. Declare both devices once below instead.
+  programs.nvbroadcast = {
+    enable = true;
+    v4l2loopback = {
+      configureModule = false;
+      videoNr = 10;
+    };
+  };
+
+  # Replaces OBS's own v4l2loopback declaration: one instance, two devices.
+  programs.obs-studio.enableVirtualCamera = lib.mkForce false;
+  boot.extraModprobeConfig = ''
+    # /dev/video1 = OBS virtual camera, /dev/video10 = NV Broadcast.
+    options v4l2loopback devices=2 video_nr=1,10 card_label="OBS Cam,NVbroadcast" exclusive_caps=1,1 max_buffers=4,4
+  '';
 
   # Enable the anime game launchers
   programs.anime-game-launcher.enable = true; # Adds launcher and /etc/hosts rules
