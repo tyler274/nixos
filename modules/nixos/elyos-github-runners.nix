@@ -230,11 +230,15 @@ let
       # rustc invocations (rustc -C incremental is non-cacheable by sccache).
       CARGO_INCREMENTAL = "0";
       CARGO_HOME = "${cfg.cacheDirRoot}/cargo";
-      RUSTUP_HOME = "${cfg.cacheDirRoot}/rustup";
+      # Isolate RUSTUP_HOME per slot: rustup is not concurrent-writer safe
+      # (parallel component installs race with Directory not empty / os error 39).
+      RUSTUP_HOME = "${cfg.cacheDirRoot}/rustup-${name}";
       RUSTC_WRAPPER = "sccache";
       SCCACHE_DIR = "${cfg.cacheDirRoot}/sccache";
       SCCACHE_CACHE_SIZE = cfg.sccacheMaxSize;
-      TMPDIR = "${cfg.workDirRoot}/${name}/.tmp";
+      # Keep TMPDIR outside workDir: ephemeral runner restarts wipe workDir,
+      # removing workDir/.tmp and causing ENOENT in sccache/rustc.
+      TMPDIR = "${cfg.cacheDirRoot}/tmp-${name}";
       # Isolate each runner's sccache daemon on its own Unix socket inside PrivateTmp=true
       # so parallel slots never share default TCP 127.0.0.1:4226 (which causes cross-runner
       # EROFS under ProtectSystem=strict + per-slot ReadWritePaths).
@@ -295,7 +299,8 @@ let
       ReadWritePaths = [
         "${cfg.workDirRoot}/${name}"
         "${cfg.cacheDirRoot}/cargo"
-        "${cfg.cacheDirRoot}/rustup"
+        "${cfg.cacheDirRoot}/rustup-${name}"
+        "${cfg.cacheDirRoot}/tmp-${name}"
         "${cfg.cacheDirRoot}/sccache"
         "/nix/var/nix/daemon-socket"
       ];
@@ -327,7 +332,7 @@ in
     cacheDirRoot = lib.mkOption {
       type = lib.types.str;
       default = "${cfg.workDirRoot}/shared-cache";
-      description = "Root directory holding persistent shared cargo, rustup, and sccache caches.";
+      description = "Root directory holding persistent shared cargo/sccache caches and per-slot rustup/tmp directories.";
     };
 
     sccacheMaxSize = lib.mkOption {
@@ -466,11 +471,10 @@ in
             ${lib.escapeShellArg cfg.cacheDirRoot}
           install -d -m 0750 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} \
             ${lib.escapeShellArg "${cfg.cacheDirRoot}/cargo"} \
-            ${lib.escapeShellArg "${cfg.cacheDirRoot}/rustup"} \
             ${lib.escapeShellArg "${cfg.cacheDirRoot}/sccache"} \
             ${lib.concatMapStringsSep " " (
               name:
-              "${lib.escapeShellArg "${cfg.workDirRoot}/${name}"} ${lib.escapeShellArg "${cfg.workDirRoot}/${name}/.tmp"}"
+              "${lib.escapeShellArg "${cfg.workDirRoot}/${name}"} ${lib.escapeShellArg "${cfg.cacheDirRoot}/rustup-${name}"} ${lib.escapeShellArg "${cfg.cacheDirRoot}/tmp-${name}"}"
             ) (lib.attrNames cfg.repos)}
         '';
       };
