@@ -341,6 +341,7 @@ class CyreneRunnerGateTests(unittest.TestCase):
             "sccache",
             'default = "${cfg.workDirRoot}/shared-cache";',
             'default = "40G";',
+            'CARGO_INCREMENTAL = "0";',
             'CARGO_HOME = "${cfg.cacheDirRoot}/cargo";',
             'RUSTUP_HOME = "${cfg.cacheDirRoot}/rustup";',
             'RUSTC_WRAPPER = "sccache";',
@@ -348,6 +349,11 @@ class CyreneRunnerGateTests(unittest.TestCase):
             'SCCACHE_CACHE_SIZE = cfg.sccacheMaxSize;',
             'TMPDIR = "${cfg.workDirRoot}/${name}/.tmp";',
             'SCCACHE_SERVER_UDS = "/tmp/sccache-${name}.sock";',
+            'cyrene-runner-post-job-stats.sh',
+            'ACTIONS_RUNNER_HOOK_JOB_COMPLETED = "${postJobStatsHook}";',
+            "sccache --show-stats || true",
+            'du -sh "$SCCACHE_DIR" || true',
+            "exit 0",
             "elyos-github-runners-dirs = {",
             "findmnt -n -o SOURCE --target",
             'requires = [ "elyos-github-runners-dirs.service" ] ++ cfg.requiredUnits;',
@@ -379,6 +385,7 @@ class CyreneRunnerGateTests(unittest.TestCase):
         )
         for expected in (
             "agentsPoolCreated",
+            'sccacheMaxSize = "128G";',
             'tokenFile = "/var/lib/github-runners/pat.token";',
             'workDirRoot = "/agents/elysian/ci/github-runners";',
             'cacheDirRoot = "/agents/elysian/cache/github-runners";',

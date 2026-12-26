@@ -143,6 +143,19 @@ let
     exec ${pkgs.python3}/bin/python3 ${preJobGatePy} "$@"
   '';
 
+  # Fail-open post-job telemetry hook logging sccache hits/misses/non-cacheable
+  # counts and actual SCCACHE_DIR disk usage without ever failing a CI job.
+  postJobStatsHook = pkgs.writeShellScript "cyrene-runner-post-job-stats.sh" ''
+    set +e
+    echo "=== cyrene-runner sccache stats ==="
+    ${pkgs.sccache}/bin/sccache --show-stats || true
+    if [ -n "''${SCCACHE_DIR:-}" ] && [ -d "$SCCACHE_DIR" ]; then
+      echo "=== cyrene-runner SCCACHE_DIR disk usage ==="
+      ${pkgs.coreutils}/bin/du -sh "$SCCACHE_DIR" || true
+    fi
+    exit 0
+  '';
+
   runnerPackages =
     with pkgs;
     [
@@ -210,8 +223,12 @@ let
     extraPackages = runnerPackages;
     extraEnvironment = {
       ACTIONS_RUNNER_HOOK_JOB_STARTED = "${preJobGateHook}";
+      ACTIONS_RUNNER_HOOK_JOB_COMPLETED = "${postJobStatsHook}";
       SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
       NIX_SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
+      # Disable incremental compilation so sccache can cache dev/test/clippy
+      # rustc invocations (rustc -C incremental is non-cacheable by sccache).
+      CARGO_INCREMENTAL = "0";
       CARGO_HOME = "${cfg.cacheDirRoot}/cargo";
       RUSTUP_HOME = "${cfg.cacheDirRoot}/rustup";
       RUSTC_WRAPPER = "sccache";

@@ -11,6 +11,7 @@ in
     gpuAccess = true;
     memoryMax = "12G";
     cpuQuota = "1000%";
+    sccacheMaxSize = "128G";
     tokenFile = "/var/lib/github-runners/pat.token";
     # Keep `elysia` and `elysian-realm` suffixes intact so existing systemd units
     # (`github-runner-cyrene-elysia`, `github-runner-cyrene-elysian-realm`) do not rename.
