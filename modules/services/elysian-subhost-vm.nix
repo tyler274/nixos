@@ -26,10 +26,65 @@ let
     builtins.any (s: s == ".." || s == ".zfs") segments;
 
   isSafeAbsPath =
-    p: p != "" && lib.hasPrefix "/" p && !(lib.hasInfix "\\" p) && !(hasForbiddenSegment p);
+    p:
+    p != ""
+    && lib.hasPrefix "/" p
+    && !(lib.hasInfix "\\" p)
+    && !(lib.hasInfix "," p)
+    && !(hasForbiddenSegment p);
 
   isSafeAgentsPath =
     p: isSafeAbsPath p && lib.hasPrefix "/agents/" p && !(lib.hasPrefix "/agents/.." p);
+
+  isSafeSharedCachePath =
+    p:
+    isSafeAbsPath p
+    && (p == "/agents/elysian/cache" || lib.hasPrefix "/agents/elysian/cache/" p)
+    && !(lib.hasInfix "/./" p)
+    && !(lib.hasInfix "//" p);
+
+  isSafeAuthorizedKeysPath =
+    let
+      forbiddenExact = [
+        "id_rsa"
+        "id_ed25519"
+        "id_ecdsa"
+        "id_dsa"
+        "pat.token"
+      ];
+      forbiddenSuffixes = [
+        ".pem"
+        ".key"
+        ".token"
+        "_key"
+      ];
+    in
+    p:
+    let
+      base = lib.toLower (builtins.baseNameOf p);
+    in
+    isSafeAbsPath p
+    && p != "/tmp"
+    && !(lib.hasPrefix "/tmp/" p)
+    && p != "/var/tmp"
+    && !(lib.hasPrefix "/var/tmp/" p)
+    && !(builtins.elem base forbiddenExact)
+    && !(builtins.any (sfx: lib.hasSuffix sfx base) forbiddenSuffixes);
+
+  ed25519KeyRegex = "(ssh-ed25519|sk-ssh-ed25519@openssh\\.com) [A-Za-z0-9+/]{20,}={0,2}( [A-Za-z0-9._@:+-][A-Za-z0-9._@:+ -]*)?";
+
+  isValidEd25519PublicKey =
+    k:
+    !(lib.hasInfix "\n" k)
+    && !(lib.hasInfix "\r" k)
+    && !(lib.hasInfix "\t" k)
+    && builtins.match ed25519KeyRegex k != null;
+
+  hasSeed = cfg.authorizedKeys != [ ] || cfg.authorizedKeysFile != null;
+
+  staticAuthorizedKeysFile = pkgs.writeText "elysian-l1-authorized-keys" (
+    lib.concatMapStrings (k: k + "\n") cfg.authorizedKeys
+  );
 
   isSafeRunPath = p: isSafeAbsPath p && lib.hasPrefix "/run/" p && p != "/run/";
 
@@ -55,6 +110,8 @@ let
 
   qmpSocket = "${cfg.runtimeDir}/qmp.sock";
   swtpmSocket = "${cfg.runtimeDir}/swtpm.sock";
+  virtiofsSocket = "${cfg.runtimeDir}/virtiofs-cache.sock";
+  seedDir = "${cfg.runtimeDir}/seed";
   tpmStateDir = "${cfg.vmDir}/tpm";
   efiDir = "${cfg.vmDir}/efi";
   varsFile = "${cfg.vmDir}/OVMF_VARS.fd";
@@ -97,6 +154,28 @@ let
     "emulator,id=tpm0,chardev=chrtpm"
     "-device"
     "tpm-tis,tpmdev=tpm0"
+  ]
+  ++ lib.optionals (cfg.sshForwardPort != null) [
+    "-netdev"
+    "user,id=l1net,hostfwd=tcp:127.0.0.1:${toString cfg.sshForwardPort}-:22"
+    "-device"
+    "virtio-net-pci,netdev=l1net"
+  ]
+  ++ lib.optionals hasSeed [
+    "-drive"
+    "id=l1seed,if=none,format=raw,readonly=on,file=fat:ro:${seedDir}"
+    "-device"
+    "virtio-blk-pci,drive=l1seed"
+  ]
+  ++ lib.optionals (cfg.sharedCacheReadOnlyDir != null) [
+    "-object"
+    "memory-backend-memfd,id=mem,size=${toString cfg.memoryMiB}M,share=on"
+    "-numa"
+    "node,memdev=mem"
+    "-chardev"
+    "socket,id=chrcache,path=${virtiofsSocket}"
+    "-device"
+    "vhost-user-fs-pci,chardev=chrcache,tag=elysian-cache"
   ]
   ++ lib.optionals (cfg.philia093EfiPath != null) [
     "-drive"
@@ -192,6 +271,36 @@ in
       type = lib.types.int;
       default = 3;
       description = "vhost-vsock guest CID for host-to-L1 control transport (must be >= 3).";
+    };
+
+    sshForwardPort = lib.mkOption {
+      type = lib.types.nullOr lib.types.port;
+      default = 2222;
+      description = "Loopback-only (127.0.0.1) host TCP port forwarded to guest SSH port 22 via QEMU SLIRP. Null disables user-mode networking.";
+    };
+
+    baseImagePackage = lib.mkOption {
+      type = lib.types.nullOr lib.types.package;
+      default = null;
+      description = "Optional Nix package providing <diskImageName> (e.g. elysian-realm subhost-l1-image) auto-provisioned into baseDataset@baseSnapshot when absent.";
+    };
+
+    authorizedKeys = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      description = "Declarative ssh-ed25519 / sk-ssh-ed25519 public keys staged at runtime into /run/elysian-subhost/seed/authorized_keys.";
+    };
+
+    authorizedKeysFile = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "Optional host public authorized_keys path appended at runtime into read-only /run/elysian-subhost/seed/authorized_keys (never baked into /nix/store).";
+    };
+
+    sharedCacheReadOnlyDir = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "Optional read-only host cache directory under /agents/elysian/cache shared into L1 via unprivileged virtiofsd --readonly (tag elysian-cache).";
     };
 
     secureBoot = lib.mkOption {
@@ -300,6 +409,23 @@ in
         message = "services.elysianSubhostVm.vsockCid must be >= 3.";
       }
       {
+        assertion =
+          cfg.sshForwardPort == null || (cfg.sshForwardPort >= 1024 && cfg.sshForwardPort <= 65535);
+        message = "services.elysianSubhostVm.sshForwardPort must be null or an unprivileged TCP port (1024..65535).";
+      }
+      {
+        assertion = builtins.all isValidEd25519PublicKey cfg.authorizedKeys;
+        message = "services.elysianSubhostVm.authorizedKeys may contain only plain ssh-ed25519 or sk-ssh-ed25519@openssh.com public keys without control characters or forced options.";
+      }
+      {
+        assertion = cfg.authorizedKeysFile == null || isSafeAuthorizedKeysPath cfg.authorizedKeysFile;
+        message = "services.elysianSubhostVm.authorizedKeysFile must be an absolute public-key path outside /tmp and /var/tmp without traversal, '.zfs', commas, or private-key/token names.";
+      }
+      {
+        assertion = cfg.sharedCacheReadOnlyDir == null || isSafeSharedCachePath cfg.sharedCacheReadOnlyDir;
+        message = "services.elysianSubhostVm.sharedCacheReadOnlyDir must be under /agents/elysian/cache (never rpool or /tmp) without traversal, '.zfs', or commas.";
+      }
+      {
         assertion = !cfg.secureBoot || cfg.requireTpm2;
         message = "services.elysianSubhostVm.secureBoot requires requireTpm2 = true.";
       }
@@ -327,6 +453,72 @@ in
       "d ${cfg.runtimeDir} 0750 ${cfg.user} ${cfg.group} -"
     ];
 
+    environment.systemPackages =
+      lib.optional (cfg.sshForwardPort != null) (
+        pkgs.writeShellApplication {
+          name = "elysian-subhost-ssh";
+          runtimeInputs = [ pkgs.openssh ];
+          text = ''
+            exec ssh -p ${toString cfg.sshForwardPort} -o StrictHostKeyChecking=accept-new elysian@127.0.0.1 "$@"
+          '';
+        }
+      )
+      ++ [
+        (pkgs.writeShellApplication {
+          name = "elysian-subhost-reset";
+          runtimeInputs = [
+            config.boot.zfs.package
+            pkgs.coreutils
+            pkgs.systemd
+            pkgs.util-linux
+          ];
+          text = ''
+            refresh_base=0
+            if [ "$#" -gt 0 ]; then
+              if [ "$#" -eq 1 ] && [ "$1" = "--refresh-base" ]; then
+                refresh_base=1
+              else
+                echo "usage: elysian-subhost-reset [--refresh-base]" >&2
+                exit 2
+              fi
+            fi
+
+            probe=${lib.escapeShellArg cfg.vmDir}
+            while [ ! -e "$probe" ] && [ "$probe" != "/" ]; do
+              probe="$(dirname "$probe")"
+            done
+            src="$(findmnt -n -o SOURCE --target "$probe" || true)"
+            case "$src" in
+              agents/elysian/vms|agents/elysian/vms/*) ;;
+              *)
+                echo "elysian-subhost-reset: refusing unmounted agents/elysian/vms path (probe='$probe', source='$src')" >&2
+                exit 1
+                ;;
+            esac
+
+            active_ds=${lib.escapeShellArg cfg.activeDataset}
+            base_snap=${lib.escapeShellArg "${cfg.baseDataset}@${cfg.baseSnapshot}"}
+
+            systemctl stop elysian-subhost-vm.service || true
+            ${lib.optionalString cfg.requireTpm2 "systemctl stop elysian-subhost-swtpm.service || true"}
+            ${lib.optionalString (
+              cfg.sharedCacheReadOnlyDir != null
+            ) "systemctl stop elysian-subhost-virtiofsd.service || true"}
+            systemctl stop elysian-subhost-prepare.service || true
+
+            if zfs list -H "$active_ds" >/dev/null 2>&1; then
+              zfs destroy "$active_ds"
+            fi
+            if [ "$refresh_base" -eq 1 ] && zfs list -H -t snapshot "$base_snap" >/dev/null 2>&1; then
+              zfs destroy "$base_snap"
+            fi
+
+            systemctl start elysian-subhost-prepare.service
+            systemctl start elysian-subhost-vm.service
+          '';
+        })
+      ];
+
     systemd.services = {
       elysian-subhost-prepare = {
         description = "Verify agents pool, kvm_amd.nested, and ZFS CoW clone for L1 Elysian sub-host VM";
@@ -335,6 +527,8 @@ in
         path = [
           config.boot.zfs.package
           pkgs.coreutils
+          pkgs.gawk
+          pkgs.gnugrep
           pkgs.util-linux
         ];
         serviceConfig = {
@@ -369,6 +563,53 @@ in
                 ;;
             esac
           ''}
+          ${lib.optionalString (cfg.baseImagePackage != null) ''
+            base_ds=${lib.escapeShellArg cfg.baseDataset}
+            base_snap=${lib.escapeShellArg "${cfg.baseDataset}@${cfg.baseSnapshot}"}
+            base_probe=${lib.escapeShellArg "/${cfg.baseDataset}"}
+            while [ ! -e "$base_probe" ] && [ "$base_probe" != "/" ]; do
+              base_probe="$(dirname "$base_probe")"
+            done
+            base_src="$(findmnt -n -o SOURCE --target "$base_probe" || true)"
+            case "$base_src" in
+              agents/elysian/vms|agents/elysian/vms/*) ;;
+              *)
+                echo "elysian-subhost-prepare: refusing unmounted base dataset parent (probe='$base_probe', source='$base_src')" >&2
+                exit 1
+                ;;
+            esac
+            if ! zfs list -H "$base_ds" >/dev/null 2>&1; then
+              zfs create -o mountpoint=${lib.escapeShellArg "/${cfg.baseDataset}"} "$base_ds"
+            fi
+            if ! zfs list -H -t snapshot "$base_snap" >/dev/null 2>&1; then
+              src_img=${lib.escapeShellArg "${cfg.baseImagePackage}/${cfg.diskImageName}"}
+              if [ ! -f "$src_img" ]; then
+                echo "elysian-subhost-prepare: baseImagePackage missing '$src_img'" >&2
+                exit 1
+              fi
+              base_mnt="$(zfs get -H -o value mountpoint "$base_ds")"
+              case "$base_mnt" in
+                /agents/elysian/vms/*) ;;
+                *)
+                  echo "elysian-subhost-prepare: refusing unexpected base mountpoint '$base_mnt'" >&2
+                  exit 1
+                  ;;
+              esac
+              dst_img="$base_mnt/${cfg.diskImageName}"
+              tmp_img="$dst_img.tmp.$$"
+              trap 'rm -f "$tmp_img"' EXIT
+              src_sha="$(sha256sum "$src_img" | awk '{print $1}')"
+              cp --reflink=auto "$src_img" "$tmp_img"
+              dst_sha="$(sha256sum "$tmp_img" | awk '{print $1}')"
+              if [ "$src_sha" != "$dst_sha" ]; then
+                echo "elysian-subhost-prepare: sha256 mismatch copying base image" >&2
+                exit 1
+              fi
+              mv -f "$tmp_img" "$dst_img"
+              trap - EXIT
+              zfs snapshot -o org.elysian:image-path=${lib.escapeShellArg "${cfg.baseImagePackage}"} "$base_snap"
+            fi
+          ''}
           if ! zfs list -H ${lib.escapeShellArg cfg.activeDataset} >/dev/null 2>&1; then
             snap=${lib.escapeShellArg "${cfg.baseDataset}@${cfg.baseSnapshot}"}
             if ! zfs list -H -t snapshot "$snap" >/dev/null 2>&1; then
@@ -387,6 +628,48 @@ in
               ${lib.escapeShellArg cfg.ovmfVarsTemplatePath} \
               ${lib.escapeShellArg varsFile}
           fi
+          ${lib.optionalString (cfg.sharedCacheReadOnlyDir != null) ''
+            cache_probe=${lib.escapeShellArg cfg.sharedCacheReadOnlyDir}
+            while [ ! -e "$cache_probe" ] && [ "$cache_probe" != "/" ]; do
+              cache_probe="$(dirname "$cache_probe")"
+            done
+            cache_src="$(findmnt -n -o SOURCE --target "$cache_probe" || true)"
+            case "$cache_src" in
+              agents/*) ;;
+              *)
+                echo "elysian-subhost-prepare: refusing unmounted cache share '${cfg.sharedCacheReadOnlyDir}' (probe='$cache_probe', source='$cache_src')" >&2
+                exit 1
+                ;;
+            esac
+            if [ ! -d ${lib.escapeShellArg cfg.sharedCacheReadOnlyDir} ]; then
+              echo "elysian-subhost-prepare: sharedCacheReadOnlyDir '${cfg.sharedCacheReadOnlyDir}' does not exist" >&2
+              exit 1
+            fi
+          ''}
+          ${lib.optionalString hasSeed ''
+            install -d -m 0750 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} ${lib.escapeShellArg seedDir}
+            rm -f ${lib.escapeShellArg "${seedDir}/authorized_keys"}
+            printf 'elysian-l1-seed\n' > ${lib.escapeShellArg "${seedDir}/seed.txt"}
+            chown ${lib.escapeShellArg "${cfg.user}:${cfg.group}"} ${lib.escapeShellArg "${seedDir}/seed.txt"}
+            chmod 0640 ${lib.escapeShellArg "${seedDir}/seed.txt"}
+            : > ${lib.escapeShellArg "${seedDir}/authorized_keys"}
+            ${lib.optionalString (cfg.authorizedKeys != [ ]) ''
+              cat ${lib.escapeShellArg "${staticAuthorizedKeysFile}"} >> ${lib.escapeShellArg "${seedDir}/authorized_keys"}
+            ''}
+            ${lib.optionalString (cfg.authorizedKeysFile != null) ''
+              if [ -L ${lib.escapeShellArg cfg.authorizedKeysFile} ]; then
+                echo "elysian-subhost-prepare: WARNING refusing symlink authorizedKeysFile" >&2
+              elif [ -f ${lib.escapeShellArg cfg.authorizedKeysFile} ]; then
+                grep -E '^(ssh-ed25519|sk-ssh-ed25519@openssh\.com) [A-Za-z0-9+/]{20,}={0,2}( [A-Za-z0-9._@:+-][A-Za-z0-9._@:+ -]*)?$' \
+                  ${lib.escapeShellArg cfg.authorizedKeysFile} \
+                  >> ${lib.escapeShellArg "${seedDir}/authorized_keys"} || true
+              else
+                echo "elysian-subhost-prepare: WARNING authorizedKeysFile not found yet; skipping seed key staging" >&2
+              fi
+            ''}
+            chown ${lib.escapeShellArg "${cfg.user}:${cfg.group}"} ${lib.escapeShellArg "${seedDir}/authorized_keys"}
+            chmod 0640 ${lib.escapeShellArg "${seedDir}/authorized_keys"}
+          ''}
           ${lib.optionalString (cfg.philia093EfiPath != null) ''
             install -d -m 0750 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} \
               ${lib.escapeShellArg "${efiDir}/EFI/BOOT"}
@@ -427,16 +710,56 @@ in
         };
       };
 
+      elysian-subhost-virtiofsd = lib.mkIf (cfg.sharedCacheReadOnlyDir != null) {
+        description = "Read-only virtiofsd cache share for L1 Elysian sub-host VM";
+        requires = [ "elysian-subhost-prepare.service" ];
+        after = [ "elysian-subhost-prepare.service" ];
+        environment.TMPDIR = cfg.tmpDir;
+        serviceConfig = {
+          User = cfg.user;
+          Group = cfg.group;
+          RuntimeDirectory = runtimeDirName;
+          RuntimeDirectoryMode = "0750";
+          RuntimeDirectoryPreserve = "yes";
+          ExecStart = lib.escapeShellArgs [
+            "${pkgs.virtiofsd}/bin/virtiofsd"
+            "--socket-path=${virtiofsSocket}"
+            "--shared-dir=${cfg.sharedCacheReadOnlyDir}"
+            "--sandbox=none"
+            "--readonly"
+            "--seccomp=kill"
+            "--cache=auto"
+          ];
+          Restart = "on-failure";
+          RestartSec = "5s";
+          ProtectSystem = "strict";
+          ProtectHome = true;
+          PrivateTmp = true;
+          PrivateDevices = true;
+          NoNewPrivileges = true;
+          CapabilityBoundingSet = "";
+          RestrictSUIDSGID = true;
+          RestrictNamespaces = true;
+          BindReadOnlyPaths = [ cfg.sharedCacheReadOnlyDir ];
+          ReadWritePaths = [
+            cfg.tmpDir
+            cfg.runtimeDir
+          ];
+        };
+      };
+
       elysian-subhost-vm = {
         description = "L1 Elysian sub-host lab VM (QEMU/KVM + ZFS CoW + QMP)";
         requires = [
           "elysian-subhost-prepare.service"
         ]
-        ++ lib.optional cfg.requireTpm2 "elysian-subhost-swtpm.service";
+        ++ lib.optional cfg.requireTpm2 "elysian-subhost-swtpm.service"
+        ++ lib.optional (cfg.sharedCacheReadOnlyDir != null) "elysian-subhost-virtiofsd.service";
         after = [
           "elysian-subhost-prepare.service"
         ]
-        ++ lib.optional cfg.requireTpm2 "elysian-subhost-swtpm.service";
+        ++ lib.optional cfg.requireTpm2 "elysian-subhost-swtpm.service"
+        ++ lib.optional (cfg.sharedCacheReadOnlyDir != null) "elysian-subhost-virtiofsd.service";
         wantedBy = lib.optional cfg.autoStart "multi-user.target";
         environment.TMPDIR = cfg.tmpDir;
         serviceConfig = {

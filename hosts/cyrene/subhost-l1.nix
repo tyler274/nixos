@@ -1,9 +1,17 @@
-# Cyrene L1 nested-SVM Elysian sub-host lab VM activation (DAB-1531, M28.7).
+# Cyrene L1 nested-SVM Elysian sub-host lab VM activation (DAB-1531, DAB-1540).
 #
-# Enables the hardened `services.elysianSubhostVm` unit definitions with manual
-# lifecycle only (`autoStart = false`), backed strictly by ZFS CoW clones under
-# `agents/elysian/vms` (zero `/tmp` or `rpool` disk usage). All 7 existing
-# Cyrene host CI runners (`./github-runners.nix`) remain untouched.
+# Declaratively wires the hardened `services.elysianSubhostVm` units with manual
+# lifecycle only (`autoStart = false`), automatic golden base provisioning from
+# `elysian-realm`'s `subhost-l1-image`, declarative ED25519 SSH public keys,
+# loopback-only SSH forwarding, and a read-only `virtiofsd` host cache share
+# under `/agents/elysian/cache`. All 7 existing Cyrene host CI runners remain
+# untouched.
+{
+  config,
+  inputs,
+  pkgs,
+  ...
+}:
 {
   services.elysianSubhostVm = {
     enable = true;
@@ -11,6 +19,12 @@
     vcpus = 8;
     memoryMiB = 32768;
     vsockCid = 3;
+    baseImagePackage =
+      inputs.elysian-realm.packages.${pkgs.stdenv.hostPlatform.system}.subhost-l1-image;
+    authorizedKeys = config.services.mole-sandbox.authorizedKeys;
+    authorizedKeysFile = "/agents/elysian/vms/authorized_keys";
+    sshForwardPort = 2222;
+    sharedCacheReadOnlyDir = "/agents/elysian/cache";
     requireNestedVirt = true;
     requireTpm2 = true;
   };
