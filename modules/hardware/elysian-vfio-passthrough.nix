@@ -113,7 +113,7 @@ let
     ];
     text = ''
       set -euo pipefail
-      DRIVER="${lib.escapeShellArg cfg.gpuVfio.hostRestoreDriver}"
+      DRIVER=${lib.escapeShellArg cfg.gpuVfio.hostRestoreDriver}
       DENY_IDS=(${lib.concatMapStringsSep " " lib.escapeShellArg deniedHostStorageIds})
       HOST_BDFS=(${lib.concatMapStringsSep " " lib.escapeShellArg (map lib.toLower cfg.hostBackingBdfs)})
       DRY_RUN="''${1:-}"
@@ -280,8 +280,13 @@ in
         message = "hardware.elysianVfioPassthrough.gpuVfio.pciIds must include both GPU video and HDMI/DP audio functions.";
       }
       {
-        assertion = !cfg.gpuVfio.enable || cfg.gpuVfio.hostRestoreDriver != "";
-        message = "hardware.elysianVfioPassthrough.gpuVfio.hostRestoreDriver must be non-empty when GPU VFIO is enabled.";
+        assertion =
+          !cfg.gpuVfio.enable || (builtins.match "^[A-Za-z0-9_-]+$" cfg.gpuVfio.hostRestoreDriver != null);
+        message = "hardware.elysianVfioPassthrough.gpuVfio.hostRestoreDriver must match ^[A-Za-z0-9_-]+$ when GPU VFIO is enabled.";
+      }
+      {
+        assertion = !cfg.gpuVfio.enable || cfg.gpuVfio.pciBdfs != [ ];
+        message = "hardware.elysianVfioPassthrough.gpuVfio.pciBdfs must be non-empty when GPU VFIO is enabled.";
       }
     ];
 

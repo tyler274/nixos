@@ -138,6 +138,10 @@ class ElysianVfioPassthroughTests(unittest.TestCase):
         self.assertEqual(policy["deniedHostStorageIds"], ["144d:a80a", "144d:a80c"])
         self.assertEqual(len(policy["enabledUsbPassthrough"]), 8)
         self.assertTrue(policy["gpuVfio"]["safeRestoreTrap"])
+        # Ensure lib.escapeShellArg is not wrapped in double quotes (regression for #5100).
+        text = VFIO_NIX.read_text(encoding="utf-8")
+        self.assertIn("DRIVER=${lib.escapeShellArg cfg.gpuVfio.hostRestoreDriver}", text)
+        self.assertNotIn('DRIVER="${lib.escapeShellArg', text)
 
     def test_denylisted_storage_and_missing_restore_trap_fail_assertions(self) -> None:
         cases = [
@@ -154,8 +158,16 @@ class ElysianVfioPassthroughTests(unittest.TestCase):
                 "backing protected host storage",
             ),
             (
-                'hardware.elysianVfioPassthrough = { enable = true; gpuVfio = { enable = true; safeRestoreTrap = false; }; };',
+                'hardware.elysianVfioPassthrough = { enable = true; gpuVfio = { enable = true; pciBdfs = [ "0000:01:00.0" "0000:01:00.1" ]; safeRestoreTrap = false; }; };',
                 "safeRestoreTrap must be true",
+            ),
+            (
+                'hardware.elysianVfioPassthrough = { enable = true; gpuVfio = { enable = true; pciBdfs = [ "0000:01:00.0" "0000:01:00.1" ]; hostRestoreDriver = "../bad"; }; };',
+                "hostRestoreDriver must match",
+            ),
+            (
+                'hardware.elysianVfioPassthrough = { enable = true; gpuVfio = { enable = true; pciBdfs = [ ]; }; };',
+                "pciBdfs must be non-empty",
             ),
             (
                 'hardware.elysianVfioPassthrough = { enable = true; hostBackingBdfs = [ "0000:01:00.0" ]; gpuVfio = { enable = true; pciBdfs = [ "0000:01:00.0" "0000:01:00.1" ]; }; };',
