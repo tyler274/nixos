@@ -21,7 +21,9 @@ findmnt() {
   case "$3" in
     /var/cache/ccache) printf 'agents/ccache\n' ;;
     /agents/elysian/build) test "$MODE" != missing-required && printf 'agents/elysian/build\n' ;;
+    /agents/elysian/cache) printf 'agents/elysian/cache\n' ;;
     /agents/elysian/ci) printf 'agents/elysian/ci\n' ;;
+    /agents/elysian/host) printf 'agents/elysian/host\n' ;;
     /agents/elysian/src) printf 'agents/elysian/src\n' ;;
     *) return 1 ;;
   esac
