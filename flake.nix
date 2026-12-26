@@ -174,6 +174,10 @@
       # `nix run .#update-nvbroadcast`.
       nvbroadcastOverlay = import ./overlays/nvbroadcast/overlay.nix;
 
+      # LARP More Better (Windows x64 runtime, run under Wine); bump with
+      # `nix run .#update-larp-more-better`.
+      larpMoreBetterOverlay = import ./overlays/larp-more-better/overlay.nix;
+
       # Plain nixpkgs + the pinned-app overlays, for the flake's packages/apps.
       pinnedPkgs = import nixpkgs {
         inherit system;
@@ -185,6 +189,7 @@
           freebuffOverlay
           vodkaOverlay
           nvbroadcastOverlay
+          larpMoreBetterOverlay
         ];
       };
 
@@ -246,6 +251,7 @@
                   freebuffOverlay
                   vodkaOverlay
                   nvbroadcastOverlay
+                  larpMoreBetterOverlay
                 ]
                 # Only during Cyrene's world rebuild (hosts/cyrene/world-rebuild.nix):
                 # each overrides a core derivation (openssl, gnutls, llvm, nix,
@@ -304,6 +310,9 @@
           update-vodka
           nvbroadcast
           update-nvbroadcast
+          larp-more-better
+          larp-more-better-release
+          update-larp-more-better
           ;
         cyrene-live-iso = self.nixosConfigurations.cyrene-live-usb.config.system.build.isoImage;
         elysian-realm = inputs.elysian-realm.packages.${system}.elysian-realm;
@@ -333,6 +342,10 @@
         update-nvbroadcast = {
           type = "app";
           program = "${pinnedPkgs.update-nvbroadcast}/bin/update-nvbroadcast";
+        };
+        update-larp-more-better = {
+          type = "app";
+          program = "${pinnedPkgs.update-larp-more-better}/bin/update-larp-more-better";
         };
         elysian-realm = inputs.elysian-realm.apps.${system}.elysian-realm;
       };

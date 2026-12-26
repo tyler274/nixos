@@ -104,6 +104,8 @@ in
     # VODKA launcher (FHS + umu + GE-Proton); vodka-fhs runs dev builds from ~/code/vodka
     vodka
     vodka-fhs
+    # LARP More Better (Windows-only launcher, run under Wine + vkd3d-proton)
+    larp-more-better
 
     vlc
     mpv
