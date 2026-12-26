@@ -343,11 +343,11 @@ class CyreneRunnerGateTests(unittest.TestCase):
             'default = "40G";',
             'CARGO_INCREMENTAL = "0";',
             'CARGO_HOME = "${cfg.cacheDirRoot}/cargo";',
-            'RUSTUP_HOME = "${cfg.cacheDirRoot}/rustup";',
+            'RUSTUP_HOME = "${cfg.cacheDirRoot}/rustup-${name}";',
             'RUSTC_WRAPPER = "sccache";',
             'SCCACHE_DIR = "${cfg.cacheDirRoot}/sccache";',
             'SCCACHE_CACHE_SIZE = cfg.sccacheMaxSize;',
-            'TMPDIR = "${cfg.workDirRoot}/${name}/.tmp";',
+            'TMPDIR = "${cfg.cacheDirRoot}/tmp-${name}";',
             'SCCACHE_SERVER_UDS = "/tmp/sccache-${name}.sock";',
             'cyrene-runner-post-job-stats.sh',
             'ACTIONS_RUNNER_HOOK_JOB_COMPLETED = "${postJobStatsHook}";',
@@ -359,7 +359,8 @@ class CyreneRunnerGateTests(unittest.TestCase):
             'requires = [ "elyos-github-runners-dirs.service" ] ++ cfg.requiredUnits;',
             'after = [ "elyos-github-runners-dirs.service" ] ++ cfg.requiredUnits;',
             '"${cfg.cacheDirRoot}/cargo"',
-            '"${cfg.cacheDirRoot}/rustup"',
+            '"${cfg.cacheDirRoot}/rustup-${name}"',
+            '"${cfg.cacheDirRoot}/tmp-${name}"',
             '"${cfg.cacheDirRoot}/sccache"',
             'ProtectSystem = "strict";',
             "ProtectHome = true;",
@@ -372,9 +373,13 @@ class CyreneRunnerGateTests(unittest.TestCase):
         rw_match = re.search(r"ReadWritePaths\s*=\s*\[(.*?)\];", nix_text, re.DOTALL)
         self.assertIsNotNone(rw_match)
         rw_block = rw_match.group(1)
+        self.assertIn('"${cfg.cacheDirRoot}/rustup-${name}"', rw_block)
+        self.assertIn('"${cfg.cacheDirRoot}/tmp-${name}"', rw_block)
         self.assertNotIn('"${cfg.workDirRoot}"', rw_block)
         self.assertNotIn('"${cfg.cacheDirRoot}"', rw_block)
         self.assertNotIn("/var/lib/github-runners", rw_block)
+        self.assertNotIn('"${cfg.cacheDirRoot}/rustup"', rw_block)
+        self.assertNotIn('"${cfg.workDirRoot}/${name}/.tmp"', nix_text)
 
     def test_cyrene_agents_pool_runner_cutover(self) -> None:
         cyrene_nix = (REPO_ROOT / "hosts" / "cyrene" / "github-runners.nix").read_text(
