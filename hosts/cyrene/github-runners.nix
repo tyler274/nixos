@@ -21,6 +21,8 @@ in
       elysia-3 = "https://github.com/tyler274/Elysia";
       elysian-realm = "https://github.com/tyler274/elysian-realm";
       elysian-realm-2 = "https://github.com/tyler274/elysian-realm";
+      nixos = "https://github.com/tyler274/nixos";
+      nixos-2 = "https://github.com/tyler274/nixos";
     };
   }
   // lib.optionalAttrs agentsPoolCreated {

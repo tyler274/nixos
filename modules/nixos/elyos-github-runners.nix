@@ -24,6 +24,7 @@ let
     "tyler274/PhiLia093"
     "tyler274/ElyLD"
     "tyler274/ElyMalloc"
+    "tyler274/nixos"
   ];
 
   # Standalone Python gate script (also tested directly by tests/test_github_runner_gate.py).
@@ -175,6 +176,7 @@ let
       wget
       gawk
       diffutils
+      findutils
       which
       util-linux
       procps

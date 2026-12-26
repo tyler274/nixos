@@ -18,6 +18,7 @@ ALLOWED_REPOS = [
     "tyler274/PhiLia093",
     "tyler274/ElyLD",
     "tyler274/ElyMalloc",
+    "tyler274/nixos",
 ]
 
 
@@ -315,6 +316,8 @@ class CyreneRunnerGateTests(unittest.TestCase):
             "elysia-3": "https://github.com/tyler274/Elysia",
             "elysian-realm": "https://github.com/tyler274/elysian-realm",
             "elysian-realm-2": "https://github.com/tyler274/elysian-realm",
+            "nixos": "https://github.com/tyler274/nixos",
+            "nixos-2": "https://github.com/tyler274/nixos",
         }
         self.assertEqual(entries, expected_slots)
         # Preserve original unit names and enforce bounded per-runner resource caps.
@@ -330,6 +333,8 @@ class CyreneRunnerGateTests(unittest.TestCase):
                 self.assertRegex(slot, r"^[a-z0-9][a-z0-9-]*$")
         # Module must continue mapping each slot to an isolated workDir and unit.
         nix_text = RUNNER_NIX.read_text(encoding="utf-8")
+        self.assertIn("findutils", nix_text)
+        self.assertIn('"tyler274/nixos"', nix_text)
         self.assertIn('workDir = "${cfg.workDirRoot}/${name}";', nix_text)
         self.assertIn('lib.nameValuePair "${hostSlug}-${name}" (mkRunner name url)', nix_text)
         self.assertIn('lib.nameValuePair "github-runner-${hostSlug}-${name}"', nix_text)

@@ -18,17 +18,19 @@ concurrency:
 #   Tier 0 (syntax): fast static/syntax/unit gates on every PR (no KVM, no private inputs).
 #   Tier 2 (cyrene-evaluation, cyrene-kde-login): full NixOS drvPath + desktop VM checks.
 # OS/kernel sandbox and oracle CI jobs live in tyler274/elysian-realm.
-# Hosted runners only: no secrets, deployment, or pull_request_target.
+# Same-repo runs use Cyrene self-hosted KVM runners; fork PRs fall back to
+# hosted runners (no secrets, deployment, or pull_request_target).
 jobs:
   syntax:
     name: Tier 0 — Nix syntax, unit tests, and input preflight
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == 'tyler274/nixos') && fromJSON('["self-hosted","linux","x64","cyrene-kvm"]') || 'ubuntu-24.04' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+        if: runner.environment == 'github-hosted'
         with:
           enable_kvm: false
       # The unused hosts/sulla/zfs.nix is already malformed at the base revision.
@@ -99,13 +101,14 @@ jobs:
   cyrene-evaluation:
     name: Tier 2 — Cyrene drvPath evaluation
     needs: syntax
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == 'tyler274/nixos') && fromJSON('["self-hosted","linux","x64","cyrene-kvm"]') || 'ubuntu-24.04' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+        if: runner.environment == 'github-hosted'
         with:
           enable_kvm: false
           extra_nix_config: |
@@ -120,7 +123,7 @@ jobs:
         run: |
           set -euo pipefail
           for service in mole-sandbox ungate; do
-            enabled=$(nix eval --no-write-lock-file --json ".#nixosConfigurations.Cyrene.config.services.${service}.enable")
+            enabled=$(nix eval --option allow-import-from-derivation false --no-write-lock-file --json ".#nixosConfigurations.Cyrene.config.services.${service}.enable")
             if [[ "$enabled" != true ]]; then
               echo "::error::Cyrene services.${service}.enable is not true; hosted evaluation would miss coverage."
               exit 1
@@ -130,14 +133,14 @@ jobs:
       # drvPath forces module assertions and derivation evaluation, NOT a build.
       # IFD is disabled so evaluation cannot unexpectedly build dependencies.
       - name: Evaluate Cyrene system derivation (no build)
-        run: nix eval --no-write-lock-file --raw .#nixosConfigurations.Cyrene.config.system.build.toplevel.drvPath
+        run: nix eval --option allow-import-from-derivation false --no-write-lock-file --raw .#nixosConfigurations.Cyrene.config.system.build.toplevel.drvPath
       - name: Test required and optional agents-pool mounts
         run: python3 -B tests/cyrene-storage.py
 
   cyrene-kde-login:
     name: Tier 2 — Cyrene KDE login VM
     needs: [syntax, cyrene-evaluation]
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == 'tyler274/nixos') && fromJSON('["self-hosted","linux","x64","cyrene-kvm"]') || 'ubuntu-24.04' }}
     timeout-minutes: 60
     steps:
       - name: Reclaim unused hosted SDKs before checkout
@@ -151,6 +154,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+        if: runner.environment == 'github-hosted'
         with:
           enable_kvm: true
           extra_nix_config: |
@@ -162,14 +166,14 @@ jobs:
       - name: Build Cyrene VM and assert storage configuration
         run: nix build --impure --no-link --print-out-paths -f tests/cyrene-vm-ci.nix config.system.build.vm > "$RUNNER_TEMP/cyrene-vm-path"
       - name: Boot to active Wayland SDDM greeter
-        run: python3 -B tests/cyrene-vm-login.py "$(cat "$RUNNER_TEMP/cyrene-vm-path")" /tmp/cyrene-ci-login
+        run: python3 -B tests/cyrene-vm-login.py "$(cat "$RUNNER_TEMP/cyrene-vm-path")" "$RUNNER_TEMP/cyrene-ci-login"
       - name: Upload boot evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: cyrene-kde-login
           path: |
-            /tmp/cyrene-ci-login/*.log
-            /tmp/cyrene-ci-login/*.txt
-            /tmp/cyrene-ci-login/*.png
+            ${{ runner.temp }}/cyrene-ci-login/*.log
+            ${{ runner.temp }}/cyrene-ci-login/*.txt
+            ${{ runner.temp }}/cyrene-ci-login/*.png
           if-no-files-found: ignore
