@@ -343,6 +343,7 @@ class CyreneRunnerGateTests(unittest.TestCase):
             'RUSTUP_HOME = "${cfg.workDirRoot}/shared-cache/rustup";',
             'RUSTC_WRAPPER = "sccache";',
             'SCCACHE_DIR = "${cfg.workDirRoot}/shared-cache/sccache";',
+            'SCCACHE_SERVER_UDS = "/tmp/sccache-${name}.sock";',
             '"d ${cfg.workDirRoot}/shared-cache 0750 root ${cfg.group} -"',
             '"d ${cfg.workDirRoot}/shared-cache/cargo 0750 ${cfg.user} ${cfg.group} -"',
             '"d ${cfg.workDirRoot}/shared-cache/rustup 0750 ${cfg.user} ${cfg.group} -"',
