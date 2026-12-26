@@ -152,12 +152,11 @@ echo "=== ELYMALLOC PRELOAD CHECK ==="
 test -s /etc/ld-nix.so.preload
 cat /etc/ld-nix.so.preload
 grep -q 'malloc-provider-elymalloc' /etc/ld-nix.so.preload
-grep -q 'libmimalloc.so' /etc/ld-nix.so.preload
-grep -q 'libmimalloc-secure.so.3' /etc/ld-nix.so.preload
-cat /proc/self/maps | grep -q 'malloc-provider-elymalloc/lib/libmimalloc.so'
+grep -q 'libmimalloc-preload.so' /etc/ld-nix.so.preload
+cat /proc/self/maps | grep -q 'malloc-provider-elymalloc/lib/libmimalloc-preload.so'
 j_pid=$(systemctl show -p MainPID --value systemd-journald)
 test -n "$j_pid" && [ "$j_pid" -gt 1 ]
-grep -q 'malloc-provider-elymalloc/lib/libmimalloc.so' "/proc/${j_pid}/maps"
+grep -q 'malloc-provider-elymalloc/lib/libmimalloc-preload.so' "/proc/${j_pid}/maps"
 test "$(dd if=/dev/zero bs=24 count=1 2>/dev/null | wc -c)" = 24
 
 echo "=== RUNTIME ELF PATHS ==="
@@ -166,7 +165,7 @@ echo "SYSTEMD=$(readlink -f /run/booted-system/systemd/lib/systemd/systemd)"
 echo "BASH=$(readlink -f /run/current-system/sw/bin/bash)"
 echo "LIBC=$(awk '/libc\.so\.6/{print $NF; exit}' /proc/self/maps)"
 echo "LDSO=$(awk '/ld-linux-x86-64\.so\.2/{print $NF; exit}' /proc/self/maps)"
-echo "ELYMALLOC=$(awk '/libmimalloc\.so/{print $NF; exit}' /proc/self/maps)"
+echo "ELYMALLOC=$(awk '/libmimalloc-preload\.so/{print $NF; exit}' /proc/self/maps)"
 echo "KMOD_DIR=$(readlink -f /run/booted-system/kernel-modules)"
 echo "INITRD=$(readlink -f /run/booted-system/initrd)"
 """

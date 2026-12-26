@@ -67,7 +67,7 @@ Multi-host NixOS flake for Tyler's machines, licensed under the [MIT License](LI
 │   ├── macbook/              macOS: user nix.conf + Home Manager (mcp-nixos)
 │   ├── phainon/              not wired into flake.nix (hostName is "Sulla")
 │   └── sulla/                not wired in; only a malformed zfs.nix
-└── tests/                    Cyrene VM harness (KDE login), Sprout OVMF, storage checks
+└── tests/                    Cyrene VM harness (KDE login), PhiLia093 OVMF, storage checks
 ```
 
 ## Hosts

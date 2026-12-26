@@ -7,7 +7,7 @@ Cyrene's bootloader switchover from Lanzaboote to [PhiLia093 (derived from Edera
 - **`hosts/cyrene/zfs/philia093.nix`** (imported by `hosts/cyrene/zfs/boot.nix`):
   - Default (`cyrene.boot.usePhiLia093 = false`): `boot.lanzaboote.enable = true`, `boot.philia093.enable = false`.
   - Enabled (`cyrene.boot.usePhiLia093 = true`): disables `boot.lanzaboote`, enables `boot.philia093`, reuses Cyrene's existing `/var/lib/sbctl` PKI store (`pkiBundle = "/var/lib/sbctl"`), keeps `configurationLimit = 20`, preserves `boot.zfs.requestEncryptionCredentials = [ "rpool" ]` and `boot.zfs.forceImportRoot = true`, and exposes `cyrene.boot.philia093.extraProfiles` (defaulting to `extraProfiles.elysia` pointing at `inputs.elysia.packages.x86_64-linux.elysia-uefi` for signed dual-kernel Linux + Elysia boot; legacy alias `cyrene.boot.sprout` retained).
-- **Safe ESP coexistence**: `sprout-nixos-tool install` writes Sprout to `\EFI\sprout\sproutx64.efi` (and fallback `\EFI\BOOT\BOOTX64.EFI`), signs NixOS UKIs under `\EFI\Linux\nixos-generation-*.efi`, and never deletes foreign ESP files (including Lanzaboote's `\EFI\systemd\systemd-bootx64.efi`).
+- **Safe ESP coexistence**: `philia093-nixos-tool install` (compat `sprout-nixos-tool`) writes PhiLia093 to `\EFI\sprout\sproutx64.efi` (and fallback `\EFI\BOOT\BOOTX64.EFI`), signs NixOS UKIs under `\EFI\Linux\nixos-generation-*.efi`, and never deletes foreign ESP files (including Lanzaboote's `\EFI\systemd\systemd-bootx64.efi`).
 
 ## 2. Pre-Switchover Verification (Zero Bare-Metal Risk)
 
@@ -17,8 +17,8 @@ The automated NixOS evaluation, ElyLD build audit, and ephemeral-key OVMF Secure
 
 1. **Pre-flight backup & NVRAM inventory**:
    ```bash
-   sudo zfs snapshot rpool/nixos/root@pre-sprout-switchover
-   efibootmgr -v | tee ~/pre-sprout-efibootmgr.txt
+   sudo zfs snapshot rpool/nixos/root@pre-philia093-switchover
+   efibootmgr -v | tee ~/pre-philia093-efibootmgr.txt
    sudo sbctl status
    ```
    Confirm `/var/lib/sbctl/keys/db/db.{key,pem}` exists and is backed up offline. Record Lanzaboote's existing `BootXXXX` entry (pointing to `\EFI\systemd\systemd-bootx64.efi`).
@@ -42,17 +42,17 @@ The automated NixOS evaluation, ElyLD build audit, and ephemeral-key OVMF Secure
 3. **Install without modifying default boot order first** (recommended one-shot trial):
    ```bash
    nixos-rebuild boot --flake ~/code/nixos#Cyrene --sudo
-   sudo sprout-nixos-tool verify --esp /boot --pki /var/lib/sbctl
-   efibootmgr -v   # confirm both Sprout and prior Lanzaboote entries exist
+   sudo philia093-nixos-tool verify --esp /boot --pki /var/lib/sbctl
+   efibootmgr -v   # confirm both PhiLia093 and prior Lanzaboote entries exist
    ```
-   Use `sudo efibootmgr --bootnext <SproutBootNum>` to test Sprout on the next reboot only. If anything fails, a power cycle automatically falls back to Lanzaboote.
+   Use `sudo efibootmgr --bootnext <PhiLia093BootNum>` to test PhiLia093 on the next reboot only. If anything fails, a power cycle automatically falls back to Lanzaboote.
 4. **Promote after verifying a clean boot**:
    - Confirm `bootctl status` / `sbctl status` reports Secure Boot enforcing and ZFS `rpool` mounted cleanly.
-   - Optionally promote Sprout's `BootXXXX` entry to the front of `BootOrder` while keeping Lanzaboote's `BootXXXX` entry as the second fallback entry.
+   - Optionally promote PhiLia093's `BootXXXX` entry to the front of `BootOrder` while keeping Lanzaboote's `BootXXXX` entry as the second fallback entry.
 
 ## 4. Rollback Procedure
 
-If a Sprout boot fails or needs to be reverted:
+If a PhiLia093 boot fails or needs to be reverted:
 
 1. Select the preserved Lanzaboote (`Linux Boot Manager` / `\EFI\systemd\systemd-bootx64.efi`) entry in the UEFI firmware boot menu (or simply reboot if testing via `--bootnext`).
 2. Once booted into Cyrene, set `cyrene.boot.usePhiLia093 = false;` (or revert the commit).
