@@ -170,6 +170,10 @@
       # VODKA launcher; bump with `nix run .#update-vodka`.
       vodkaOverlay = import ./overlays/vodka/overlay.nix;
 
+      # NV Broadcast (AI virtual camera/mic); bump with
+      # `nix run .#update-nvbroadcast`.
+      nvbroadcastOverlay = import ./overlays/nvbroadcast/overlay.nix;
+
       # Plain nixpkgs + the pinned-app overlays, for the flake's packages/apps.
       pinnedPkgs = import nixpkgs {
         inherit system;
@@ -180,6 +184,7 @@
           t3codeOverlay
           freebuffOverlay
           vodkaOverlay
+          nvbroadcastOverlay
         ];
       };
 
@@ -240,6 +245,7 @@
                   t3codeOverlay
                   freebuffOverlay
                   vodkaOverlay
+                  nvbroadcastOverlay
                 ]
                 # Only during Cyrene's world rebuild (hosts/cyrene/world-rebuild.nix):
                 # each overrides a core derivation (openssl, gnutls, llvm, nix,
@@ -296,6 +302,8 @@
           vodka-fhs
           vodka-release
           update-vodka
+          nvbroadcast
+          update-nvbroadcast
           ;
         cyrene-live-iso = self.nixosConfigurations.cyrene-live-usb.config.system.build.isoImage;
         elysian-realm = inputs.elysian-realm.packages.${system}.elysian-realm;
@@ -322,10 +330,15 @@
           type = "app";
           program = "${pinnedPkgs.update-vodka}/bin/update-vodka";
         };
+        update-nvbroadcast = {
+          type = "app";
+          program = "${pinnedPkgs.update-nvbroadcast}/bin/update-nvbroadcast";
+        };
         elysian-realm = inputs.elysian-realm.apps.${system}.elysian-realm;
       };
 
       nixosModules = {
+        nvbroadcast = ./modules/nixos/nvbroadcast.nix;
         elysian-scheduler = ./modules/nixos/elysian-scheduler.nix;
       };
 
