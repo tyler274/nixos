@@ -1,6 +1,6 @@
 # Cyrene Live USB Image (`M6.9a` / `DAB-453`)
 
-Reusable hybrid UEFI/USB NixOS live image defined in [`modules/nixos/live-usb.nix`](../modules/nixos/live-usb.nix) and exported from [`flake.nix`](../flake.nix) as:
+Reusable hybrid UEFI/USB NixOS live image consuming `inputs.elysian-realm.nixosModules.live-usb` and exported from [`flake.nix`](../flake.nix) as:
 
 - `nixosConfigurations.cyrene-live-usb`
 - `packages.x86_64-linux.cyrene-live-iso`
@@ -13,7 +13,7 @@ The image is built on nixpkgs' `installer/cd-dvd/installation-cd-minimal.nix` wi
 - `linux-firmware` + NetworkManager with `iwd` Wi-Fi backend + SSH rescue (`services.openssh.enable = true`)
 - Rescue/install toolchain: `nixos-install-tools` (`nixos-install`), `zfs`, `cryptsetup`, `mdadm`, `parted`, `gptfdisk`, `sbctl`, `nvme-cli`, `smartmontools`, `git`, `curl`, `tmux`, `ripgrep`
 - Deadlock-free swap tuning: `zswap` (`zstd` / `zsmalloc`, `maxPoolPercent = 25`) and `vm.swappiness = 10` (zero ZVOL swap by default)
-- Optional Elysia + Sprout demo staging hook: `cyrene.liveUsb.elysiaDemoEfi` (default `null`)
+- Optional Elysia + PhiLia093 demo staging hook: `elysian.liveUsb.elysiaDemoEfi` (backwards-compatible alias `cyrene.liveUsb.elysiaDemoEfi`, default `null`)
 
 ## Build
 
@@ -68,22 +68,22 @@ sudo zfs load-key rpool
 
 See [`hosts/cyrene/rescue.sh`](../hosts/cyrene/rescue.sh) for the existing mount/enter/install/umount rescue helper.
 
-## Optional Elysia + Sprout Demo Profile
+## Optional Elysia + PhiLia093 Demo Profile
 
-To include a built Elysia + Sprout demo `.efi` binary in the ISO, import `modules/nixos/live-usb.nix` in a NixOS configuration and set `cyrene.liveUsb.elysiaDemoEfi`:
+To include a built Elysia + PhiLia093 demo `.efi` binary in the ISO, import `inputs.elysian-realm.nixosModules.live-usb` in a NixOS configuration and set `elysian.liveUsb.elysiaDemoEfi`:
 
 ```nix
 {
-  imports = [ ./modules/nixos/live-usb.nix ];
+  imports = [ inputs.elysian-realm.nixosModules.live-usb ];
 
-  cyrene.liveUsb = {
+  elysian.liveUsb = {
     elysiaDemoEfi = /path/to/elysia-demo.efi;
     elysiaDemoTitle = "Elysia Kernel Demo (x86_64 EFI)";
   };
 }
 ```
 
-Because nixpkgs' `iso-image.nix` keeps the El Torito FAT image (`boot/efi.img`) internal, `elysiaDemoEfi` is staged on the ISO9660 tree at `/EFI/elysia/elysia-demo.efi` alongside `/EFI/elysia/README.txt`. It can be chainloaded from a UEFI Shell or GRUB command line, or copied onto a FAT32 EFI System Partition. Automatic FAT ESP integration and a Sprout menu entry are tracked under the follow-up `M6.9d`/`M6.9e` milestones.
+Because nixpkgs' `iso-image.nix` keeps the El Torito FAT image (`boot/efi.img`) internal, `elysiaDemoEfi` is staged on the ISO9660 tree at `/EFI/elysia/elysia-demo.efi` alongside `/EFI/elysia/README.txt`. It can be chainloaded from a UEFI Shell or GRUB command line, or copied onto a FAT32 EFI System Partition. Automatic FAT ESP integration and a PhiLia093 menu entry are tracked under the follow-up `M6.9d`/`M6.9e` milestones.
 
 ## Automated QEMU + OVMF Oracle (`M6.9e` / `DAB-457`)
 
