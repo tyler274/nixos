@@ -623,6 +623,14 @@ in
             ${lib.escapeShellArg tpmStateDir} \
             ${lib.escapeShellArg efiDir} \
             ${lib.escapeShellArg cfg.tmpDir}
+          if [ -L ${lib.escapeShellArg diskPath} ]; then
+            echo "elysian-subhost-prepare: refusing symlink disk image '${diskPath}'" >&2
+            exit 1
+          fi
+          if [ -f ${lib.escapeShellArg diskPath} ]; then
+            chown ${lib.escapeShellArg "${cfg.user}:${cfg.group}"} ${lib.escapeShellArg diskPath}
+            chmod 0640 ${lib.escapeShellArg diskPath}
+          fi
           if [ ! -f ${lib.escapeShellArg varsFile} ]; then
             install -m 0640 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} \
               ${lib.escapeShellArg cfg.ovmfVarsTemplatePath} \
