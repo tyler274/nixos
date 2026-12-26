@@ -339,18 +339,22 @@ class CyreneRunnerGateTests(unittest.TestCase):
         nix_text = RUNNER_NIX.read_text(encoding="utf-8")
         for expected in (
             "sccache",
-            'CARGO_HOME = "${cfg.workDirRoot}/shared-cache/cargo";',
-            'RUSTUP_HOME = "${cfg.workDirRoot}/shared-cache/rustup";',
+            'default = "${cfg.workDirRoot}/shared-cache";',
+            'default = "40G";',
+            'CARGO_HOME = "${cfg.cacheDirRoot}/cargo";',
+            'RUSTUP_HOME = "${cfg.cacheDirRoot}/rustup";',
             'RUSTC_WRAPPER = "sccache";',
-            'SCCACHE_DIR = "${cfg.workDirRoot}/shared-cache/sccache";',
+            'SCCACHE_DIR = "${cfg.cacheDirRoot}/sccache";',
+            'SCCACHE_CACHE_SIZE = cfg.sccacheMaxSize;',
+            'TMPDIR = "${cfg.workDirRoot}/${name}/.tmp";',
             'SCCACHE_SERVER_UDS = "/tmp/sccache-${name}.sock";',
-            '"d ${cfg.workDirRoot}/shared-cache 0750 root ${cfg.group} -"',
-            '"d ${cfg.workDirRoot}/shared-cache/cargo 0750 ${cfg.user} ${cfg.group} -"',
-            '"d ${cfg.workDirRoot}/shared-cache/rustup 0750 ${cfg.user} ${cfg.group} -"',
-            '"d ${cfg.workDirRoot}/shared-cache/sccache 0750 ${cfg.user} ${cfg.group} -"',
-            '"${cfg.workDirRoot}/shared-cache/cargo"',
-            '"${cfg.workDirRoot}/shared-cache/rustup"',
-            '"${cfg.workDirRoot}/shared-cache/sccache"',
+            "elyos-github-runners-dirs = {",
+            "findmnt -n -o SOURCE --target",
+            'requires = [ "elyos-github-runners-dirs.service" ] ++ cfg.requiredUnits;',
+            'after = [ "elyos-github-runners-dirs.service" ] ++ cfg.requiredUnits;',
+            '"${cfg.cacheDirRoot}/cargo"',
+            '"${cfg.cacheDirRoot}/rustup"',
+            '"${cfg.cacheDirRoot}/sccache"',
             'ProtectSystem = "strict";',
             "ProtectHome = true;",
             "PrivateTmp = true;",
@@ -358,12 +362,34 @@ class CyreneRunnerGateTests(unittest.TestCase):
             'ACTIONS_RUNNER_HOOK_JOB_STARTED = "${preJobGateHook}";',
         ):
             self.assertIn(expected, nix_text)
-        # Ensure neither workDirRoot nor shared-cache parent is mounted writable.
+        # Ensure neither workDirRoot, cacheDirRoot, nor /var/lib/github-runners is writable.
         rw_match = re.search(r"ReadWritePaths\s*=\s*\[(.*?)\];", nix_text, re.DOTALL)
         self.assertIsNotNone(rw_match)
         rw_block = rw_match.group(1)
         self.assertNotIn('"${cfg.workDirRoot}"', rw_block)
-        self.assertNotIn('"${cfg.workDirRoot}/shared-cache"', rw_block)
+        self.assertNotIn('"${cfg.cacheDirRoot}"', rw_block)
+        self.assertNotIn("/var/lib/github-runners", rw_block)
+
+    def test_cyrene_agents_pool_runner_cutover(self) -> None:
+        cyrene_nix = (REPO_ROOT / "hosts" / "cyrene" / "github-runners.nix").read_text(
+            encoding="utf-8"
+        )
+        zfs_nix = (REPO_ROOT / "hosts" / "cyrene" / "zfs" / "default.nix").read_text(
+            encoding="utf-8"
+        )
+        for expected in (
+            "agentsPoolCreated",
+            'tokenFile = "/var/lib/github-runners/pat.token";',
+            'workDirRoot = "/agents/elysian/ci/github-runners";',
+            'cacheDirRoot = "/agents/elysian/cache/github-runners";',
+            'requiredUnits = [ "agents-pool.service" ];',
+        ):
+            self.assertIn(expected, cyrene_nix)
+        mounts_match = re.search(r"mounts\s*=\s*\{(.*?)\};", zfs_nix, re.DOTALL)
+        self.assertIsNotNone(mounts_match)
+        mounts_block = mounts_match.group(1)
+        self.assertIn('"agents/elysian/cache" = "/agents/elysian/cache";', mounts_block)
+        self.assertIn('"agents/elysian/host" = "/agents/elysian/host";', mounts_block)
 
 
 if __name__ == "__main__":

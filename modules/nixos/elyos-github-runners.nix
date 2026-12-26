@@ -212,10 +212,12 @@ let
       ACTIONS_RUNNER_HOOK_JOB_STARTED = "${preJobGateHook}";
       SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
       NIX_SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
-      CARGO_HOME = "${cfg.workDirRoot}/shared-cache/cargo";
-      RUSTUP_HOME = "${cfg.workDirRoot}/shared-cache/rustup";
+      CARGO_HOME = "${cfg.cacheDirRoot}/cargo";
+      RUSTUP_HOME = "${cfg.cacheDirRoot}/rustup";
       RUSTC_WRAPPER = "sccache";
-      SCCACHE_DIR = "${cfg.workDirRoot}/shared-cache/sccache";
+      SCCACHE_DIR = "${cfg.cacheDirRoot}/sccache";
+      SCCACHE_CACHE_SIZE = cfg.sccacheMaxSize;
+      TMPDIR = "${cfg.workDirRoot}/${name}/.tmp";
       # Isolate each runner's sccache daemon on its own Unix socket inside PrivateTmp=true
       # so parallel slots never share default TCP 127.0.0.1:4226 (which causes cross-runner
       # EROFS under ProtectSystem=strict + per-slot ReadWritePaths).
@@ -275,15 +277,15 @@ let
       RestartSec = lib.mkForce "15s";
       ReadWritePaths = [
         "${cfg.workDirRoot}/${name}"
-        "${cfg.workDirRoot}/shared-cache/cargo"
-        "${cfg.workDirRoot}/shared-cache/rustup"
-        "${cfg.workDirRoot}/shared-cache/sccache"
+        "${cfg.cacheDirRoot}/cargo"
+        "${cfg.cacheDirRoot}/rustup"
+        "${cfg.cacheDirRoot}/sccache"
         "/nix/var/nix/daemon-socket"
       ];
       # Keep nixpkgs github-runner's stricter StateDirectoryMode = "0700" for
-      # per-runner state; workDirRoot itself is managed via systemd.tmpfiles.rules
-      # below as 0750 root:<group> so the runner user cannot replace tokenFile
-      # while still traversing into its per-repo workDir.
+      # per-runner state; workDirRoot and cacheDirRoot are prepared by
+      # elyos-github-runners-dirs.service (0750 root:<group>) so the runner user
+      # cannot replace tokenFile or remove root dirs while traversing into slots.
     };
   };
 in
@@ -303,6 +305,24 @@ in
       type = lib.types.str;
       default = "/var/lib/github-runners";
       description = "Root directory holding per-repo runner work directories.";
+    };
+
+    cacheDirRoot = lib.mkOption {
+      type = lib.types.str;
+      default = "${cfg.workDirRoot}/shared-cache";
+      description = "Root directory holding persistent shared cargo, rustup, and sccache caches.";
+    };
+
+    sccacheMaxSize = lib.mkOption {
+      type = lib.types.str;
+      default = "40G";
+      description = "Maximum on-disk size for the shared sccache directory (SCCACHE_CACHE_SIZE).";
+    };
+
+    requiredUnits = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      description = "Systemd units that must succeed before runner directory setup and runner services start.";
     };
 
     user = lib.mkOption {
@@ -376,28 +396,73 @@ in
     nix.settings.allowed-users = lib.mkAfter [ cfg.user ];
     programs.nix-ld.enable = lib.mkDefault true;
 
-    # Create workDirRoot and per-runner workDirs before systemd sets up
-    # ProtectSystem=strict + BindPaths mount namespacing (which runs before
-    # ExecStartPre and otherwise fails with status=226/NAMESPACE).
-    systemd.tmpfiles.rules = [
-      "d ${cfg.workDirRoot} 0750 root ${cfg.group} -"
-      "d ${cfg.workDirRoot}/shared-cache 0750 root ${cfg.group} -"
-      "d ${cfg.workDirRoot}/shared-cache/cargo 0750 ${cfg.user} ${cfg.group} -"
-      "d ${cfg.workDirRoot}/shared-cache/rustup 0750 ${cfg.user} ${cfg.group} -"
-      "d ${cfg.workDirRoot}/shared-cache/sccache 0750 ${cfg.user} ${cfg.group} -"
-    ]
-    ++ lib.mapAttrsToList (
-      name: _url: "d ${cfg.workDirRoot}/${name} 0750 ${cfg.user} ${cfg.group} -"
-    ) cfg.repos;
+    # Keep tmpfiles managing only dirname(tokenFile) when it lives outside
+    # workDirRoot (e.g. /var/lib/github-runners/pat.token while work/cache sit
+    # on /agents/elysian/*).
+    systemd.tmpfiles.rules =
+      let
+        tokenDir = builtins.dirOf cfg.tokenFile;
+      in
+      lib.optional (tokenDir != cfg.workDirRoot) "d ${tokenDir} 0750 root ${cfg.group} -";
 
     services.github-runners = lib.mapAttrs' (
       name: url: lib.nameValuePair "${hostSlug}-${name}" (mkRunner name url)
     ) cfg.repos;
 
-    systemd.services = lib.mapAttrs' (
+    # Fail-closed mount guard + directory creation ordered after requiredUnits
+    # (such as agents-pool.service) and before runner mount namespacing runs.
+    systemd.services = {
+      elyos-github-runners-dirs = {
+        description = "Verify mounts and prepare ElyOS GitHub runner directories";
+        after = [ "systemd-tmpfiles-setup.service" ] ++ cfg.requiredUnits;
+        requires = cfg.requiredUnits;
+        path = [
+          pkgs.coreutils
+          pkgs.util-linux
+        ];
+        serviceConfig = {
+          Type = "oneshot";
+          RemainAfterExit = true;
+        };
+        script = ''
+          set -euo pipefail
+          for target in ${lib.escapeShellArg cfg.workDirRoot} ${lib.escapeShellArg cfg.cacheDirRoot}; do
+            case "$target" in
+              /agents/*)
+                probe="$target"
+                while [ ! -e "$probe" ] && [ "$probe" != "/" ]; do
+                  probe="$(dirname "$probe")"
+                done
+                src="$(findmnt -n -o SOURCE --target "$probe" || true)"
+                case "$src" in
+                  agents/*) ;;
+                  *)
+                    echo "elyos-github-runners-dirs: refusing to use unmounted /agents path '$target' (probe='$probe', source='$src')" >&2
+                    exit 1
+                    ;;
+                esac
+                ;;
+            esac
+          done
+          install -d -m 0750 -o root -g ${lib.escapeShellArg cfg.group} \
+            ${lib.escapeShellArg cfg.workDirRoot} \
+            ${lib.escapeShellArg cfg.cacheDirRoot}
+          install -d -m 0750 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} \
+            ${lib.escapeShellArg "${cfg.cacheDirRoot}/cargo"} \
+            ${lib.escapeShellArg "${cfg.cacheDirRoot}/rustup"} \
+            ${lib.escapeShellArg "${cfg.cacheDirRoot}/sccache"} \
+            ${lib.concatMapStringsSep " " (
+              name:
+              "${lib.escapeShellArg "${cfg.workDirRoot}/${name}"} ${lib.escapeShellArg "${cfg.workDirRoot}/${name}/.tmp"}"
+            ) (lib.attrNames cfg.repos)}
+        '';
+      };
+    }
+    // lib.mapAttrs' (
       name: _url:
       lib.nameValuePair "github-runner-${hostSlug}-${name}" {
-        after = [ "systemd-tmpfiles-setup.service" ];
+        requires = [ "elyos-github-runners-dirs.service" ] ++ cfg.requiredUnits;
+        after = [ "elyos-github-runners-dirs.service" ] ++ cfg.requiredUnits;
         unitConfig = {
           ConditionPathExists = cfg.tokenFile;
           StartLimitIntervalSec = 300;
