@@ -216,6 +216,10 @@ let
       RUSTUP_HOME = "${cfg.workDirRoot}/shared-cache/rustup";
       RUSTC_WRAPPER = "sccache";
       SCCACHE_DIR = "${cfg.workDirRoot}/shared-cache/sccache";
+      # Isolate each runner's sccache daemon on its own Unix socket inside PrivateTmp=true
+      # so parallel slots never share default TCP 127.0.0.1:4226 (which causes cross-runner
+      # EROFS under ProtectSystem=strict + per-slot ReadWritePaths).
+      SCCACHE_SERVER_UDS = "/tmp/sccache-${name}.sock";
     }
     // lib.optionalAttrs config.programs.nix-ld.enable {
       NIX_LD = "/run/current-system/sw/share/nix-ld/lib/ld.so";
