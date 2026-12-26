@@ -57,8 +57,11 @@ let
 in
 assert !(host.config.fileSystems ? "/home/luluco/.cache");
 assert builtins.elem "d /home/luluco/.cache 0700 luluco users -" host.config.systemd.tmpfiles.rules;
-assert !(host.config.cyrene.agentsPool.mounts ? "agents/elysian/host");
-assert host.config.cyrene.agentsPool.optionalMounts."agents/elysian/host" == "/agents/elysian/host";
+assert host.config.cyrene.agentsPool.mounts."agents/elysian/host" == "/agents/elysian/host";
+assert host.config.cyrene.agentsPool.mounts."agents/elysian/cache" == "/agents/elysian/cache";
+assert !(host.config.cyrene.agentsPool.optionalMounts ? "agents/elysian/host");
+assert !(host.config.cyrene.agentsPool.optionalMounts ? "agents/elysian/cache");
+assert host.config.cyrene.agentsPool.optionalMounts."agents/elysian/vms" == "/agents/elysian/vms";
 assert !(host.config.cyrene.agentsPool.optionalMounts ? "agents/coda/curie/base");
 assert host.config.cyrene.agentsPool.keyFile == "/etc/zfs/keys/agents-elysian.key";
 assert host.config.cyrene.agentsPool.legacyKeyFile == "/etc/zfs/keys/agents-coda.key";
