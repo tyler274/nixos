@@ -1,4 +1,4 @@
-{ lib, ... }:
+{ lib, inputs, ... }:
 
 {
   cyrene.agentsPool = {
@@ -26,7 +26,7 @@
   };
 
   imports = [
-    ./agents.nix
+    inputs.elysian-realm.nixosModules.agents-pool
     ./boot.nix
     ./filesystems.nix
     ./game-home.nix

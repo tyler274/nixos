@@ -13,7 +13,7 @@ let
 in
 {
   imports = [
-    ../../modules/nixos/elysian-agent-sandbox.nix
+    inputs.elysian-realm.nixosModules.elysian-agent-sandbox
     inputs.mole-sandbox.nixosModules.default
     inputs.ungate.nixosModules.default
   ];

@@ -21,7 +21,7 @@ let
       lib = host.pkgs.lib;
       evald = lib.evalModules {
         modules = [
-          ../modules/nixos/elysian-agent-sandbox.nix
+          flake.inputs.elysian-realm.nixosModules.elysian-agent-sandbox
           {
             options.assertions = lib.mkOption {
               type = lib.types.listOf lib.types.attrs;

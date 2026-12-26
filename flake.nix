@@ -339,7 +339,7 @@
 
       nixosModules = {
         nvbroadcast = ./modules/nixos/nvbroadcast.nix;
-        elysian-scheduler = ./modules/nixos/elysian-scheduler.nix;
+        elysian-scheduler = inputs.elysian-realm.nixosModules.elysian-scheduler;
       };
 
       nixosConfigurations = {

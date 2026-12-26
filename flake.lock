@@ -206,11 +206,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798000083,
-        "narHash": "sha256-jjkKxC0iA43cUryOB5H8/TwAs34o7oiDV/RvFHrcmt4=",
+        "lastModified": 1798181316,
+        "narHash": "sha256-TQcb7kPoCYy3yJOz024EWUbjXUSXUzlBnO5Q1gADSDY=",
         "owner": "tyler274",
         "repo": "Elysia",
-        "rev": "0d2801a7dd55fa81b4ebffced989e0b637afe583",
+        "rev": "cf41de1d2bfcc20d359fed26ad01530dcdd867f8",
         "type": "github"
       },
       "original": {
@@ -232,16 +232,17 @@
         "nixpkgs": [
           "nixpkgs"
         ],
+        "nixpkgs-cuda-legacy": "nixpkgs-cuda-legacy",
         "philia093": [
           "philia093"
         ]
       },
       "locked": {
-        "lastModified": 1798076948,
-        "narHash": "sha256-Me7Ybv1+eEMVauUq+dVa4VQKdY9iLP60dFMTQ/aAuQY=",
+        "lastModified": 1798266869,
+        "narHash": "sha256-IIoYcex6+GzVpreAPswH8B5FssbfGgiikubs17WJzTw=",
         "owner": "tyler274",
         "repo": "elysian-realm",
-        "rev": "ef4b023e4e9b373a37de1835a69f0cfdea21b74a",
+        "rev": "6c1829a2c9f18a20e523bc46469938289da7d708",
         "type": "github"
       },
       "original": {
@@ -637,6 +638,22 @@
         "owner": "NixOS",
         "ref": "nixos-unstable",
         "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "nixpkgs-cuda-legacy": {
+      "locked": {
+        "lastModified": 1751274312,
+        "narHash": "sha256-/bVBlRpECLVzjV19t5KMdMFWSwKLtb5RyXdjz3LJT+g=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "50ab793786d9de88ee30ec4e4c24fb4236fc2674",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "50ab793786d9de88ee30ec4e4c24fb4236fc2674",
         "type": "github"
       }
     },
