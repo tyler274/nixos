@@ -177,6 +177,7 @@ let
       gcc
       pkg-config
       rustup
+      sccache
       coreutils
       gnutar
       xz
@@ -211,6 +212,10 @@ let
       ACTIONS_RUNNER_HOOK_JOB_STARTED = "${preJobGateHook}";
       SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
       NIX_SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
+      CARGO_HOME = "${cfg.workDirRoot}/shared-cache/cargo";
+      RUSTUP_HOME = "${cfg.workDirRoot}/shared-cache/rustup";
+      RUSTC_WRAPPER = "sccache";
+      SCCACHE_DIR = "${cfg.workDirRoot}/shared-cache/sccache";
     }
     // lib.optionalAttrs config.programs.nix-ld.enable {
       NIX_LD = "/run/current-system/sw/share/nix-ld/lib/ld.so";
@@ -266,6 +271,9 @@ let
       RestartSec = lib.mkForce "15s";
       ReadWritePaths = [
         "${cfg.workDirRoot}/${name}"
+        "${cfg.workDirRoot}/shared-cache/cargo"
+        "${cfg.workDirRoot}/shared-cache/rustup"
+        "${cfg.workDirRoot}/shared-cache/sccache"
         "/nix/var/nix/daemon-socket"
       ];
       # Keep nixpkgs github-runner's stricter StateDirectoryMode = "0700" for
@@ -369,6 +377,10 @@ in
     # ExecStartPre and otherwise fails with status=226/NAMESPACE).
     systemd.tmpfiles.rules = [
       "d ${cfg.workDirRoot} 0750 root ${cfg.group} -"
+      "d ${cfg.workDirRoot}/shared-cache 0750 root ${cfg.group} -"
+      "d ${cfg.workDirRoot}/shared-cache/cargo 0750 ${cfg.user} ${cfg.group} -"
+      "d ${cfg.workDirRoot}/shared-cache/rustup 0750 ${cfg.user} ${cfg.group} -"
+      "d ${cfg.workDirRoot}/shared-cache/sccache 0750 ${cfg.user} ${cfg.group} -"
     ]
     ++ lib.mapAttrsToList (
       name: _url: "d ${cfg.workDirRoot}/${name} 0750 ${cfg.user} ${cfg.group} -"

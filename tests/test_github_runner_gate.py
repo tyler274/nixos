@@ -335,6 +335,35 @@ class CyreneRunnerGateTests(unittest.TestCase):
         self.assertIn('lib.nameValuePair "github-runner-${hostSlug}-${name}"', nix_text)
         self.assertIn("lib.attrValues cfg.repos", nix_text)
 
+    def test_persistent_shared_cache_preserves_sandbox(self) -> None:
+        nix_text = RUNNER_NIX.read_text(encoding="utf-8")
+        for expected in (
+            "sccache",
+            'CARGO_HOME = "${cfg.workDirRoot}/shared-cache/cargo";',
+            'RUSTUP_HOME = "${cfg.workDirRoot}/shared-cache/rustup";',
+            'RUSTC_WRAPPER = "sccache";',
+            'SCCACHE_DIR = "${cfg.workDirRoot}/shared-cache/sccache";',
+            '"d ${cfg.workDirRoot}/shared-cache 0750 root ${cfg.group} -"',
+            '"d ${cfg.workDirRoot}/shared-cache/cargo 0750 ${cfg.user} ${cfg.group} -"',
+            '"d ${cfg.workDirRoot}/shared-cache/rustup 0750 ${cfg.user} ${cfg.group} -"',
+            '"d ${cfg.workDirRoot}/shared-cache/sccache 0750 ${cfg.user} ${cfg.group} -"',
+            '"${cfg.workDirRoot}/shared-cache/cargo"',
+            '"${cfg.workDirRoot}/shared-cache/rustup"',
+            '"${cfg.workDirRoot}/shared-cache/sccache"',
+            'ProtectSystem = "strict";',
+            "ProtectHome = true;",
+            "PrivateTmp = true;",
+            'DevicePolicy = "closed";',
+            'ACTIONS_RUNNER_HOOK_JOB_STARTED = "${preJobGateHook}";',
+        ):
+            self.assertIn(expected, nix_text)
+        # Ensure neither workDirRoot nor shared-cache parent is mounted writable.
+        rw_match = re.search(r"ReadWritePaths\s*=\s*\[(.*?)\];", nix_text, re.DOTALL)
+        self.assertIsNotNone(rw_match)
+        rw_block = rw_match.group(1)
+        self.assertNotIn('"${cfg.workDirRoot}"', rw_block)
+        self.assertNotIn('"${cfg.workDirRoot}/shared-cache"', rw_block)
+
 
 if __name__ == "__main__":
     unittest.main()
