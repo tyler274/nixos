@@ -194,6 +194,26 @@
         "type": "github"
       }
     },
+    "elyos-formal_4": {
+      "inputs": {
+        "nixpkgs": "nixpkgs_5"
+      },
+      "locked": {
+        "dir": "nix/formal-toolchain",
+        "lastModified": 1797916256,
+        "narHash": "sha256-JxO/cSORvZkRNzlqIarlmFyguvRv18YjHy+JUPklKq4=",
+        "owner": "tyler274",
+        "repo": "elysian-realm",
+        "rev": "735c5573fb23b06ff0a1ea25b21233f1aab9e10b",
+        "type": "github"
+      },
+      "original": {
+        "dir": "nix/formal-toolchain",
+        "owner": "tyler274",
+        "repo": "elysian-realm",
+        "type": "github"
+      }
+    },
     "elysia": {
       "inputs": {
         "fenix": "fenix",
@@ -224,14 +244,15 @@
         "nixpkgs": [
           "elysian-realm",
           "nixpkgs"
-        ]
+        ],
+        "rust-manifest": "rust-manifest"
       },
       "locked": {
-        "lastModified": 1798181316,
-        "narHash": "sha256-TQcb7kPoCYy3yJOz024EWUbjXUSXUzlBnO5Q1gADSDY=",
+        "lastModified": 1798280275,
+        "narHash": "sha256-nwGAUmpQ1QHDNPXTCVP0KXKEq/Si6uliMVSHGCkRCQU=",
         "owner": "tyler274",
         "repo": "Elysia",
-        "rev": "cf41de1d2bfcc20d359fed26ad01530dcdd867f8",
+        "rev": "4821082bbd170fc802030bbafc2a892d58e6f0d3",
         "type": "github"
       },
       "original": {
@@ -259,11 +280,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798278068,
-        "narHash": "sha256-v3cQEsUzQ6h/qtvGZc+1BtC8uE6yu59ta13WaAOffTE=",
+        "lastModified": 1798281892,
+        "narHash": "sha256-KEBAV8ocKCTFT13mLpeTui/FZjFQQXm+tLjPXrnZBW8=",
         "owner": "tyler274",
         "repo": "elysian-realm",
-        "rev": "3e10132e86ed0fb178f5dcd97ffc71fad810f105",
+        "rev": "12287211a9860453c47a1ed67811a368b29a5f09",
         "type": "github"
       },
       "original": {
@@ -744,19 +765,37 @@
         "url": "https://github.com/nixos/nixpkgs.git"
       }
     },
+    "nixpkgs_5": {
+      "locked": {
+        "lastModified": 1797460341,
+        "narHash": "sha256-NxW4dvb9hbBje56jymYsBWiG0ychvcbDJknuLDnO7zE=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "23bf3288d87fd6d46b0f2ef6e7050b770839f5d6",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixos-unstable",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
     "philia093": {
       "inputs": {
+        "elyos-formal": "elyos-formal_4",
         "fenix": "fenix_3",
         "nixpkgs": [
           "nixpkgs"
-        ]
+        ],
+        "rust-manifest": "rust-manifest_2"
       },
       "locked": {
-        "lastModified": 1797899015,
-        "narHash": "sha256-4oMmiqVwGJY/k7hXtZGWrd+Q/CI2daZlAVTcOwolvP4=",
+        "lastModified": 1798280521,
+        "narHash": "sha256-DX3gTOjs0KmqsSH4AbSn90PSkK2QfC4GKLaTCAbFfDs=",
         "owner": "tyler274",
         "repo": "PhiLia093",
-        "rev": "22ca856ca30af103623f159c07b6f89f7fcb3498",
+        "rev": "7bb43a50b624e2b3a0e898116693b1c0250ad4c7",
         "type": "github"
       },
       "original": {
@@ -930,6 +969,30 @@
         "ref": "nightly",
         "repo": "rust-analyzer",
         "type": "github"
+      }
+    },
+    "rust-manifest": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-fqaJDCMJIiskhVVdiyxNJPn1JdBMhZTuRf21+BAuSIQ=",
+        "type": "file",
+        "url": "https://static.rust-lang.org/dist/2026-12-15/channel-rust-nightly.toml"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://static.rust-lang.org/dist/2026-12-15/channel-rust-nightly.toml"
+      }
+    },
+    "rust-manifest_2": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-GvBgIZzRzlchbo97y1+5ffuZn9oPukKX+84E419Ko/U=",
+        "type": "file",
+        "url": "https://static.rust-lang.org/dist/channel-rust-1.99.1.toml"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://static.rust-lang.org/dist/channel-rust-1.99.1.toml"
       }
     },
     "rust-overlay": {
