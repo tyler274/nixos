@@ -21,7 +21,9 @@
     vsockCid = 3;
     baseImagePackage =
       inputs.elysian-realm.packages.${pkgs.stdenv.hostPlatform.system}.subhost-l1-image;
-    authorizedKeys = config.services.mole-sandbox.authorizedKeys;
+    authorizedKeys = config.services.mole-sandbox.authorizedKeys ++ [
+      "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGrRFYG3kN1QpM3wReZrLNlOxxD8xAfkJghEBAzU6iym luluco@cyrene"
+    ];
     authorizedKeysFile = "/agents/elysian/vms/authorized_keys";
     sshForwardPort = 2222;
     sharedCacheReadOnlyDir = "/agents/elysian/cache";
