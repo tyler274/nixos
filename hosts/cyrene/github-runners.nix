@@ -1,10 +1,10 @@
 # Cyrene host configuration for hardened owner-only self-hosted KVM runners (DAB-810, DAB-1364, DAB-1474).
-{ lib, ... }:
+{ lib, inputs, ... }:
 let
   agentsPoolCreated = (import ./zfs/lib.nix { inherit lib; }).agentsPoolCreated;
 in
 {
-  imports = [ ../../modules/nixos/elyos-github-runners.nix ];
+  imports = [ inputs.elysian-realm.nixosModules.elyos-github-runners ];
 
   services.elyosGithubRunners = {
     enable = true;

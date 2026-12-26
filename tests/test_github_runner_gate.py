@@ -10,7 +10,23 @@ import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-RUNNER_NIX = REPO_ROOT / "modules" / "nixos" / "elyos-github-runners.nix"
+
+
+def _resolve_runner_nix() -> Path:
+    override = os.environ.get("ELYOS_RUNNER_NIX")
+    if override:
+        return Path(override)
+    flake_expr = f'(builtins.getFlake "{REPO_ROOT}").inputs.elysian-realm.outPath'
+    res = subprocess.run(
+        ["nix", "eval", "--offline", "--impure", "--raw", "--expr", flake_expr],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return Path(res.stdout.strip()) / "nix" / "modules" / "elyos-github-runners.nix"
+
+
+RUNNER_NIX = _resolve_runner_nix()
 
 ALLOWED_REPOS = [
     "tyler274/Elysia",
@@ -31,7 +47,7 @@ def extract_gate_script() -> str:
         re.DOTALL,
     )
     if not match:
-        raise AssertionError("Could not locate preJobGateSource in modules/nixos/elyos-github-runners.nix")
+        raise AssertionError(f"Could not locate preJobGateSource in {RUNNER_NIX}")
     body = textwrap.dedent(match.group(1))
     body = body.replace("#!${pkgs.python3}/bin/python3", "#!/usr/bin/env python3")
     body = body.replace("${builtins.toJSON allowedRepos}", json.dumps(ALLOWED_REPOS))
@@ -249,12 +265,12 @@ class CyreneRunnerGateTests(unittest.TestCase):
     def test_hook_env_uses_shell_wrapper_invoking_python_gate(self) -> None:
         nix_text = RUNNER_NIX.read_text(encoding="utf-8")
         self.assertIn(
-            'preJobGatePy = pkgs.writeScript "cyrene-runner-pre-job-gate.py" preJobGateSource;',
+            'preJobGatePy = pkgs.writeScript "elyos-runner-pre-job-gate.py" preJobGateSource;',
             nix_text,
         )
         self.assertRegex(
             nix_text,
-            r'preJobGateHook\s*=\s*pkgs\.writeShellScript\s+"cyrene-runner-pre-job-gate\.sh"\s*\'\'\s*exec\s+\$\{pkgs\.python3\}/bin/python3\s+\$\{preJobGatePy\}\s+"\$@"\s*\'\';',
+            r'preJobGateHook\s*=\s*pkgs\.writeShellScript\s+"elyos-runner-pre-job-gate\.sh"\s*\'\'\s*exec\s+\$\{pkgs\.python3\}/bin/python3\s+\$\{preJobGatePy\}\s+"\$@"\s*\'\';',
         )
         self.assertIn(
             'ACTIONS_RUNNER_HOOK_JOB_STARTED = "${preJobGateHook}";',
@@ -354,7 +370,7 @@ class CyreneRunnerGateTests(unittest.TestCase):
             'SCCACHE_CACHE_SIZE = cfg.sccacheMaxSize;',
             'TMPDIR = "${cfg.cacheDirRoot}/tmp-${name}";',
             'SCCACHE_SERVER_UDS = "/tmp/sccache-${name}.sock";',
-            'cyrene-runner-post-job-stats.sh',
+            'elyos-runner-post-job-stats.sh',
             'ACTIONS_RUNNER_HOOK_JOB_COMPLETED = "${postJobStatsHook}";',
             "sccache --show-stats || true",
             'du -sh "$SCCACHE_DIR" || true',
