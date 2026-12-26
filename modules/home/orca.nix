@@ -21,7 +21,7 @@ let
   agentPackages = [
     codex
     upstreamPkgs.claude-code
-    upstreamPkgs.antigravity-cli
+    pkgs.antigravity-cli
     upstreamPkgs.antigravity-acp
   ];
   host = {
