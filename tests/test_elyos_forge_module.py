@@ -164,10 +164,16 @@ class ElyosForgeModuleTests(unittest.TestCase):
         self.assertIn("findmnt -n -o SOURCE --target", data["dirsScript"])
         self.assertIn("agents/*", data["dirsScript"])
         expected_rw = {
-            "git": ["/agents/elysian/forge/repos"],
-            "irontomb": ["/agents/elysian/forge/irontomb"],
-            "ci": ["/agents/elysian/forge/ci"],
-            "mirror": ["/agents/elysian/forge/mirror"],
+            "git": ["/agents/elysian/forge/repos", "/agents/elysian/forge/tmp-git"],
+            "irontomb": [
+                "/agents/elysian/forge/irontomb",
+                "/agents/elysian/forge/tmp-irontomb",
+            ],
+            "ci": ["/agents/elysian/forge/ci", "/agents/elysian/forge/tmp-ci"],
+            "mirror": [
+                "/agents/elysian/forge/mirror",
+                "/agents/elysian/forge/tmp-mirror",
+            ],
         }
         for svc_name, rw in expected_rw.items():
             svc = data[svc_name]
@@ -175,7 +181,8 @@ class ElyosForgeModuleTests(unittest.TestCase):
             self.assertIn("elyos-forge-dirs.service", svc["requires"])
             self.assertIn("agents-pool.service", svc["requires"])
             self.assertEqual(svc["shadowMode"], "true")
-            self.assertEqual(svc["tmpdir"], "/agents/elysian/forge/.tmp")
+            self.assertEqual(svc["tmpdir"], f"/agents/elysian/forge/tmp-{svc_name}")
+            self.assertIn(svc["tmpdir"], svc["rw"])
             self.assertTrue(len(svc["cond"]) >= 2)
             self.assertEqual(svc["protectSystem"], "strict")
             self.assertTrue(svc["protectHome"])

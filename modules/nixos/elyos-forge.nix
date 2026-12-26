@@ -379,11 +379,14 @@ in
             ${lib.escapeShellArg cfg.stateDir} \
             ${lib.escapeShellArg "${cfg.stateDir}/secrets"}
           install -d -m 0750 -o ${lib.escapeShellArg cfg.user} -g ${lib.escapeShellArg cfg.group} \
-            ${lib.escapeShellArg "${cfg.stateDir}/.tmp"} \
             ${lib.escapeShellArg cfg.gitServer.reposDir} \
+            ${lib.escapeShellArg "${cfg.stateDir}/tmp-git"} \
             ${lib.escapeShellArg cfg.irontomb.dataDir} \
+            ${lib.escapeShellArg "${cfg.stateDir}/tmp-irontomb"} \
             ${lib.escapeShellArg cfg.ciCoordinator.workDir} \
-            ${lib.escapeShellArg cfg.mirrorDaemon.stateDir}
+            ${lib.escapeShellArg "${cfg.stateDir}/tmp-ci"} \
+            ${lib.escapeShellArg cfg.mirrorDaemon.stateDir} \
+            ${lib.escapeShellArg "${cfg.stateDir}/tmp-mirror"}
         '';
       };
     }
@@ -412,14 +415,17 @@ in
           ELYOS_FORGE_GIT_HOST_KEY = cfg.secrets.gitHostKeyFile;
           ELYOS_FORGE_SHADOW_MODE = lib.boolToString cfg.shadowMode;
           ELYOS_FORGE_ZFS_SNAPSHOT_ON_PUSH = lib.boolToString (cfg.zfs.enable && cfg.zfs.snapshotOnPush);
-          TMPDIR = "${cfg.stateDir}/.tmp";
+          TMPDIR = "${cfg.stateDir}/tmp-git";
         }
         // lib.optionalAttrs cfg.zfs.enable {
           ELYOS_FORGE_ZFS_REPOS_DATASET = cfg.zfs.reposDataset;
         };
         serviceConfig = commonServiceConfig // {
           ExecStart = binPath cfg.gitServer.package "elysian-forge-git";
-          ReadWritePaths = [ cfg.gitServer.reposDir ];
+          ReadWritePaths = [
+            cfg.gitServer.reposDir
+            "${cfg.stateDir}/tmp-git"
+          ];
         };
       };
     }
@@ -445,7 +451,7 @@ in
           IRONTOMB_MCP_SOCKET = cfg.irontomb.mcpSocket;
           IRONTOMB_TOKEN_FILE = cfg.secrets.irontombTokenFile;
           ELYOS_FORGE_SHADOW_MODE = lib.boolToString cfg.shadowMode;
-          TMPDIR = "${cfg.stateDir}/.tmp";
+          TMPDIR = "${cfg.stateDir}/tmp-irontomb";
         }
         // lib.optionalAttrs cfg.zfs.enable {
           ELYOS_FORGE_ZFS_DB_DATASET = cfg.zfs.dbDataset;
@@ -454,7 +460,10 @@ in
           ExecStart = binPath cfg.irontomb.package "irontomb-server";
           RuntimeDirectory = "elyos-forge";
           RuntimeDirectoryMode = "0750";
-          ReadWritePaths = [ cfg.irontomb.dataDir ];
+          ReadWritePaths = [
+            cfg.irontomb.dataDir
+            "${cfg.stateDir}/tmp-irontomb"
+          ];
         };
       };
     }
@@ -479,14 +488,17 @@ in
           ELYOS_FORGE_CI_WORK_DIR = cfg.ciCoordinator.workDir;
           ELYOS_FORGE_CI_TOKEN_FILE = cfg.secrets.ciCoordinatorTokenFile;
           ELYOS_FORGE_SHADOW_MODE = lib.boolToString cfg.shadowMode;
-          TMPDIR = "${cfg.stateDir}/.tmp";
+          TMPDIR = "${cfg.stateDir}/tmp-ci";
         }
         // lib.optionalAttrs cfg.zfs.enable {
           ELYOS_FORGE_ZFS_ARTIFACTS_DATASET = cfg.zfs.artifactsDataset;
         };
         serviceConfig = commonServiceConfig // {
           ExecStart = binPath cfg.ciCoordinator.package "elysian-forge-ci";
-          ReadWritePaths = [ cfg.ciCoordinator.workDir ];
+          ReadWritePaths = [
+            cfg.ciCoordinator.workDir
+            "${cfg.stateDir}/tmp-ci"
+          ];
         };
       };
     }
@@ -512,12 +524,15 @@ in
           ELYOS_FORGE_MIRROR_ALLOWED_FORGES = lib.concatStringsSep "," cfg.mirrorDaemon.allowedForges;
           ELYOS_FORGE_SHADOW_MODE = lib.boolToString cfg.shadowMode;
           SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
-          TMPDIR = "${cfg.stateDir}/.tmp";
+          TMPDIR = "${cfg.stateDir}/tmp-mirror";
         };
         serviceConfig = commonServiceConfig // {
           ExecStart = binPath cfg.mirrorDaemon.package "elysian-forge-mirror";
           EnvironmentFile = [ "-${cfg.secrets.mirrorCredentialsFile}" ];
-          ReadWritePaths = [ cfg.mirrorDaemon.stateDir ];
+          ReadWritePaths = [
+            cfg.mirrorDaemon.stateDir
+            "${cfg.stateDir}/tmp-mirror"
+          ];
         };
       };
     };
