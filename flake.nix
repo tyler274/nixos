@@ -365,7 +365,16 @@
 
         cyrene-live-usb = nixpkgs.lib.nixosSystem {
           inherit system;
-          modules = [ ./modules/nixos/live-usb.nix ];
+          modules = [
+            inputs.elysian-realm.nixosModules.live-usb
+            {
+              networking.hostName = "cyrene-live";
+              isoImage = {
+                edition = "cyrene-live";
+                volumeID = "CYRENE_LIVE";
+              };
+            }
+          ];
         };
       };
 
