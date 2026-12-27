@@ -107,6 +107,9 @@ in
     # ViceLauncher (native Rust launcher for the public GTA VI port projects)
     vicelauncher
 
+    # LARP More Better (Windows-only launcher, run under Wine + vkd3d-proton)
+    larp-more-better
+
     vlc
     mpv
     spotify
