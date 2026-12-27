@@ -280,11 +280,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798342841,
-        "narHash": "sha256-2/4rgH8Qx63AB5D4WtIFOIQ5w0jTHjR6vPWNjdrYrzU=",
+        "lastModified": 1798347829,
+        "narHash": "sha256-1bfQ7MU0Gqd9Bg77HCXB4K5SpZJvOSCkLTHZt6pz3wU=",
         "owner": "tyler274",
         "repo": "elysian-realm",
-        "rev": "378d61535ea71cfda18f9268cb3e2098751d01f0",
+        "rev": "e59132c46c10529f70824611120167a5e28e61ad",
         "type": "github"
       },
       "original": {
