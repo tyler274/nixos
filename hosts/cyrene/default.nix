@@ -19,7 +19,6 @@
     ../../modules/nixos/nvidia.nix
     ../../modules/nixos/nvbroadcast.nix
     ../../modules/nixos/ollama.nix
-    ../../modules/services/elysian-subhost-vm.nix
     ../../modules/nixos/steam-usb.nix
     ../../modules/nixos/xtool-studio
     ../../modules/nixos/chitubox
