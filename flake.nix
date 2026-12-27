@@ -174,6 +174,10 @@
       # `nix run .#update-nvbroadcast`.
       nvbroadcastOverlay = import ./overlays/nvbroadcast/overlay.nix;
 
+      # ViceLauncher (native Rust launcher for GTA VI port projects); bump with
+      # `nix run .#update-vicelauncher`.
+      vicelauncherOverlay = import ./overlays/vicelauncher/overlay.nix;
+
       # Plain nixpkgs + the pinned-app overlays, for the flake's packages/apps.
       pinnedPkgs = import nixpkgs {
         inherit system;
@@ -185,6 +189,7 @@
           freebuffOverlay
           vodkaOverlay
           nvbroadcastOverlay
+          vicelauncherOverlay
         ];
       };
 
@@ -246,6 +251,7 @@
                   freebuffOverlay
                   vodkaOverlay
                   nvbroadcastOverlay
+                  vicelauncherOverlay
                 ]
                 # Only during Cyrene's world rebuild (hosts/cyrene/world-rebuild.nix):
                 # each overrides a core derivation (openssl, gnutls, llvm, nix,
@@ -304,6 +310,8 @@
           update-vodka
           nvbroadcast
           update-nvbroadcast
+          vicelauncher
+          update-vicelauncher
           ;
         cyrene-live-iso = self.nixosConfigurations.cyrene-live-usb.config.system.build.isoImage;
         elysian-realm = inputs.elysian-realm.packages.${system}.elysian-realm;
@@ -333,6 +341,10 @@
         update-nvbroadcast = {
           type = "app";
           program = "${pinnedPkgs.update-nvbroadcast}/bin/update-nvbroadcast";
+        };
+        update-vicelauncher = {
+          type = "app";
+          program = "${pinnedPkgs.update-vicelauncher}/bin/update-vicelauncher";
         };
         elysian-realm = inputs.elysian-realm.apps.${system}.elysian-realm;
       };
