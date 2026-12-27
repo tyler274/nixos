@@ -86,16 +86,17 @@
     "elyld": {
       "inputs": {
         "crane": "crane",
+        "elyos-formal": "elyos-formal",
         "nixpkgs": [
           "nixpkgs"
         ]
       },
       "locked": {
-        "lastModified": 1797445554,
-        "narHash": "sha256-wkEcMjSAKon41ovWo5Mr8PSBAqzdmOejmMOWINflF2U=",
+        "lastModified": 1798371720,
+        "narHash": "sha256-ZEZBEMWo4saoLCXxTiLPpFrgtzSxdec7VvhQf8L6Jn4=",
         "owner": "tyler274",
         "repo": "ElyLD",
-        "rev": "b9fbffed7d66c45b7efd26015d8ad57a5c678273",
+        "rev": "9f4264a88425d2696861e9a78df3cbdadddbe9e3",
         "type": "github"
       },
       "original": {
@@ -106,18 +107,18 @@
     },
     "elymalloc": {
       "inputs": {
-        "elyos-formal": "elyos-formal",
+        "elyos-formal": "elyos-formal_2",
         "nixpkgs": [
           "nixpkgs"
         ],
         "rust-overlay": "rust-overlay_2"
       },
       "locked": {
-        "lastModified": 1798275653,
-        "narHash": "sha256-2R1UoO+M4/SoBXQsEoxGbXeRZmGyapD0aV6obmtIG8I=",
+        "lastModified": 1798369648,
+        "narHash": "sha256-5WUL/L+tCU3AglpLgljnX4AiRJgzwvvMnZH1q2rXBFM=",
         "owner": "tyler274",
         "repo": "ElyMalloc",
-        "rev": "ed055c2c52fa37e1355d9936fae603830e631c49",
+        "rev": "439b46e7a1a12e7cfee5efcd5c98f65b44f303e1",
         "type": "github"
       },
       "original": {
@@ -128,7 +129,7 @@
     },
     "elymalloc_2": {
       "inputs": {
-        "elyos-formal": "elyos-formal_2",
+        "elyos-formal": "elyos-formal_4",
         "nixpkgs": [
           "elysian-realm",
           "nixpkgs"
@@ -136,11 +137,11 @@
         "rust-overlay": "rust-overlay_3"
       },
       "locked": {
-        "lastModified": 1797988772,
-        "narHash": "sha256-2gVEzHoR8CTtHtMre8ICX46S3ZBfFvkb2JPZdE48FJk=",
+        "lastModified": 1798369648,
+        "narHash": "sha256-5WUL/L+tCU3AglpLgljnX4AiRJgzwvvMnZH1q2rXBFM=",
         "owner": "tyler274",
         "repo": "ElyMalloc",
-        "rev": "7315f1279d7ea7b92d443da75cb0eae9eed02680",
+        "rev": "439b46e7a1a12e7cfee5efcd5c98f65b44f303e1",
         "type": "github"
       },
       "original": {
@@ -212,7 +213,47 @@
     },
     "elyos-formal_4": {
       "inputs": {
+        "nixpkgs": "nixpkgs_4"
+      },
+      "locked": {
+        "dir": "nix/formal-toolchain",
+        "lastModified": 1797916256,
+        "narHash": "sha256-JxO/cSORvZkRNzlqIarlmFyguvRv18YjHy+JUPklKq4=",
+        "owner": "tyler274",
+        "repo": "elysian-realm",
+        "rev": "735c5573fb23b06ff0a1ea25b21233f1aab9e10b",
+        "type": "github"
+      },
+      "original": {
+        "dir": "nix/formal-toolchain",
+        "owner": "tyler274",
+        "repo": "elysian-realm",
+        "type": "github"
+      }
+    },
+    "elyos-formal_5": {
+      "inputs": {
         "nixpkgs": "nixpkgs_5"
+      },
+      "locked": {
+        "dir": "nix/formal-toolchain",
+        "lastModified": 1797916256,
+        "narHash": "sha256-JxO/cSORvZkRNzlqIarlmFyguvRv18YjHy+JUPklKq4=",
+        "owner": "tyler274",
+        "repo": "elysian-realm",
+        "rev": "735c5573fb23b06ff0a1ea25b21233f1aab9e10b",
+        "type": "github"
+      },
+      "original": {
+        "dir": "nix/formal-toolchain",
+        "owner": "tyler274",
+        "repo": "elysian-realm",
+        "type": "github"
+      }
+    },
+    "elyos-formal_6": {
+      "inputs": {
+        "nixpkgs": "nixpkgs_7"
       },
       "locked": {
         "dir": "nix/formal-toolchain",
@@ -232,18 +273,20 @@
     },
     "elysia": {
       "inputs": {
+        "elyos-formal": "elyos-formal_3",
         "fenix": "fenix",
         "flake-utils": "flake-utils",
         "nixpkgs": [
           "nixpkgs"
-        ]
+        ],
+        "rust-manifest": "rust-manifest"
       },
       "locked": {
-        "lastModified": 1797899794,
-        "narHash": "sha256-37DH0/CLREc/qiDCA6CGc7p94yQdEPp1aJ0JLsMxCWE=",
+        "lastModified": 1798381202,
+        "narHash": "sha256-oJ8yUwPtwpVmZM7nVe+iQQowH1p7DX/o1FZjMAN0syw=",
         "owner": "tyler274",
         "repo": "Elysia",
-        "rev": "0cf68851a85a5094afe6a72cef42df5e31153f16",
+        "rev": "b16b6930846e2402e72f32e62ee0dd8bcd8ddf35",
         "type": "github"
       },
       "original": {
@@ -254,14 +297,14 @@
     },
     "elysia_2": {
       "inputs": {
-        "elyos-formal": "elyos-formal_3",
+        "elyos-formal": "elyos-formal_5",
         "fenix": "fenix_2",
         "flake-utils": "flake-utils_2",
         "nixpkgs": [
           "elysian-realm",
           "nixpkgs"
         ],
-        "rust-manifest": "rust-manifest"
+        "rust-manifest": "rust-manifest_2"
       },
       "locked": {
         "lastModified": 1798363654,
@@ -296,11 +339,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798366481,
-        "narHash": "sha256-CxHZas3J4pN15UIezGCBYcFM2RXcyTXvvcxX0CCvTRA=",
+        "lastModified": 1798381445,
+        "narHash": "sha256-rKDRa6fdHuaf1+ozwmRfugwhLrKbbMDMRR4vfxjRGtE=",
         "owner": "tyler274",
         "repo": "elysian-realm",
-        "rev": "b503532d548b30e3f7d0bf78930be9076dcf74ff",
+        "rev": "3b2abb7bad7a2f04bc26671c159e3209ccf442fa",
         "type": "github"
       },
       "original": {
@@ -766,19 +809,18 @@
     },
     "nixpkgs_4": {
       "locked": {
-        "lastModified": 1796840808,
-        "narHash": "sha256-CiN1yJeCXmymj87irCF6TEvUCqZU7dRwN0C91bQ5t/Y=",
-        "ref": "nixos-unstable",
-        "rev": "a349d4b3ce421fa2a68b233bf13609665ebf0884",
-        "shallow": true,
-        "type": "git",
-        "url": "https://github.com/nixos/nixpkgs.git"
+        "lastModified": 1797460341,
+        "narHash": "sha256-NxW4dvb9hbBje56jymYsBWiG0ychvcbDJknuLDnO7zE=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "23bf3288d87fd6d46b0f2ef6e7050b770839f5d6",
+        "type": "github"
       },
       "original": {
+        "owner": "NixOS",
         "ref": "nixos-unstable",
-        "shallow": true,
-        "type": "git",
-        "url": "https://github.com/nixos/nixpkgs.git"
+        "repo": "nixpkgs",
+        "type": "github"
       }
     },
     "nixpkgs_5": {
@@ -797,21 +839,54 @@
         "type": "github"
       }
     },
+    "nixpkgs_6": {
+      "locked": {
+        "lastModified": 1796840808,
+        "narHash": "sha256-CiN1yJeCXmymj87irCF6TEvUCqZU7dRwN0C91bQ5t/Y=",
+        "ref": "nixos-unstable",
+        "rev": "a349d4b3ce421fa2a68b233bf13609665ebf0884",
+        "shallow": true,
+        "type": "git",
+        "url": "https://github.com/nixos/nixpkgs.git"
+      },
+      "original": {
+        "ref": "nixos-unstable",
+        "shallow": true,
+        "type": "git",
+        "url": "https://github.com/nixos/nixpkgs.git"
+      }
+    },
+    "nixpkgs_7": {
+      "locked": {
+        "lastModified": 1797460341,
+        "narHash": "sha256-NxW4dvb9hbBje56jymYsBWiG0ychvcbDJknuLDnO7zE=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "23bf3288d87fd6d46b0f2ef6e7050b770839f5d6",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixos-unstable",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
     "philia093": {
       "inputs": {
-        "elyos-formal": "elyos-formal_4",
+        "elyos-formal": "elyos-formal_6",
         "fenix": "fenix_3",
         "nixpkgs": [
           "nixpkgs"
         ],
-        "rust-manifest": "rust-manifest_2"
+        "rust-manifest": "rust-manifest_3"
       },
       "locked": {
-        "lastModified": 1798280521,
-        "narHash": "sha256-DX3gTOjs0KmqsSH4AbSn90PSkK2QfC4GKLaTCAbFfDs=",
+        "lastModified": 1798369528,
+        "narHash": "sha256-Xra0FC2n4lMQBDy/NirSUIEzNwUstbVn99woMMjcLvY=",
         "owner": "tyler274",
         "repo": "PhiLia093",
-        "rev": "7bb43a50b624e2b3a0e898116693b1c0250ad4c7",
+        "rev": "96dd37f9f2a9b344bd43b366a3e962026f9e97cb",
         "type": "github"
       },
       "original": {
@@ -930,7 +1005,7 @@
         "mini-diarium": "mini-diarium",
         "mole-sandbox": "mole-sandbox",
         "nixos-wsl": "nixos-wsl",
-        "nixpkgs": "nixpkgs_4",
+        "nixpkgs": "nixpkgs_6",
         "nixpkgs-stable": "nixpkgs-stable",
         "philia093": "philia093",
         "plasma-manager": "plasma-manager",
@@ -1001,6 +1076,18 @@
       }
     },
     "rust-manifest_2": {
+      "flake": false,
+      "locked": {
+        "narHash": "sha256-fqaJDCMJIiskhVVdiyxNJPn1JdBMhZTuRf21+BAuSIQ=",
+        "type": "file",
+        "url": "https://static.rust-lang.org/dist/2026-12-15/channel-rust-nightly.toml"
+      },
+      "original": {
+        "type": "file",
+        "url": "https://static.rust-lang.org/dist/2026-12-15/channel-rust-nightly.toml"
+      }
+    },
+    "rust-manifest_3": {
       "flake": false,
       "locked": {
         "narHash": "sha256-GvBgIZzRzlchbo97y1+5ffuZn9oPukKX+84E419Ko/U=",
