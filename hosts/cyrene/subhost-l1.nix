@@ -1,11 +1,10 @@
-# Cyrene L1 nested-SVM Elysian sub-host lab VM activation (DAB-1531, DAB-1540).
+# Cyrene L1 nested-SVM Elysian developer environment (DAB-1848, M45.4).
 #
-# Declaratively wires the hardened `services.elysianSubhostVm` units with manual
-# lifecycle only (`autoStart = false`), automatic golden base provisioning from
-# `elysian-realm`'s `subhost-l1-image`, declarative ED25519 SSH public keys,
-# loopback-only SSH forwarding, and a read-only `virtiofsd` host cache share
-# under `/agents/elysian/cache`. All 7 existing Cyrene host CI runners remain
-# untouched.
+# Imports the upstream `elysianDevEnv` module from `elysian-realm`, eliminating
+# the duplicated local `modules/services/elysian-subhost-vm.nix`. Preserves
+# Cyrene's M28.6 storage denylist (`144d:a80a`, `144d:a80c`, `rpool`),
+# Polkit single-sudo L0 delegation, read-only `virtiofsd` cache share under
+# `/agents/elysian/cache`, and leaves all existing Cyrene CI runners untouched.
 {
   config,
   inputs,
@@ -13,11 +12,21 @@
   ...
 }:
 {
-  services.elysianSubhostVm = {
+  imports = [
+    inputs.elysian-realm.nixosModules.elysianDevEnv
+  ];
+
+  services.elysianDevEnv = {
     enable = true;
-    autoStart = false;
+    devUsers = [ "luluco" ];
+    stateDir = "/agents/elysian/vms";
     vcpus = 8;
     memoryMiB = 32768;
+  };
+
+  services.elysianSubhostVm = {
+    autoStart = false;
+    tmpDir = "/agents/elysian/vms/.tmp";
     vsockCid = 3;
     baseImagePackage =
       inputs.elysian-realm.packages.${pkgs.stdenv.hostPlatform.system}.subhost-l1-image;
@@ -29,5 +38,6 @@
     sharedCacheReadOnlyDir = "/agents/elysian/cache";
     requireNestedVirt = true;
     requireTpm2 = true;
+    enablePolkitDelegation = true;
   };
 }
