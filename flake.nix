@@ -107,6 +107,8 @@
       inputs.philia093.follows = "philia093";
       inputs.elyld.follows = "elyld";
     };
+    # Canonical agent skills source (zero-IFD Home Manager module, DAB-1909).
+    agent-skills.url = "github:tyler274/agent-skills/c1e5e3e96d89232ac1b0e5420d16c515d75254f6";
   };
 
   outputs =
@@ -375,6 +377,16 @@
           inputs.elysian-realm.nixosModules.zfsRebuildSnapshots
           # Silence aagl release-branch mismatch warning (DAB-360) without touching hosts/cyrene/default.nix.
           { aagl.enableNixpkgsReleaseBranchCheck = false; }
+          # Per-skill links for luluco without touching hosts/cyrene/default.nix or sibling ~/.agents/skills/* (DAB-1909).
+          {
+            home-manager.users.luluco = {
+              imports = [ inputs.agent-skills.homeManagerModules.default ];
+              programs.agentSkills = {
+                enable = true;
+                profiles = [ "shared" ];
+              };
+            };
+          }
         ];
 
         CyreneMinimal = mkHost ./hosts/cyrene/minimal.nix [
