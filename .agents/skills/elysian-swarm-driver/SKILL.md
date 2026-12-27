@@ -1,72 +1,131 @@
 ---
 name: elysian-swarm-driver
-description: Multi-repo swarm orchestration playbook for the ElyOS (Elysian-Realm) stack covering all 5 standalone repos and downstream nixos, Linear DAB-NNN traceability, the 4-tool formal verification gate (Verus, Loom, Kani, Lean 4), Miri leak-free checks, and strict signing/hygiene rules.
+description: Stack-agnostic multi-agent swarm orchestration playbook covering Quad-Pillar waves, Turn-0 discovery, RAM/Nix build guards, CI fast-lane batching, Cargo.lock union merges, author-vs-auditor separation, DCO/SSH signing, and No-Orphaned-Follow-Ups closing gates.
 ---
 
-# Elysian-Realm (ElyOS) Swarm Driver
+# Universal Multi-Agent Swarm Driver (Layer 1)
 
-Playbook for coordinating parallel agent swarms across the **ElyOS (Elysian-Realm Operating System)** stack without duplicating PRs, dropping follow-ups, or regressing formal invariants.
+Stack-agnostic playbook for coordinating parallel agent swarms across large multi-crate or multi-repository engineering programs without duplicating PRs, dropping follow-ups, thrashing host RAM, or regressing security and verification invariants.
 
-## 1. Stack Repository Inventory
+Pair this Layer 1 core with the matching domain overlay skill(s):
 
-| Repository | Default Branch | Role |
-| --- | --- | --- |
-| `tyler274/elysian-realm` | `main` | Umbrella OS stack CLI, NixOS modules/packages, Book (`docs/book`), unified formal toolchain (`?dir=nix/formal-toolchain`), `elynix`, `elysian-cuda-vk`, `elysian-ai-copilot`, `elysian-proof-referee` |
-| `tyler274/Elysia` | `master` | Pure-Rust kernel virtual workspace (`crates/kernel`, `crates/fs/*`, `crates/net/*`, `crates/drivers/*`, `crates/zfs/elysia-zfs`, `formal/{verus,lean}`) |
-| `tyler274/PhiLia093` | `main` | `#![no_std]` UEFI bootloader (`x86_64-unknown-uefi`, `aarch64-unknown-uefi`), BLS/UKI/Secure Boot/TPM2, `memtest`, `formal/{verus,lean}` |
-| `tyler274/ElyLD` | `main` | Parallel linker derived from Wild (`elyld`, `libelyld`, `elyld-hardening`, differential linker bench) |
-| `tyler274/ElyMalloc` | `main3` | Hardened `MI_SECURE` allocator (`elymalloc-core`, `elymalloc-c`, `vma-core`, `vma-c`) |
-| `tyler274/nixos` | `main` | Thin downstream host configuration (`cyrene.boot.usePhiLia093 = false` default) |
+- **OS Development (Layer 2):** `elyos-stack-driver`
+- **Game Development (Layer 3):** `ef-asset-pipeline-cleanroom`, `ef-bevy-ux-and-visual-qa`, `ef-mtg-rules-and-purple-team`
+- **Shared CLI / MCP Tooling (Layer 1):** `elysian-cli-mcp-architecture`
 
-Always clone fresh ephemeral workspaces under `/tmp/...` over **HTTPS** (`https://github.com/tyler274/<repo>.git`). Never modify protected host working copies under the user's code directory.
+---
 
-## 2. Tracking, Signing & PR Governance
+## 1. Single Source of Truth (`tyler274/agent-skills`)
 
-- **Linear**: Team `DabneyMoe` (`DAB-NNN`, project `P-DAB-15`), GitHub Project V2 `#1`. Every branch and PR maps to a real `DAB-NNN` ticket before coding begins.
-- **Branches & Titles**: Lowercase `dab-<nnn>-<slug>` branch names; `[DAB-<nnn>] <type>(<scope>): <subject>` PR titles.
-- **Signatures & DCO**: Every commit must be SSH-signed with the Bitwarden ED25519 key (`git verify-commit HEAD` -> `Good "git" signature`) and carry DCO 1.1 `Signed-off-by: Tyler Port <4147075+tyler274@users.noreply.github.com>`.
-- **Zero AI attribution**: Never add `Co-Authored-By:` AI trailers or "Generated with" lines in commits, code, or PR descriptions.
-- **6 Canonical PR Sections**: `## Traceability`, `## Summary`, `## Verification`, `## Unverified`, `## Impact`, `## Safety` (plus unchecked `## Author readiness` checkbox for the human owner).
-- **Closing Gate (`linear-pr-traceability` Section 6 - No Orphaned Follow-Ups)**: Before marking any `DAB-NNN` ticket `Done`, every gap listed under `## Unverified` must be owned by a distinct **open** Linear ticket `DAB-MMM != DAB-NNN` (no self-referential `[followup-required: DAB-NNN]` tags on closing PRs).
+All `.agents/skills/*` files across consumer repositories are vendored from
+**`https://github.com/tyler274/agent-skills`** and pinned in
+`.agents/agent-skills.lock`.
 
-## 3. Mandatory 4-Tool Formal Verification & Concurrency Gate
+- **Never edit `.agents/skills/*` directly inside a consumer repository**
+  (`nixos`, `Elysia`, `elysian-realm`, `PhiLia093`, `ElyLD`, `ElyMalloc`).
+- Land every skill edit in `tyler274/agent-skills` first, then fan out the
+  merged 40-char commit SHA across all consumers via `sync.py` (enforced in CI
+  by `.github/workflows/agent-skills-drift.yml` / `skills-drift.yml`).
 
-Follow the `elysia-formal-concurrency` playbook whenever touching concurrency, lock-free state machines, unbounded invariants, parsers, or mathematical specifications:
+---
 
-1. **Verus** (unbounded `forall N` inductive invariants): `formal/verus/*.rs`, `snake_case` module names, zero `assume`/`admit`/`unsafe`. Run `./scripts/run-verus.sh` (or `./hack/run-verus.sh` in `PhiLia093`).
-2. **Loom DPOR** (required on any new/modified `Atomic*`, `Ordering::*`, lock-free queue/ring, IRQ-to-waker bridge, or concurrent refcount): `RUSTFLAGS="--cfg loom" LOOM_MAX_PREEMPTIONS=2 cargo test --release --target x86_64-unknown-linux-gnu -p <crate> --lib loom_tests`.
-3. **Kani** (bounded bit-exact Rust model checking): `--solver cadical`, **zero `kani::assume`** in harnesses.
-4. **Miri** (strict-provenance Tree Borrows **with leak detection enabled**): `MIRIFLAGS="-Zmiri-tree-borrows -Zmiri-strict-provenance" cargo +nightly miri test` (do not pass `-Zmiri-ignore-leaks`).
-5. **Lean 4 `4.35.0` + `lean4export` NDJSON `3.1.0`**: Consume the unified flake `github:tyler274/elysian-realm?dir=nix/formal-toolchain` (zero `pkgs.elan`). Core Lean 4 only (no Mathlib, no `sorry`/`admit`/`axiom`/`unsafe`/`implemented_by`/`extern`; allowed axioms: `Classical.choice`, `Quot.sound`, `propext`). Never invoke `leanexport --version` (it blocks on stdin).
+## 2. Turn-0 Dynamic Discovery
 
-Also run `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `RUSTDOCFLAGS="-D warnings -D rustdoc::broken_intra_doc_links" cargo doc --no-deps`, TCB audit, and proof ratchet scripts wherever present.
+Never rely on stale chat summaries or remembered branch heads. Before assigning wave tracks, inspect live workspace and CI state in parallel:
 
-## 4. Standing Repository Rules
+```sh
+git worktree list
+gh pr list --state open --limit 50
+free -h
+```
 
-- **Crates.io READMEs (`DAB-740`)**: Every publishable crate (`publish != false`) requires a crisp, accurate, zero-em-dash `README.md` and `readme = "README.md"` in its `Cargo.toml`.
-- **Clean Naming (`DAB-741`)**: Zero stale legacy project names in docs, comments, code, or book chapters (preserve explicit upstream license/origin attribution only).
-- **Formatting**: Zero Unicode em dashes (`U+2014`) in new/modified READMEs, docs, PRs, and skill files.
-- **License**: Clean-room `MIT OR Apache-2.0` unless an upstream crate explicitly preserves a compatible license.
-- **Book & Papers Sync**: Update the relevant chapter under `docs/book/src/` in `elysian-realm` (and run `mdbook build docs/book`) whenever a wave lands a major user-visible subsystem or architectural change.
-- **Protected Paths & Defaults**: Never touch protected host checkouts, `/boot`, `/efi`, `/var/lib/sbctl`, physical block devices/pools/NVRAM, or `hosts/cyrene/default.nix`. Keep `cyrene.boot.usePhiLia093 = false` as the safe default until explicit bare-metal cutover.
-- **Model Stability**: Respect user-chosen worker models (do not unilaterally switch models unless quota/error recovery requires it) and never ping canceled workers.
-- **Merge Gate**: Independent verifier `VERIFIED PASS` + 100% green CI required before `@shepherd` squash-merges.
-- **Performance Security Gate**: Every performance PR must satisfy the **Security-Invariant Preservation Gate for Performance Work** in `elysia-perf-profiling/SKILL.md` (Section 3) before verifier sign-off or merge (guard equivalence, happens-before + Loom DPOR proof for concurrent fast paths, bounded cache/pool eviction and ABA safety, complete overwrite/zeroization on buffer reuse, and targeted purple-team fast-path testing).
+Also query active Linear milestones / project tickets, default branch SHAs, and existing build caches. Confirm each target branch maps to an active ticket (`DAB-NNN`) before dispatching execution lanes.
 
-## 5. Parallel Swarm Loop
+---
 
-### Mandatory Quad-Pillar Wave Composition Rule
+## 3. Parallelism, Model Stability & Quota Discipline
 
-Every wave going forward must include all four pillars before dispatch (no pillar may be omitted):
+- **Parallel lane floor:** Maintain **4 to 6 concurrent lanes** when independent disjoint scopes exist so throughput stays high without stalling on serial bottlenecks.
+- **Reusable idle subagents:** Reuse idle `@verifier`, `@purple-team`, `@perf`, and `browser` / QA subagents across waves rather than spawning duplicate cold sessions with redundant context cost.
+- **Model stability:** Respect user-chosen worker models. Do not unilaterally switch a worker's model unless quota exhaustion, capacity errors, or an explicit user request requires it.
+- **Strict model-quota adherence:** Honor assigned tier boundaries and never ping canceled or retired workers.
+- **Disjoint file scopes:** Partition every lane onto strictly non-overlapping files and drop-in manifests before dispatch. Avoid concurrent edits to root `Cargo.toml`, `Cargo.lock`, `flake.nix`, `flake.lock`, or shared registries unless sequenced through a dedicated integration lane.
 
-1. **Feature / Linear Backlog tracks:** Roadmap and implementation deliverables tied to real `DAB-NNN` Linear tickets.
-2. **Dedicated Purple-Team Audit track:** Safe, non-destructive verification inside authorized local sandboxes covering both core security surfaces and newly introduced fast paths, backed by 4-tool non-regression proofs (Verus, Loom DPOR, Kani, Miri Tree Borrows; see `elysia-kernel-redteam`).
-3. **Independent Performance Profiling & Optimization track:** Real measured before/after benchmarks on representative workloads (with hardware vs virtualized context stated explicitly), strictly gated by the **Security-Invariant Preservation Gate for Performance Work** (`elysia-perf-profiling/SKILL.md`, Section 3) and 4-tool formal proofs.
-4. **Dedicated Docs, Benchmarks, READMEs & Book Sync track (`DAB-586`):** Keep `docs/book/` chapters, `metrics-snapshot.md`, appendices, `README.md`, `ROADMAP.md`, and published benchmark tables current on every wave so documentation and published metrics never drift (run `mdbook build docs/book` when book sources change).
+---
 
-### Execution Cycle
+## 4. Host RAM, Nix Store & Build Guards
 
-1. **Discover** open PRs, default branch SHAs, active `/tmp/` clones, and Linear milestones before assigning work.
-2. **Partition** all four pillars into tracks with strictly disjoint file scopes (avoid concurrent edits to root `Cargo.{toml,lock}`, `flake.{nix,lock}`, `SUMMARY.md`, and `scripts/tcb-unsafe-audit.sh` unless sequenced).
-3. **Verify** every PR across all four pillars through an independent verifier agent who re-runs checks on the exact PR `HEAD`.
-4. **Land** via `@shepherd` once verified and all CI checks pass, clean up ephemeral `/tmp/` workspaces, and transition Linear tickets only after the Section 6 closing gate passes.
+Heavy Rust/WASM/Nix fan-out can OOM workstations rapidly if left unguarded:
+
+- **Parallel job cap:** Export `CARGO_BUILD_JOBS=2` and pass `-j 2` on heavy workspace builds or procedural-macro compiles.
+- **Compile lane cap:** Keep at most **2 concurrent heavy compile lanes** running simultaneously on a single host; schedule docs, design, review, and targeted unit-test lanes alongside them.
+- **Instant `/nix/store` lookups:** Never run `find /nix/store` (it stalls scanning millions of paths). Use instant bash `nullglob` globs over `/nix/store/*<pattern>*` or direct flake outputs (`nix eval --raw`) instead.
+- **Shared target hygiene:** Route ephemeral worktrees, temporary files (`TMPDIR`), and `CARGO_TARGET_DIR` to dedicated scratch storage rather than filling root tmpfs, and clean finished ephemeral directories after landing.
+
+---
+
+## 5. Scoped Fast-Lane CI, `Cargo.lock` Merges & Dirty Checkout Hygiene
+
+- **Scoped fast-lane CI splitting:** Split PR CI into a fast scoped lane (changed crates/packages only: `fmt`, `clippy -D warnings`, targeted unit tests) and full/nightly lanes for exhaustive builds, proofs, or cross-targets.
+- **Zero-external-`Cargo.lock`-churn batching:** Group unrelated dependency bumps separately from feature PRs. Avoid touching external crate versions inside feature branches so parallel PRs stay cleanly rebaseable.
+- **Deterministic `Cargo.lock` union-merge pattern:** When two parallel workspace PRs collide solely on `Cargo.lock`:
+  1. Resolve with `git checkout --ours Cargo.lock`.
+  2. Insert new local/workspace `[[package]]` stanzas in strict alphabetical order by `name` (then `version`).
+  3. Re-normalize offline with `cargo metadata --offline --format-version 1 > /dev/null` and verify `git diff Cargo.lock` contains only expected stanzas.
+- **Temp-branch cherry-pick over dirty checkouts:** Never run `git stash` or destructively reset a user's dirty working copy. Create a clean temporary worktree or detached branch from target `main`, cherry-pick the exact commit(s), verify locally, and push/submit from the clean checkout.
+- **Pre-push local PR-traceability & clean-room scans:** Before pushing any branch, run local PR-traceability, DCO, zero-em-dash, zero-AI-attribution, and clean-room secret/path checks. Remember that stale `on: pull_request` workflow reruns execute the old workflow YAML from the merge ref; push a fresh commit (or rebase) after editing workflow files instead of clicking "Re-run jobs" blindly.
+
+---
+
+## 6. Tracking, Signing & PR Governance
+
+- **Linear & GitHub Traceability:** Every branch and PR maps to a real `DAB-NNN` ticket before coding begins (`dab-<nnn>-<slug>` branch names; `[DAB-<nnn>] <type>(<scope>): <subject>` PR titles).
+- **Conventional Commits:** Use `feat(scope): ...`, `fix(scope): ...`, `perf(scope): ...`, `docs(scope): ...`, `refactor(scope): ...`, `test(scope): ...`, `ci(scope): ...`.
+- **Signatures & DCO 1.1:** Sign commits with SSH (`git commit -S -s` when SSH signing agent is configured; always `git commit -s`) carrying a valid DCO 1.1 `Signed-off-by: Name <email>` trailer.
+- **Zero AI attribution:** Never include `Co-Authored-By:` AI trailers or "Generated by" / "Generated with" lines in commits, code, docs, or PR bodies.
+- **Zero Unicode em dashes:** Use ASCII `--` or `-` (never `U+2014`) across new/modified skills, READMEs, docs, PRs, and commit messages.
+- **6 Canonical PR Sections:** `## Summary`, `## Traceability`, `## Verification`, `## Unverified`, `## Impact`, `## Safety` (plus unchecked `## Author readiness` checkbox for the human owner).
+- **No-Orphaned-Follow-Ups Closing Gate (`linear-pr-traceability` Section 6):** Before marking any `DAB-NNN` ticket `Done`, every item under `## Unverified` across its merged PRs must be owned by a distinct **open** Linear ticket `DAB-MMM != DAB-NNN`. Self-referential `[followup-required: DAB-NNN]` tags on closing PRs are banned.
+
+---
+
+## 7. Mandatory Quad-Pillar Wave Composition Rule
+
+Every wave must include all four pillars before dispatch (no pillar may be omitted):
+
+1. **Feature / Linear Backlog tracks:** Planned implementation deliverables tied to real `DAB-NNN` tickets.
+2. **Dedicated Purple-Team Audit track:** Safe, non-destructive adversarial verification inside authorized local sandboxes covering core trust boundaries, wire/input parsing, and newly introduced fast paths, backed by formal non-regression proofs.
+3. **Independent Performance Profiling & Optimization track:** Measured before/after baselines on representative workloads (with hardware vs virtualized/emulated execution class stated explicitly), gated by the **Security-Invariant Preservation Gate**.
+4. **Dedicated Docs, Benchmarks, READMEs & Reference Sync track:** Keep READMEs, architecture docs, reference guides, roadmaps, and published metric tables synchronized on every wave so documentation never drifts from shipped code.
+
+---
+
+## 8. Author-vs-Auditor Separation of Duties
+
+Never allow the author of a PR to act as its sole security, performance, or formal-proof auditor:
+
+- **Independent Purple-Team agent:** Audits core subsystems and pre-merge PR sweeps (negative inputs, boundary values, concurrency races, redaction/injection vectors) in disjoint test files or audit reports.
+- **Independent Perf agent:** Measures before/after baselines on representative workloads and enforces the Security-Invariant Preservation Gate (optimization authors never self-grade their own gains).
+- **Independent Verifier agent:** Re-runs tests, linters, clean-room checks, and formal gates on the exact PR `HEAD` before merge. For repositories using the 5-tool formal gate (`Verus`, `Loom`, `Kani`, `Miri`, `Lean 4`; see `elysia-formal-concurrency` and `elyos-stack-driver`), require executed pass counts for every applicable tool (Verus strictly as `N verified (0 errors)`, zero `kani::assume`, Miri leak detection ON) and block `VERIFIED PASS` if any applicable tool is missing without an explicit `[followup-required: DAB-NNN]` waiver referencing a distinct open Linear ticket. Never leave new `Atomic*` or state-machine code solely inside non-host-testable `crates/kernel/` modules to evade Loom, Kani, or Miri.
+- **Wave-end Release discipline:** Cut releases through automated release workflows and OIDC Trusted Publishing where configured; never run manual ad-hoc publishes from agent shells.
+
+---
+
+## 9. Security-Invariant Preservation Gate for Performance Work
+
+Every performance PR must include an explicit **Security-Invariant Preservation Audit** verified on the exact PR `HEAD`. Missing or unverified items block merge:
+
+- [ ] **(a) Check, bounds, and zeroization equivalence:** Zero skipped, reordered, or weakened bounds checks, overflow guards, authorization checks, canaries, or zeroization paths.
+- [ ] **(b) Memory-ordering and concurrency proof:** Every added or modified atomic operation on a concurrent fast path has an explicit happens-before argument and exhaustive interleaving verification (e.g., Loom DPOR) so readers never observe torn or stale state.
+- [ ] **(c) Bounded caches and handle pools:** Every new cache or pool enforces bounded capacity, eviction/growth caps, invalidation on free/destroy, and generation/ABA safety.
+- [ ] **(d) Complete overwrite or zeroization on reuse:** Reused buffers and pooled slots are fully overwritten before exposure or explicitly zeroized on release/drop.
+- [ ] **(e) Targeted adversarial testing:** Newly introduced fast paths, index/offset math, and allocation fallbacks pass negative-input tests authored independently of the optimization.
+
+---
+
+## 10. Universal Execution Loop
+
+1. **Discover** live worktrees, open PRs, target SHAs, host RAM headroom, and Linear milestones (Section 2).
+2. **Partition** all four Quad-Pillar tracks onto strictly disjoint file scopes respecting the 4-6 lane floor and `<= 2` heavy compile lane cap.
+3. **Verify** every PR on its exact `HEAD` via independent verifier, purple-team, and perf agents; run local traceability and clean-room scans before push.
+4. **Land & Close** once verified and CI is green, clean ephemeral worktrees/caches, and transition Linear tickets to `Done` only after the No-Orphaned-Follow-Ups closing gate passes.

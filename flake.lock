@@ -22,6 +22,22 @@
         "type": "github"
       }
     },
+    "agent-skills": {
+      "locked": {
+        "lastModified": 1798355146,
+        "narHash": "sha256-idWw5FGoWakbu9fVnpZN7oFtsSmXzNsdB03u4fRjDcE=",
+        "owner": "tyler274",
+        "repo": "agent-skills",
+        "rev": "c1e5e3e96d89232ac1b0e5420d16c515d75254f6",
+        "type": "github"
+      },
+      "original": {
+        "owner": "tyler274",
+        "repo": "agent-skills",
+        "rev": "c1e5e3e96d89232ac1b0e5420d16c515d75254f6",
+        "type": "github"
+      }
+    },
     "crane": {
       "locked": {
         "lastModified": 1792350552,
@@ -902,6 +918,7 @@
     "root": {
       "inputs": {
         "aagl": "aagl",
+        "agent-skills": "agent-skills",
         "elyld": "elyld",
         "elymalloc": "elymalloc",
         "elysia": "elysia",

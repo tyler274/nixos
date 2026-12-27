@@ -21,7 +21,10 @@ Under the mandatory **Quad-Pillar Wave Composition Rule** (`elysian-swarm-driver
 
 - Scope audits to safe, non-destructive verification inside authorized local sandboxes (`elysian-redteam`, `elysian-firecracker`, `elysian-qemu-debug`, `elysian-isolation-audit`).
 - Cover both core security surfaces and fast paths introduced during the wave (negative inputs, boundary values, concurrency races, and pool/cache caps).
-- Pair every fix with 4-tool non-regression proofs (Verus, Loom DPOR, Kani with zero `kani::assume`, and Miri Tree Borrows with leak detection enabled) and keep file scopes disjoint from sibling wave tracks.
+- Pair every fix with 4-tool non-regression proofs (Verus with standalone **`fn main() {}`** verified without `--crate-type=lib` and registered via drop-in **`formal/proof-manifest.d/*.toml`**, `unbound=0`, reported strictly as **`N verified (0 errors)`**; Loom DPOR; Kani with zero `kani::assume`; and Miri Tree Borrows with leak detection enabled) and keep file scopes disjoint from sibling wave tracks.
+- **Author-vs-auditor separation of duties:** Security and pre-merge PR purple-team sweeps must be executed by an **independent** purple-team agent (never self-audited solely by the feature or perf author), placing standalone adversarial tests in disjoint test files.
+- **Dual-target kernel tests (`Elysia`):** Use `#[cfg_attr(target_os = "none", elysia_macros::ktest)]` and `#[cfg_attr(not(target_os = "none"), test)]` instead of bare `#[test]` so `aarch64-unknown-none-softfloat` and host `usertest` both compile cleanly.
+- **Clean-room upstream linkage:** When testing vectors inspired by public CVEs/advisories (`elysia-upstream-watch`), ingest public metadata only (zero GPL/CDDL source copied).
 
 ## Faulty & Malicious Hardware Threat Model & Safety-Critical Safeguards
 
