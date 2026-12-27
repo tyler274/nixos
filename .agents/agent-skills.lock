@@ -1,12 +1,12 @@
 {
   "source": "https://github.com/tyler274/agent-skills",
-  "revision": "c1e5e3e96d89232ac1b0e5420d16c515d75254f6",
+  "revision": "b98ca1365aa16f9d67a95770409fc1952a07b8c1",
   "profiles": [
     "elyos-full"
   ],
   "sha256": {
     ".agents/skills/elyos-stack-driver/SKILL.md": "c5745f4099fee7d31f7558ce6504679ac10d46b0624b0d6c7d69641e92de632a",
-    ".agents/skills/elysia-formal-concurrency/SKILL.md": "075383be76a1592fcb673c1f99c6cff2fe6f127d03147a8415a9600a189f6505",
+    ".agents/skills/elysia-formal-concurrency/SKILL.md": "b2a185dbd0c0fe546d65ca9a36b05ca9ef15ee7c574998b672bb3a85c02d9e66",
     ".agents/skills/elysia-kernel-debugging/SKILL.md": "41847c30fa76c91aca32892bea0e7b94c881c9bf19307e7deb214db833091c42",
     ".agents/skills/elysia-kernel-redteam/SKILL.md": "a0c9db1b7b2fcfd82af6501f450bc8799e659f6af556a3c12cc0678a8b904d1a",
     ".agents/skills/elysia-perf-profiling/SKILL.md": "482cf21649563012d9876de05c73808db58afc42bb044cf93200fed5f0416823",
@@ -14,7 +14,7 @@
     ".agents/skills/elysia-upstream-watch/SKILL.md": "75d854ad35de910961278f83dfbf69be4ec3efde850ece29c2520c718dcd6619",
     ".agents/skills/elysian-cli-mcp-architecture/SKILL.md": "4fd0aadf0ecb74c0cbf7116aa8f3f77a5efbae4a3e1382b1cc902aec0cd093ef",
     ".agents/skills/elysian-semver-release/SKILL.md": "a67aa3b625bc158583a938b058461db0385c6121aa19ccf16f5ef02ca04d2a45",
-    ".agents/skills/elysian-swarm-driver/SKILL.md": "0b72ca2b61f8b55a38572027eb4e7fe089b2cfbb1726b17bc448d2294183e1a6",
+    ".agents/skills/elysian-swarm-driver/SKILL.md": "81c674a91b03bd0c08061d30afa6f49f39c7bc2d87f434c1f41f75b656afb54e",
     ".agents/skills/firecracker-kernel-debug/SKILL.md": "2dc2b117246fd91ec4042e43b25fc7a4ff47be2d55affc63044ba7a471064c48",
     ".agents/skills/linear-delivery/SKILL.md": "fd8b9256bd938eaff7724fcb97295aa09f6e154a094a2c3eb26b447da938fcc9",
     ".agents/skills/linear-pr-traceability/SKILL.md": "d68f7ab1c4322df39659378a4cc672230c07548a5f0a199f64cd68c2b220e1bc",

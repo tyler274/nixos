@@ -108,7 +108,7 @@
       inputs.elyld.follows = "elyld";
     };
     # Canonical agent skills source (zero-IFD Home Manager module, DAB-1909).
-    agent-skills.url = "github:tyler274/agent-skills/c1e5e3e96d89232ac1b0e5420d16c515d75254f6";
+    agent-skills.url = "github:tyler274/agent-skills/b98ca1365aa16f9d67a95770409fc1952a07b8c1";
   };
 
   outputs =
