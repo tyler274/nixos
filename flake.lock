@@ -24,17 +24,17 @@
     },
     "agent-skills": {
       "locked": {
-        "lastModified": 1798356624,
-        "narHash": "sha256-ptMYhm10N6rfcUSiTTNkAvBCojelU7QZUuRXS0hd8IU=",
+        "lastModified": 1798357877,
+        "narHash": "sha256-S9PS+WDtpSJgJzZ/IZLWKJOgojRkTdGlnG344TspDPw=",
         "owner": "tyler274",
         "repo": "agent-skills",
-        "rev": "b98ca1365aa16f9d67a95770409fc1952a07b8c1",
+        "rev": "57bff809a5b6dfac8af284f793330e9733dd1726",
         "type": "github"
       },
       "original": {
         "owner": "tyler274",
         "repo": "agent-skills",
-        "rev": "b98ca1365aa16f9d67a95770409fc1952a07b8c1",
+        "rev": "57bff809a5b6dfac8af284f793330e9733dd1726",
         "type": "github"
       }
     },
