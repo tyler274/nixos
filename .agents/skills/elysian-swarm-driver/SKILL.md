@@ -1,6 +1,6 @@
 ---
 name: elysian-swarm-driver
-description: Stack-agnostic multi-agent swarm orchestration playbook covering Quad-Pillar waves, Turn-0 discovery, RAM/Nix build guards, CI fast-lane batching, Cargo.lock union merges, author-vs-auditor separation, DCO/SSH signing, and No-Orphaned-Follow-Ups closing gates.
+description: Stack-agnostic multi-agent swarm orchestration playbook covering Quad-Pillar waves, Turn-0 discovery, RAM/Nix build guards, Rust-first tooling, zero missing-tool skips, CI fast-lane batching, Cargo.lock union merges, author-vs-auditor separation, DCO/SSH signing, and No-Orphaned-Follow-Ups closing gates.
 ---
 
 # Universal Multi-Agent Swarm Driver (Layer 1)
@@ -61,6 +61,11 @@ Heavy Rust/WASM/Nix fan-out can OOM workstations rapidly if left unguarded:
 - **Compile lane cap:** Keep at most **2 concurrent heavy compile lanes** running simultaneously on a single host; schedule docs, design, review, and targeted unit-test lanes alongside them.
 - **Instant `/nix/store` lookups:** Never run `find /nix/store` (it stalls scanning millions of paths). Use instant bash `nullglob` globs over `/nix/store/*<pattern>*` or direct flake outputs (`nix eval --raw`) instead.
 - **Shared target hygiene:** Route ephemeral worktrees, temporary files (`TMPDIR`), and `CARGO_TARGET_DIR` to dedicated scratch storage rather than filling root tmpfs, and clean finished ephemeral directories after landing.
+
+### Rust-First Tooling & Zero Missing-Tool Skips
+
+- **Rust-First Tooling & Scripts:** All new CI guards, ratchets, build/verification helpers, and repository tooling **MUST** be written in pure-safe Rust (`#![forbid(unsafe_code)]`, e.g. `elysia-xtask` / workspace tooling crates) rather than new Bash, Python, or `awk` scripts. Port legacy scripts incrementally into Rust `xtask` subcommands, keeping thin compatibility shims only until CI callers migrate.
+- **Zero Missing-Tool Skips:** Never skip `lean`, `verus`, `jq`, or `proof-ratchet` because of a bare subshell `PATH`. Use the installed `elysian-dev-env` formal toolchain (`lean4`, `jq`, `jaq`, `z3`) or invoke `nix develop` / `nix shell` before treating any verification tool as unavailable.
 
 ---
 
