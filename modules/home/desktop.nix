@@ -104,6 +104,8 @@ in
     # VODKA launcher (FHS + umu + GE-Proton); vodka-fhs runs dev builds from ~/code/vodka
     vodka
     vodka-fhs
+    # ViceLauncher (native Rust launcher for the public GTA VI port projects)
+    vicelauncher
 
     vlc
     mpv
