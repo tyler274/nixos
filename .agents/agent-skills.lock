@@ -1,24 +1,27 @@
 {
   "source": "https://github.com/tyler274/agent-skills",
-  "revision": "e592c825c7e7e8a1f0ecee5829cf3ddfc0864e36",
+  "revision": "0103eee42429639aab9192e654c8d7e40c42d221",
   "profiles": [
     "elyos-full"
   ],
   "sha256": {
-    ".agents/skills/elysia-formal-concurrency/SKILL.md": "5760be7cb0f82d39466fc660dba2b83963407ce3ba294d8303fe28a53797c2b8",
-    ".agents/skills/elysia-kernel-debugging/SKILL.md": "062d8d923f9bf9c1ebdc03a9cbd8870919188db28f9f0f57aa3fc5e440486b54",
-    ".agents/skills/elysia-kernel-redteam/SKILL.md": "4d30562415e666cf4891b74df4c28aaa5dbe6cf000d5bc6a194b60759ddb2159",
+    ".agents/skills/elyos-stack-driver/SKILL.md": "c5745f4099fee7d31f7558ce6504679ac10d46b0624b0d6c7d69641e92de632a",
+    ".agents/skills/elysia-formal-concurrency/SKILL.md": "075383be76a1592fcb673c1f99c6cff2fe6f127d03147a8415a9600a189f6505",
+    ".agents/skills/elysia-kernel-debugging/SKILL.md": "41847c30fa76c91aca32892bea0e7b94c881c9bf19307e7deb214db833091c42",
+    ".agents/skills/elysia-kernel-redteam/SKILL.md": "a0c9db1b7b2fcfd82af6501f450bc8799e659f6af556a3c12cc0678a8b904d1a",
     ".agents/skills/elysia-nested-vmm-debug/SKILL.md": "acc1ca1c0d69f998acbf64e771ef201d1ad30911b380b8accc01c7daf3987ad0",
-    ".agents/skills/elysia-perf-profiling/SKILL.md": "b798d46295f4d9dcbb0260be83fc2d9b5f611518d8483b2ecc2cd03ce8fbb4cb",
-    ".agents/skills/elysia-time-travel-debug/SKILL.md": "897e7a51709e97957136198803aa01ab69921675091bb69dc908498c20fd7adc",
-    ".agents/skills/elysian-semver-release/SKILL.md": "213555fdf2b30e43c207a1a6f0e5a67018fbf7a2e89d4e498565659723125e74",
-    ".agents/skills/elysian-swarm-driver/SKILL.md": "d6c2b820e5f8ca20fbc6d677abbdb6dae30a04979db0727d612f1455c0130042",
+    ".agents/skills/elysia-perf-profiling/SKILL.md": "482cf21649563012d9876de05c73808db58afc42bb044cf93200fed5f0416823",
+    ".agents/skills/elysia-time-travel-debug/SKILL.md": "33d117e6cc75a5697e012d871bb2e4cd9242b1d899a549de736a3e8c8338fbb5",
+    ".agents/skills/elysia-upstream-watch/SKILL.md": "75d854ad35de910961278f83dfbf69be4ec3efde850ece29c2520c718dcd6619",
+    ".agents/skills/elysian-cli-mcp-architecture/SKILL.md": "4fd0aadf0ecb74c0cbf7116aa8f3f77a5efbae4a3e1382b1cc902aec0cd093ef",
+    ".agents/skills/elysian-semver-release/SKILL.md": "a67aa3b625bc158583a938b058461db0385c6121aa19ccf16f5ef02ca04d2a45",
+    ".agents/skills/elysian-swarm-driver/SKILL.md": "0b72ca2b61f8b55a38572027eb4e7fe089b2cfbb1726b17bc448d2294183e1a6",
     ".agents/skills/firecracker-kernel-debug/SKILL.md": "2dc2b117246fd91ec4042e43b25fc7a4ff47be2d55affc63044ba7a471064c48",
     ".agents/skills/linear-delivery/SKILL.md": "fd8b9256bd938eaff7724fcb97295aa09f6e154a094a2c3eb26b447da938fcc9",
     ".agents/skills/linear-pr-traceability/SKILL.md": "d68f7ab1c4322df39659378a4cc672230c07548a5f0a199f64cd68c2b220e1bc",
-    ".agents/skills/linear-prompt-spec/SKILL.md": "4399b0155d7415f1b476bcc24842202d4760c1561bb6d51dd6672ba5719f41df",
+    ".agents/skills/linear-prompt-spec/SKILL.md": "53525f02a030b9f593b709f1257d4eaf1be92cbfaf34dffd54399d01f2739a70",
     ".agents/skills/linux-driver-porting-elysia/SKILL.md": "6d1fa7051d530e006c8ea34fd390b70d93c4cdb32618a53bd4546e1bfdc7abf0",
-    ".agents/skills/pr-with-evidence/SKILL.md": "2d32073c711000e7d6fb485cc6f685bd44db01fac9c76ef7bd3409fc769d49a5",
+    ".agents/skills/pr-with-evidence/SKILL.md": "ed565865119f3d0fcafd758b43d982b3d919c7aab4e2fbfe097f646d49f9b2d9",
     ".agents/skills/rust-linux-kernel-dev/SKILL.md": "ea9db9b398a44de18e46139638e140b88b4ee72056cd4f4e5d1cd5de54596c2e",
     ".agents/skills/rust-uefi-secureboot-dev/SKILL.md": "684407e1ea32c4acd820fa6c4d7cca53a7d3ff307d43a75e3a99bcd1aa370de1"
   }

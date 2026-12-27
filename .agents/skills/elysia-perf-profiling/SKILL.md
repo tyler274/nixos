@@ -11,7 +11,7 @@ Compare reference Linux vs **Elysia** on boot time, syscall latency, pipe contex
 
 ```sh
 nix run .#elysian-perf-bench -- --diff --kernel /path/to/elysia --archive-always
-nix run .#elysian-perf-bench -- --diff-reports /tmp/base/perf-report.json /tmp/cand/perf-report.json
+nix run .#elysian-perf-bench -- --diff-reports /agents/elysian/host/tmp/base/perf-report.json /agents/elysian/host/tmp/cand/perf-report.json
 ```
 
 Fail closed on guest syscall errors, missing metrics, or regressions beyond the configured ratchet tolerance.
@@ -42,5 +42,6 @@ Checklist (verify every applicable item on exact PR `HEAD`):
 Under the mandatory **Quad-Pillar Wave Composition Rule** (`elysian-swarm-driver/SKILL.md`, Section 5), every wave schedules an **independent performance profiling and optimization track** alongside its feature/backlog, dedicated purple-team audit, and docs/benchmarks/READMEs/book sync (`DAB-586`) tracks:
 
 - Produce real measured **before/after** benchmarks on representative workloads (record exact commands, metrics, and hardware vs virtualized execution context).
-- Gate every optimization on the Section 3 **Security-Invariant Preservation Gate for Performance Work** and the 4-tool formal proof suite (Verus, Loom DPOR, Kani with zero `kani::assume`, and Miri Tree Borrows with leak detection enabled).
-- Coordinate with the wave's purple-team audit track (`elysia-kernel-redteam`) so newly introduced fast paths receive targeted negative-input and concurrency verification while keeping file scopes disjoint.
+- **Author-vs-auditor separation of duties:** Independent perf agents perform baseline profiling and pre-merge PR perf sweeps; optimization authors must not self-certify their own benchmark gains or security-invariant preservation audit.
+- Gate every optimization on the Section 3 **Security-Invariant Preservation Gate for Performance Work** and the 4-tool formal proof suite (Verus with standalone **`fn main() {}`** verified without `--crate-type=lib`, drop-in **`formal/proof-manifest.d/*.toml`**, `unbound=0`, reported strictly as **`N verified (0 errors)`**; Loom DPOR; Kani with zero `kani::assume`; and Miri Tree Borrows with leak detection enabled).
+- Coordinate with the wave's independent purple-team audit track (`elysia-kernel-redteam`) so newly introduced fast paths receive targeted negative-input and concurrency verification while keeping file scopes disjoint.

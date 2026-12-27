@@ -15,7 +15,7 @@ Place the following section verbatim in structure (filled with concrete ticket d
 ## AI/LLM Continuation Prompt
 
 - **Ticket**: `DAB-NNN` (parent: `DAB-MMM`, blockers: `none` or list)
-- **Target repo**: `tyler274/<repo>` (base branch: `main` or `master`, ephemeral clone `/tmp/<task>`)
+- **Target repo**: `tyler274/<repo>` (base branch: `main` or `master`, ephemeral clone `/agents/elysian/host/work/<task>` with `TMPDIR=/agents/elysian/host/tmp` and `CARGO_TARGET_DIR=/agents/elysian/host/cache/target`; fall back to `/tmp/<task>` only if `/agents/elysian/host` is not mounted)
 - **Objective**: One or two sentences stating the exact observable deliverable.
 - **Boundaries & non-goals**:
   - Exact files/crates owned by this ticket.
