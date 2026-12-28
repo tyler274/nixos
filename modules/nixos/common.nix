@@ -216,6 +216,9 @@
 
   users.defaultUserShell = pkgs.brush;
 
+  # Register brush in /etc/shells so pkexec and pam_shells accept the default login shell.
+  environment.shells = [ pkgs.brush ];
+
   # Root keeps a POSIX shell so a broken brush build cannot lock out rescue
   # and `sudo -i` logins.
   users.users.root.shell = pkgs.bashInteractive;
