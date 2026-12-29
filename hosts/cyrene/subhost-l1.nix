@@ -22,6 +22,11 @@
     stateDir = "/agents/elysian/vms";
     vcpus = 8;
     memoryMiB = 32768;
+    # Decoupled self-booting L1 via l1-root.raw's writable GPT/ESP PhiLia093 partition
+    # (bootindex=1 on l1nvme, Elysia 7.4.0 default + Linux 6.18 fallback); avoids
+    # direct-mutable's unseeded boot/current failure on first boot while keeping
+    # elysian-subhost-update-boot available for optional mutable boot-slot updates.
+    bootMode = "uefi-philia093";
   };
 
   services.elysianSubhostVm = {
