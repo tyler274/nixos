@@ -3,14 +3,27 @@
 # during install, and pin `home.stateVersion` / `system.stateVersion` to the
 # install-time NixOS release.
 
-{ config, pkgs, lib, ... }:
+{
+  config,
+  pkgs,
+  lib,
+  inputs,
+  ...
+}:
 
 {
   imports = [
     ../../modules/nixos/common.nix
     ../../modules/nixos/desktop-common.nix
     ./hardware-configuration.nix
+    inputs.elysian-realm.nixosModules.elysianDevEnv
   ];
+
+  services.elysianDevEnv = {
+    enable = true;
+    hardwareProfile = "laptop-thinkpad-p16";
+    devUsers = [ "luluco" ];
+  };
 
   networking = {
     hostName = "laptop";
