@@ -400,6 +400,12 @@
 
         Laptop = mkHost ./hosts/laptop [ ];
 
+        SurfacePro11 = nixpkgs.lib.nixosSystem {
+          system = "aarch64-linux";
+          specialArgs = { inherit inputs; };
+          modules = [ ./hosts/surface-pro11 ];
+        };
+
         cyrene-live-usb = nixpkgs.lib.nixosSystem {
           inherit system;
           modules = [
