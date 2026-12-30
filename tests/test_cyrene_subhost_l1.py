@@ -48,8 +48,6 @@ class TestCyreneSubhostL1(unittest.TestCase):
 
         subhost_text = CYRENE_SUBHOST.read_text(encoding="utf-8")
         self.assertIn("inputs.elysian-realm.nixosModules.elysianDevEnv", subhost_text)
-        self.assertIn("u:luluco:--x", subhost_text)
-        self.assertIn("u:luluco:r-X", subhost_text)
 
         runners_text = CYRENE_RUNNERS.read_text(encoding="utf-8")
         repos_match = re.search(r"repos\s*=\s*\{(.*?)\};", runners_text, re.DOTALL)
@@ -112,6 +110,7 @@ class TestCyreneSubhostL1(unittest.TestCase):
           authorizedKeysFile = vm.authorizedKeysFile;
           sharedCacheReadOnlyDir = vm.sharedCacheReadOnlyDir;
           hasNestedModprobe = builtins.match ".*options kvm_amd nested=1.*" c.boot.extraModprobeConfig != null;
+          logAclRules = builtins.filter (r: builtins.match ".*u:luluco:.*" r != null && builtins.match ".*agents/elysian/vms.*" r != null) c.systemd.tmpfiles.rules;
         }}
         """
         data = _nix_eval_json(expr)
@@ -161,6 +160,14 @@ class TestCyreneSubhostL1(unittest.TestCase):
         self.assertIn("--readonly", data["virtiofsExecStart"])
         self.assertIn("--shared-dir=/agents/elysian/cache", data["virtiofsExecStart"])
         self.assertEqual(data["hasNestedModprobe"], True)
+        self.assertEqual(
+            data["logAclRules"],
+            [
+                "a+ /agents/elysian/vms - - - - u:luluco:--x",
+                "a+ /agents/elysian/vms/logs - - - - d:u:luluco:r-x",
+                "A+ /agents/elysian/vms/logs - - - - u:luluco:r-X",
+            ],
+        )
 
     def test_cyrene_vm_ci_disables_subhost_l1(self) -> None:
         expr = f"""
