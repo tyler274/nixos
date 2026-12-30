@@ -44,8 +44,12 @@ class TestCyreneSubhostL1(unittest.TestCase):
     def test_cyrene_default_imports_subhost_l1_and_keeps_all_7_runners(self) -> None:
         default_text = CYRENE_DEFAULT.read_text(encoding="utf-8")
         self.assertIn("./subhost-l1.nix", default_text)
-        self.assertIn("../../modules/services/elysian-subhost-vm.nix", default_text)
         self.assertIn("./github-runners.nix", default_text)
+
+        subhost_text = CYRENE_SUBHOST.read_text(encoding="utf-8")
+        self.assertIn("inputs.elysian-realm.nixosModules.elysianDevEnv", subhost_text)
+        self.assertIn("u:luluco:--x", subhost_text)
+        self.assertIn("u:luluco:r-X", subhost_text)
 
         runners_text = CYRENE_RUNNERS.read_text(encoding="utf-8")
         repos_match = re.search(r"repos\s*=\s*\{(.*?)\};", runners_text, re.DOTALL)

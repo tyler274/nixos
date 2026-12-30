@@ -123,6 +123,11 @@ in
 
   services.mullvad-vpn.enable = true;
   services.fwupd.enable = true;
+  # Avoid polkit exit-4 authorization race when fwupd-refresh fires during switch.
+  systemd.services.fwupd-refresh = {
+    after = [ "polkit.service" ];
+    wants = [ "polkit.service" ];
+  };
 
   programs.kdeconnect.enable = false;
   programs.partition-manager.enable = true;

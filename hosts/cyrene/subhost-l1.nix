@@ -45,4 +45,14 @@
     requireTpm2 = true;
     enablePolkitDelegation = true;
   };
+
+  # Least-privilege read-only access for `elysian-dev-env logs` without sudo
+  # (agents/elysian/vms uses ZFS acltype=posix, xattr=sa). Grants traverse-only
+  # on stateDir and recursive read/traverse + default inheritance on logs, so
+  # luluco cannot read l1-root.raw, authorized_keys, or TPM state.
+  systemd.tmpfiles.rules = [
+    "a+ /agents/elysian/vms - - - - u:luluco:--x"
+    "a+ /agents/elysian/vms/logs - - - - d:u:luluco:r-x"
+    "A+ /agents/elysian/vms/logs - - - - u:luluco:r-X"
+  ];
 }
