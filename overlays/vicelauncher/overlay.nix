@@ -3,17 +3,18 @@
 # rebuild.
 #
 # Instantiated against uncustomized nixpkgs (like vodka and nvbroadcast) so the
-# GTK-free GPUI binary, its X11/Wayland libraries and the Vulkan loader hit the
-# binary caches instead of a znver5 rebuild.
+# multi-arch FHS runtime, X11/Wayland/Vulkan libraries, and port-setup toolchain
+# hit the binary caches instead of a znver5 rebuild.
 final: prev:
 let
   cacheablePkgs = import prev.path {
     system = prev.stdenv.hostPlatform.system;
     config.allowUnfree = true;
   };
+  vicelauncherPkgs = cacheablePkgs.callPackages ./package.nix { };
 in
 {
-  vicelauncher = cacheablePkgs.callPackage ./package.nix { };
+  inherit (vicelauncherPkgs) vicelauncher vicelauncher-fhs vicelauncher-release;
 
   update-vicelauncher = cacheablePkgs.writeShellApplication {
     name = "update-vicelauncher";

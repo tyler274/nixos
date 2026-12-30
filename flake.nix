@@ -319,6 +319,8 @@
           nvbroadcast
           update-nvbroadcast
           vicelauncher
+          vicelauncher-fhs
+          vicelauncher-release
           update-vicelauncher
           larp-more-better
           larp-more-better-release
