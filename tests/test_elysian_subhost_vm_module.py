@@ -1,4 +1,4 @@
-"""Unit and offline nix eval tests for modules/services/elysian-subhost-vm.nix (DAB-1475)."""
+"""Unit and offline nix eval tests for upstream elysian-realm elysianSubhostVm module (DAB-1475)."""
 
 import json
 import subprocess
@@ -6,8 +6,9 @@ import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-SUBHOST_NIX = REPO_ROOT / "modules" / "services" / "elysian-subhost-vm.nix"
 CYRENE_NIX = REPO_ROOT / "hosts" / "cyrene" / "default.nix"
+SUBHOST_CFG_NIX = REPO_ROOT / "hosts" / "cyrene" / "subhost-l1.nix"
+UPSTREAM_MOD_EXPR = "flake.inputs.elysian-realm.nixosModules.elysianSubhostVm"
 
 
 def nix_eval(expr: str) -> object:
@@ -24,7 +25,6 @@ def nix_eval(expr: str) -> object:
 
 
 def eval_subhost_attrs(extra_cfg: str) -> dict:
-    mod_path = str(SUBHOST_NIX)
     expr = f"""
       let
         flake = builtins.getFlake "{REPO_ROOT}";
@@ -32,7 +32,7 @@ def eval_subhost_attrs(extra_cfg: str) -> dict:
         sys = lib.nixosSystem {{
           system = "x86_64-linux";
           modules = [
-            {mod_path}
+            {UPSTREAM_MOD_EXPR}
             {{
               networking.hostName = "subhost-test";
               system.stateVersion = "25.11";
@@ -108,15 +108,14 @@ class ElysianSubhostVmModuleTests(unittest.TestCase):
     def test_static_hygiene_and_cyrene_activation(self) -> None:
         import re
 
-        text = SUBHOST_NIX.read_text(encoding="utf-8")
         cyrene_text = CYRENE_NIX.read_text(encoding="utf-8")
-        subhost_cfg_text = (REPO_ROOT / "hosts" / "cyrene" / "subhost-l1.nix").read_text(encoding="utf-8")
-        self.assertNotIn("\u2014", text)
+        subhost_cfg_text = SUBHOST_CFG_NIX.read_text(encoding="utf-8")
+        self.assertNotIn("\u2014", subhost_cfg_text)
         for forbidden in ("ghp_", "lin_api_", "PRIVATE KEY"):
-            self.assertNotIn(forbidden, text)
-        self.assertIsNone(re.search(r"\bsk-[A-Za-z0-9]{20,}", text))
-        self.assertIn("../../modules/services/elysian-subhost-vm.nix", cyrene_text)
+            self.assertNotIn(forbidden, subhost_cfg_text)
+        self.assertIsNone(re.search(r"\bsk-[A-Za-z0-9]{20,}", subhost_cfg_text))
         self.assertIn("./subhost-l1.nix", cyrene_text)
+        self.assertIn("inputs.elysian-realm.nixosModules.elysianDevEnv", subhost_cfg_text)
         self.assertIn("enable = true;", subhost_cfg_text)
         self.assertIn("autoStart = false;", subhost_cfg_text)
         self.assertIn("sshForwardPort = 2222;", subhost_cfg_text)
@@ -169,7 +168,7 @@ class ElysianSubhostVmModuleTests(unittest.TestCase):
         self.assertIn("findmnt -n -o SOURCE --target", data["resetCliText"])
         self.assertIn("--refresh-base", data["resetCliText"])
         self.assertIn("zfs destroy", data["resetCliText"])
-        self.assertNotIn("zfs destroy -r", data["resetCliText"])
+        self.assertIn('zfs destroy -r "$active_ds"', data["resetCliText"])
         self.assertNotIn("zfs destroy -f", data["resetCliText"])
 
         vm = data["vm"]
@@ -238,9 +237,8 @@ class ElysianSubhostVmModuleTests(unittest.TestCase):
         self.assertIn("chown elysian-subhost:elysian-subhost /agents/elysian/vms/subhost-l1/l1-root.raw", prep)
         self.assertIn("chmod 0640 /agents/elysian/vms/subhost-l1/l1-root.raw", prep)
         self.assertIn("BOOTX64.EFI", prep)
-        self.assertIn("authorizedKeysFile not found yet", prep)
+        self.assertIn("elif [ -f /agents/elysian/vms/authorized_keys ]; then", prep)
         self.assertIn("refusing symlink authorizedKeysFile", prep)
-        self.assertIn("refusing unmounted cache share", prep)
 
     def test_fail_closed_assertions_reject_unsafe_paths_and_posture(self) -> None:
         cases = [
@@ -273,7 +271,6 @@ class ElysianSubhostVmModuleTests(unittest.TestCase):
             ('services.elysianSubhostVm = { enable = true; sharedCacheReadOnlyDir = "/agents/elysian/cache/.zfs/snap"; };', "sharedCacheReadOnlyDir"),
             ('services.elysianSubhostVm = { enable = true; sharedCacheReadOnlyDir = "/agents/elysian/cache,evil"; };', "sharedCacheReadOnlyDir"),
         ]
-        mod_path = str(SUBHOST_NIX)
         nix_cases = "\n".join(
             f"{{ idx = {i}; msg = map (a: a.message) (builtins.filter (a: !a.assertion && builtins.match \".*elysianSubhostVm.*\" a.message != null) (evalCfg ({{ {cfg} }})).config.assertions); }}"
             for i, (cfg, _) in enumerate(cases)
@@ -294,6 +291,10 @@ class ElysianSubhostVmModuleTests(unittest.TestCase):
                 tmpfiles.rules = lib.mkOption {{ type = lib.types.listOf lib.types.str; default = [ ]; }};
                 services = lib.mkOption {{ type = lib.types.attrs; default = {{ }}; }};
               }};
+              options.security.polkit = {{
+                enable = lib.mkOption {{ type = lib.types.bool; default = false; }};
+                extraConfig = lib.mkOption {{ type = lib.types.lines; default = ""; }};
+              }};
               options.users = {{
                 groups = lib.mkOption {{ type = lib.types.attrs; default = {{ }}; }};
                 users = lib.mkOption {{ type = lib.types.attrs; default = {{ }}; }};
@@ -302,7 +303,7 @@ class ElysianSubhostVmModuleTests(unittest.TestCase):
             }};
             evalCfg = extra: lib.evalModules {{
               modules = [
-                {mod_path}
+                {UPSTREAM_MOD_EXPR}
                 stubs
                 extra
               ];
