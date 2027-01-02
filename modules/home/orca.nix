@@ -12,12 +12,12 @@ let
   };
   # gemini-cli-bin is gone: nixpkgs warns that unpaid / Google AI Pro/Ultra
   # accounts were cut over to Antigravity CLI (`agy`) on 2026-06-18.
-  # antigravity-acp stays; it is the ACP server, not the deprecated CLI.
+  # antigravity-acp was removed upstream in nixpkgs in favour of
+  # `antigravity-cli acp --process-per-session` (already included below).
   agentPackages = [
     pkgs.codex
     upstreamPkgs.claude-code
     pkgs.antigravity-cli
-    upstreamPkgs.antigravity-acp
   ];
   host = {
     package = upstreamPkgs.callPackage ../../packages/orca-ide { };
