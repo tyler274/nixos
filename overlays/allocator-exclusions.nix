@@ -262,12 +262,13 @@ in
 # vendor their own Electron still need the bwrap wrap below.
 #
 # Wrap versioned slots only, not `electron`. all-packages sets
-# `electron = electron_43` against the final pkgs, so overlaying both
+# `electron = electron_45` against the final pkgs, so overlaying both
 # wraps the alias a second time (helper's real= becomes another wrap).
 // lib.genAttrs [
   "electron_42"
   "electron_43"
   "electron_44"
+  "electron_45"
 ] (n: wrapElectron prev.${n})
 // lib.genAttrs [
   "firefox"
@@ -287,10 +288,10 @@ in
 # The wrapped autostart unit exits in milliseconds; Home Manager's
 # `bitwarden.desktop.hm-backup` (unwrapped electron) is what actually
 # stays running and SIGTRAPs under mimalloc. Rebuild against wrapped
-# `electron_43` so `$out/bin/bitwarden` hides ld.so.preload without a
+# `electron_45` so `$out/bin/bitwarden` hides ld.so.preload without a
 # user namespace.
 // {
   bitwarden-desktop = prev.bitwarden-desktop.override {
-    electron_43 = final.electron_43;
+    electron_45 = final.electron_45;
   };
 }

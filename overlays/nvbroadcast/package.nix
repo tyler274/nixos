@@ -203,6 +203,7 @@ stdenv.mkDerivation (finalAttrs: {
 
     ${lib.getExe python313Packages.pip} install \
       --no-index --find-links ${wheelhouse} --no-build-isolation \
+      --ignore-installed \
       --no-warn-script-location --prefix "$out" '.[cpu]'
 
     # Drop the console scripts of the wheel dependencies; only the app's own

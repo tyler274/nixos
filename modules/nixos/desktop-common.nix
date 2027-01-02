@@ -93,6 +93,14 @@ in
   };
 
   services.opensnitch.enable = true;
+  # nixpkgs 11059ad89 moved default LLVM to 23.1.7, whose `llc -march=bpf`
+  # crashes in MachineFunction::init on @uretprobe__gethostbyname.
+  # Pin only opensnitch-ebpf to LLVM 21.1.8 (previous working toolchain).
+  services.opensnitch.settings.Ebpf.ModulesPath = "${
+    config.boot.kernelPackages.opensnitch-ebpf.override {
+      llvmPackages = pkgs.llvmPackages_21;
+    }
+  }/etc/opensnitchd";
 
   # Precaution: the VODKA launcher gets no network. It downloads runtime DLLs
   # (SDL3, DLSS) and checks for updates over HTTPS; this rule drops all of that.
