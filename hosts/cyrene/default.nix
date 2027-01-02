@@ -288,6 +288,11 @@
 
     bitwarden.sshAgent = true;
 
+    # Blood compiler's version-matched agent skill (kept out of repo .agents/skills/
+    # so skills-drift.yml only checks tyler274/agent-skills).
+    home.file.".agents/skills/blood".source = "${pkgs.blood}/share/blood/skill";
+    home.file.".claude/skills/blood".source = "${pkgs.blood}/share/blood/skill";
+
     # Select the matching key in Bitwarden even when a shell or IDE inherits
     # a stale SSH_AUTH_SOCK from the system agent.
     programs.ssh.settings."github.com" = lib.hm.dag.entryBefore [ "*" ] {
@@ -305,6 +310,7 @@
       antigravity-ide-fhs
       t3code
       freebuff
+      blood
       # Pin CUDA 13.2 (matches NVIDIA cuda-samples upstream target).
       # Re-enable after uncommenting nixpkgs.config.cudaSupport = true above.
       # cudaPackages_13_2.cudatoolkit

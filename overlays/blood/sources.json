@@ -1,0 +1,14 @@
+{
+  "version": "0.0.30",
+  "tag": "v0.0.30",
+  "sources": {
+    "x86_64-linux": {
+      "url": "https://github.com/anomalyco/blood/releases/download/v0.0.30/blood-0.0.30-linux-x86_64.tar.gz",
+      "hash": "sha256-Y0cJpd89zqC2kirW1IxCbP6SmH8UV8ShPmeKtJFc8as="
+    },
+    "aarch64-linux": {
+      "url": "https://github.com/anomalyco/blood/releases/download/v0.0.30/blood-0.0.30-linux-arm64.tar.gz",
+      "hash": "sha256-23VckSod5UFSuhy3vrzAz3JmNWQW308p5lDfO66Wo4c="
+    }
+  }
+}
