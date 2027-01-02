@@ -188,6 +188,9 @@
       # `nix run .#update-larp-more-better`.
       larpMoreBetterOverlay = import ./overlays/larp-more-better/overlay.nix;
 
+      # Blood compiler (anomalyco/blood); bump with `nix run .#update-blood`.
+      bloodOverlay = import ./overlays/blood/overlay.nix;
+
       # Plain nixpkgs + the pinned-app overlays, for the flake's packages/apps.
       pinnedPkgs = import nixpkgs {
         inherit system;
@@ -202,6 +205,7 @@
           nvbroadcastOverlay
           vicelauncherOverlay
           larpMoreBetterOverlay
+          bloodOverlay
         ];
       };
 
@@ -266,6 +270,7 @@
                   nvbroadcastOverlay
                   vicelauncherOverlay
                   larpMoreBetterOverlay
+                  bloodOverlay
                 ]
                 # Only during Cyrene's world rebuild (hosts/cyrene/world-rebuild.nix):
                 # each overrides a core derivation (openssl, gnutls, llvm, nix,
@@ -333,6 +338,8 @@
           larp-more-better
           larp-more-better-release
           update-larp-more-better
+          blood
+          update-blood
           ;
         cyrene-live-iso = self.nixosConfigurations.cyrene-live-usb.config.system.build.isoImage;
         elysian-realm = inputs.elysian-realm.packages.${system}.elysian-realm;
@@ -374,6 +381,10 @@
         update-larp-more-better = {
           type = "app";
           program = "${pinnedPkgs.update-larp-more-better}/bin/update-larp-more-better";
+        };
+        update-blood = {
+          type = "app";
+          program = "${pinnedPkgs.update-blood}/bin/update-blood";
         };
         elysian-realm = inputs.elysian-realm.apps.${system}.elysian-realm;
       };
