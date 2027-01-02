@@ -123,10 +123,25 @@ in
 
   services.mullvad-vpn.enable = true;
   services.fwupd.enable = true;
-  # Avoid polkit exit-4 authorization race when fwupd-refresh fires during switch.
+  # Avoid polkit exit-4 authorization race when fwupd-refresh fires during switch:
+  # order after dbus, fwupd, polkit, and network-online, and do not restart
+  # mid-switch while polkit rules are reloading.
   systemd.services.fwupd-refresh = {
-    after = [ "polkit.service" ];
-    wants = [ "polkit.service" ];
+    restartIfChanged = false;
+    stopIfChanged = false;
+    after = [
+      "dbus.service"
+      "fwupd.service"
+      "polkit.service"
+      "network-online.target"
+    ];
+    wants = [
+      "dbus.service"
+      "fwupd.service"
+      "polkit.service"
+      "network-online.target"
+    ];
+    serviceConfig.TimeoutStartSec = "2min";
   };
 
   programs.kdeconnect.enable = false;
