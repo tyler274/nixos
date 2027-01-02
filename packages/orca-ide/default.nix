@@ -6,10 +6,10 @@
 }:
 let
   pname = "orca-ide";
-  version = "1.4.251";
+  version = "1.4.329";
   src = fetchurl {
     url = "https://github.com/stablyai/orca/releases/download/v${version}/orca-linux.AppImage";
-    hash = "sha256-JmH/gvtT/VL4cXEFlR3zt4x68CYicw/FysFT6zgQDjw=";
+    hash = "sha256-9vYBpnv8m0V2uwy7qN+ifhU1w5LBtWLWWKiI4Tz6XqI=";
   };
   appimageContents = appimageTools.extract { inherit pname version src; };
 in

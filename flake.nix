@@ -162,6 +162,10 @@
       # `nix run .#update-antigravity`.
       antigravityOverlay = import ./overlays/antigravity/overlay.nix;
 
+      # OpenAI Codex CLI ahead of nixos-unstable; bump with `nix run .#update-codex`.
+      # Placed before t3codeOverlay so t3code picks up the newer codex.
+      codexOverlay = import ./overlays/codex/overlay.nix;
+
       # T3 Code ahead of nixos-unstable (nixpkgs is stuck on 0.1.8); bump
       # with `nix run .#update-t3code`.
       t3codeOverlay = import ./overlays/t3code/overlay.nix;
@@ -191,6 +195,7 @@
         overlays = [
           codeCursorOverlay
           antigravityOverlay
+          codexOverlay
           t3codeOverlay
           freebuffOverlay
           vodkaOverlay
@@ -254,6 +259,7 @@
                   snapmakerOrcaOverlay
                   codeCursorOverlay
                   antigravityOverlay
+                  codexOverlay
                   t3codeOverlay
                   freebuffOverlay
                   vodkaOverlay
@@ -308,6 +314,8 @@
           antigravity-ide-fhs
           antigravity-cli
           update-antigravity
+          codex
+          update-codex
           t3code
           update-t3code
           freebuff
@@ -338,6 +346,10 @@
         update-antigravity = {
           type = "app";
           program = "${pinnedPkgs.update-antigravity}/bin/update-antigravity";
+        };
+        update-codex = {
+          type = "app";
+          program = "${pinnedPkgs.update-codex}/bin/update-codex";
         };
         update-t3code = {
           type = "app";
