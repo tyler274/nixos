@@ -28,7 +28,8 @@ EXPECTED_RUNNERS = {
 
 def _nix_eval_json(expr: str) -> object:
     env = dict(os.environ)
-    env.setdefault("TMPDIR", "/agents/elysian/host/tmp")
+    if Path("/agents/elysian/host/tmp").is_dir():
+        env.setdefault("TMPDIR", "/agents/elysian/host/tmp")
     proc = subprocess.run(
         ["nix", "eval", "--no-write-lock-file", "--impure", "--json", "--expr", expr],
         cwd=REPO_ROOT,
